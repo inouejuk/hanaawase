@@ -1,23 +1,28 @@
-# 花札得点計算アプリ DB設計の案内
+# 花札得点計算アプリ DB設計
 
-更新日：2026-11-26
-
-現在の実DBは **8テーブル・38カラム、user_version=1**。利用者が承認した得点枠・代打範囲・無効化・回戦状態・PK/FKを反映し、既存cardsを保持して残る7テーブルを追加した。DB制約は検証済みで、Javaの得点計算・保存操作はこれから実装する。
-
-## 1. 資料の参照順
-
-| 資料 | 位置付け |
+| 項目 | 内容 |
 |---|---|
-| ルートの「# 花札得点計算アプリ：開発方針と採用ルール.txt」 | Java・SQLite、Phase1～3、16役・4例外・得点式の基準 |
-| [要件Ver.1.0](phase1-requirements_v1.0.md)・[機能仕様Ver.1.0](phase1-functional-spec_v1.0.md) | 2026-11-24の承認済み基準。プレイヤー管理の旧仕様は後継の変更対象 |
-| [要件Ver.1.1](phase1-requirements_v1.1-draft.md) | 承認済みのプレイヤー管理要件。ファイル名のdraftは既存参照のため維持 |
-| [機能仕様Ver.1.1](phase1-functional-spec_v1.1-draft.md) | player_id、固定表示名、個人成績、代打の承認済み仕様 |
-| [DB論理設計Ver.0.2](db-logical-design_v0.2-pk-fk.md) | 8テーブルの役割・カラム・承認済みPK/FK・検証責任 |
-| [SQLite物理設計Ver.1.0](db-physical-design_v1.0.md) | 型・制約・削除方式・正規化・ER図・インデックス・移行・検証結果 |
-| [DB論理設計Ver.0.1](db-logical-design.md)・`../md/` の資料 | 7テーブル時代の検討履歴 |
-| `../DB設計old/` | 画像列統合前の保存用資料・SQL・CSV・DB |
+| 整理日 | 2026-11-30 |
+| 基準 | 2026-11-26承認の8テーブル・得点枠・代打範囲・無効化・回戦状態・PK/FK |
+| 実DB | [hanafuda_cards.db](hanafuda_cards.db)：8テーブル・38カラム、PRAGMA user_version=1 |
+| DDL | [札マスタ初期化SQL](../hanafuda_cards.sql)、[001_add_game_tables.sql](migrations/001_add_game_tables.sql) |
+| 検証 | [verify-schema.mjs](verify-schema.mjs)：12項目。実DBは読み取り専用、テストデータはメモリ上 |
+| 関連資料 | [要件定義](phase1-requirements.md)、[機能仕様](phase1-functional-spec.md) |
 
-## 2. 実装済みの札マスタ
+本書にDBの案内・論理設計・物理設計を統合する。現行DBは実装済みで、cardsは48行、残る7テーブルは0行。Javaアプリの得点計算・入力検証・保存操作は未実装。
+
+## 1. 設計方針
+
+- 同じSQLiteファイルに札マスタ・プレイヤー・試合・成績を保存し、別のプレイヤー用DBは作らない。
+- 人物は全試合共通のplayer_id、試合内の3つの得点枠はseat_no=1～3で識別する。各確定回戦は異なる3人・3枠・48枚。
+- 代打は回戦間のみ。同じ枠の歴代担当者を登録し、本人の復帰も可能。同一試合の別枠移籍、同一回戦の共同担当、チーム名マスタは対象外。
+- 試合順位は3枠の累計で計算し、個人成績は実際に担当した確定回戦だけから計算する。
+- playersの現在名は改名可。game_playersに参加登録時の名前を固定保存し、改名で過去表示名を更新しない。代打は加入時の名前、復帰時は既存の固定名を使う。
+- players.is_activeで新規試合・代打候補を制御し、無効化後も過去履歴を保持する。
+- roundsにstatus列を設けず、行の存在で確定済みを表す。入力途中は保存しない。
+- 3・6・9・12回戦、JSON入力、16役・4例外・得点式、負の得点、競技順位方式は採用仕様に従う。
+
+## 2. 札マスタとファイル構成
 
 | ファイル | 内容 |
 |---|---|
@@ -36,29 +41,322 @@
 
 2026-11-26の検証では札マスタSQLをメモリDBへ実行し、CSV・現行SQLiteの全48行と一致した。各月4枚、光5／種9／短冊10／カス24、札点264、画像パス48種類を確認。移行後の `PRAGMA integrity_check` は `ok`、`foreign_key_check` は0件。実際のFK・重複拒否・CASCADE等はメモリ上のテストで12項目を確認した。
 
-`image_large`／`image_small` は `DB設計old` だけの旧7カラム仕様であり、現行の画像列は `image_path`。画像パスは論理的な相対パスであり、画像本体の存在・内容・格納先との対応は今回確認しない。Phase1では画像本体を実行条件にしない。
+画像列は1札1画像の `image_path` を使用する。画像パスは論理的な相対パスであり、画像本体の存在・内容・格納先との対応は今回確認しない。Phase1では画像本体を実行条件にしない。
 
-札マスタSQLは空のDB用であり、既存cardsのあるDBへ再実行しない。7テーブル追加は [移行SQL](migrations/001_add_game_tables.sql) を一度だけ使用する。現行DBには適用済み。移行前のcardsのみのDBは [バックアップ](backups/hanafuda_cards_before_001.db) に保持した。
+札マスタSQLは空のDB用であり、既存cardsのあるDBへ再実行しない。7テーブル追加は [移行SQL](migrations/001_add_game_tables.sql) を一度だけ使用する。現行DBには適用済み。初期化SQLから再作成できる移行前DBの重複バックアップは、2026-11-30に全6列・48行が現行マスタと一致することを確認して削除した。再構築方法は第10章を参照。
 
-## 3. 実装済みの8テーブル
+## 3. テーブルの役割
 
-| テーブル | 1行の単位 | 実装状況 |
+| No. | テーブル | 1行の意味 | 主な役割 | 件数の目安 |
+|---:|---|---|---|---|
+| ① | `cards` | 1枚の花札 | 札点・月・札名・画像パスの共通マスタ | 全体で48件 |
+| ② | `players` | 1人の登録プレイヤー | 複数試合をまたぐ個人ID、現在名、利用状態 | 人数に応じて増加 |
+| ③ | `games` | 1つの試合 | 予定回戦数、進行・終了状態、開始日時 | 1試合につき1件 |
+| ④ | `game_players` | ある試合に登録された1人（1得点枠に所属） | マスタとの紐付け、試合当時の固定表示名 | 開始時3件、代打加入で4件以上可 |
+| ⑤ | `rounds` | 1つの確定回戦 | 存在・欠番・関連データの親 | 1試合につき0～予定回戦数 |
+| ⑥ | `round_results` | 1回戦の1得点枠を担当した1人の計算結果 | `player_id` と `seat_no`を紐付ける**担当記録** | 確定回戦につき3件 |
+| ⑦ | `captured_cards` | 1回戦で1人が獲得した1枚の札 | 48枚の配分を記録 | 確定回戦につき48件 |
+| ⑧ | `round_yaku_results` | 1回戦の1人の成立役1つ | 成立役・加算対象・役点の履歴 | 成立役数による（0件以上） |
+
+## 4. カラム・型・主キー
+
+PK＝主キー、FK＝外部キー、UQ＝一意制約。以下は移行済みDBとDDLに対応する。
+
+### ① cards（6カラム）
+
+| カラム | 意味 | キー | 型・必須・既定値 |
+|---|---|---|---|
+| card_id | 札ID1～48 | **PK** | INTEGER・NOT NULL |
+| month | 1～12月 | — | INTEGER・NOT NULL |
+| name | 札名 | — | TEXT・NOT NULL |
+| card_type | 光札／種札／短冊札／カス札 | — | TEXT・NOT NULL |
+| points | 札点 | — | INTEGER・NOT NULL |
+| image_path | PNG画像の相対パス | — | TEXT・NOT NULL |
+
+### ② players（4カラム）
+
+| カラム | 意味 | キー | 型・必須・既定値 |
+|---|---|---|---|
+| **player_id** | 全試合共通・自動発行する個人ID | **PK** | INTEGER PRIMARY KEY（自動採番） |
+| player_name | 現在の表示名。変更可 | — | TEXT・NOT NULL |
+| created_at | 登録日時 | — | TEXT・NOT NULL・DEFAULT `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |
+| is_active | 1:有効／0:無効。新規試合・代打候補からの除外に使用 | — | INTEGER・NOT NULL・DEFAULT `1` |
+
+`player_name` は同名を許可するためUNIQUEにしない。プレイヤーIDは変更しない。無効化しても過去の成績は保持する。
+
+### ③ games（4カラム）
+
+| カラム | 意味 | キー | 型・必須・既定値 |
+|---|---|---|---|
+| **game_id** | 試合ID | **PK** | INTEGER PRIMARY KEY（自動採番） |
+| total_rounds | 予定回戦数3/6/9/12 | — | INTEGER・NOT NULL・DEFAULT `12` |
+| status | IN_PROGRESS／COMPLETED | — | TEXT・NOT NULL・DEFAULT `'IN_PROGRESS'` |
+| started_at | 試合開始日時 | — | TEXT・NOT NULL・DEFAULT `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |
+
+### ④ game_players（4カラム）
+
+| カラム | 意味 | キー | 型・必須・既定値 |
+|---|---|---|---|
+| **game_id** | 試合ID | **複合PKの一部・FK** | INTEGER・NOT NULL |
+| **player_id** | 登録プレイヤーID | **複合PKの一部・FK** | INTEGER・NOT NULL |
+| **seat_no** | 試合内の得点枠1・2・3 | **参照用複合UQの一部** | INTEGER・NOT NULL |
+| player_name_at_game | 参加登録時点の固定名（スナップショット） | — | TEXT・NOT NULL |
+
+- **PK：`(game_id, player_id)`**。同一プレイヤーを同一試合へ二重登録できない。
+- **FK：`game_id → games.game_id`**、**`player_id → players.player_id`**。
+- **参照用一意キー：`UNIQUE (game_id, player_id, seat_no)`**。既存PKで一意性は論理的に保証されるが、後述の`round_results`から**3列を組み合わせてFK参照するため**同じ列組のUNIQUE制約を実装する。
+- **`UNIQUE(game_id, seat_no)`は設定しない。** 同じ枠に歴代の担当者（本人・代打）が複数人所属できなくなるため。
+- `player_name_at_game` は、試合参加登録時のマスタ名をコピーし、**マスタ名の改名では更新しない**。代打が第5回戦から加入した場合はその加入時の名前を保存する。
+- 一人の`player_id`を同一試合の別枠へ移すことは、現行の対象外とする。
+
+### ⑤ rounds（2カラム）
+
+| カラム | 意味 | キー | 型・必須・既定値 |
+|---|---|---|---|
+| **game_id** | 試合ID | **複合PKの一部・FK** | INTEGER・NOT NULL |
+| **round_no** | 第1～予定回戦数 | **複合PKの一部** | INTEGER・NOT NULL |
+
+- **PK：`(game_id, round_no)`**。
+- **FK：`game_id → games.game_id`**。
+- 入力中は保存しないので、行の存在で確定済みを表す。削除すると欠番となり、他の回戦番号を振り直さない。
+
+### ⑥ round_results（7カラム）
+
+| カラム | 意味 | キー | 型・必須・既定値 |
+|---|---|---|---|
+| **game_id** | 試合ID | **複合PKの一部・複合FKの一部** | INTEGER・NOT NULL |
+| **round_no** | 回戦番号 | **複合PKの一部・複合FKの一部** | INTEGER・NOT NULL |
+| **player_id** | その回戦を実際に担当したプレイヤー | **複合PKの一部・複合FKの一部** | INTEGER・NOT NULL |
+| **seat_no** | 担当した得点枠（1～3） | **複合UQの一部・複合FKの一部** | INTEGER・NOT NULL |
+| card_points | 当該担当者の札点 | — | INTEGER・NOT NULL |
+| yaku_points | 例外適用後の役点 | — | INTEGER・NOT NULL |
+| round_score | 当該枠の回戦得点 | — | INTEGER・NOT NULL |
+
+- **PK：`(game_id, round_no, player_id)`**。同じ回戦に同じ人を二重登録できない。
+- **UQ：`(game_id, round_no, seat_no)`**。同じ回戦の同じ枠に2人を登録できない。
+- **FK①：`(game_id, round_no) → rounds(game_id, round_no)`**。
+- **FK②：`(game_id, player_id, seat_no) → game_players(game_id, player_id, seat_no)`**。担当者が当該試合・当該枠に登録済みであることをDBで検証する。参照元3列と参照先3列の組を一致させるため、上記④に参照用UNIQUEを設ける。
+- 3枠であることを`UNIQUE`と枠番号の範囲制限で**3件以下**にはできるが、**必ず3件存在すること**はJava側で確認する。
+- `seat_no`を④と⑥の両方に置くのは、担当した枠の履歴を各回戦に記録し、さらに「同一回戦・同一枠の重複」をDB制約で防ぐための**意図的な重複**。FK②で食い違いを防ぐ。
+
+### ⑦ captured_cards（4カラム）
+
+| カラム | 意味 | キー | 型・必須・既定値 |
+|---|---|---|---|
+| **game_id** | 試合ID | **複合PK・複合FKの一部** | INTEGER・NOT NULL |
+| **round_no** | 回戦番号 | **複合PK・複合FKの一部** | INTEGER・NOT NULL |
+| **player_id** | この札を取得した当該回戦の担当者 | **複合FKの一部** | INTEGER・NOT NULL |
+| **card_id** | 取得した札ID | **複合PKの一部・FK** | INTEGER・NOT NULL |
+
+- **PK：`(game_id, round_no, card_id)`**。同一試合・同一回戦内で同じ札を2人に登録することを禁止する。**別回戦・別試合では同じ札IDを再利用可能**。
+- **FK①：`card_id → cards.card_id`**。
+- **FK②：`(game_id, round_no, player_id) → round_results(game_id, round_no, player_id)`**。当該回戦に実際に参加した人だけが札を持てる。これにより、当該回戦に出場しなかった過去の代打へ札を割り当てる誤りを防ぐ。
+- 取り札が0枚の担当者には行が存在しない。`round_results`にはその担当者の得点行を保存する。
+
+### ⑧ round_yaku_results（7カラム）
+
+| カラム | 意味 | キー | 型・必須・既定値 |
+|---|---|---|---|
+| **game_id** | 試合ID | **複合PK・複合FKの一部** | INTEGER・NOT NULL |
+| **round_no** | 回戦番号 | **複合PK・複合FKの一部** | INTEGER・NOT NULL |
+| **player_id** | その回戦の役成立者 | **複合PK・複合FKの一部** | INTEGER・NOT NULL |
+| **yaku_code** | 英字の役コード | **複合PKの一部** | TEXT・NOT NULL |
+| yaku_name | 役名（判定時の情報を保存） | — | TEXT・NOT NULL |
+| yaku_points | 所定役点 | — | INTEGER・NOT NULL |
+| is_applied | 1=役点に加算、0=重複例外で除外 | — | INTEGER・NOT NULL |
+
+- **PK：`(game_id, round_no, player_id, yaku_code)`**。同一回戦で同一人物の同一役を重複登録しない。
+- **FK：`(game_id, round_no, player_id) → round_results(game_id, round_no, player_id)`**。実際に出場した担当者にのみ役が属する。
+- 成立した役だけ保存。加算対象外も`is_applied=0`で保存。役がない人は0行でよい。
+
+カラム数はcards 6、players 4、games 4、game_players 4、rounds 2、round_results 7、captured_cards 4、round_yaku_results 7の計38。
+
+新規7テーブルの必須値はNOT NULLとする。`players.player_id` と `games.game_id` はSQLiteのINTEGER PRIMARY KEYによる自動採番を用いる。登録済みIDは通常操作で変更しない。cardsの6カラム・48行は元の定義のまま保持した。
+
+登録・開始日時はTEXTのUTC日時を `YYYY-MM-DDTHH:MM:SS.SSSZ` 形式で自動設定する。表示時に日本時間等へ変換する。Java側も同じ形式を使い、並び順とタイムゾーンをそろえる。
+
+## 5. 一意制約とCHECK
+
+| 対象 | 制約 |
+|---|---|
+| cards | card_idは1～48、monthは1～12、nameは空文字不可。card_typeは光札・種札・短冊札・カス札で、それぞれpointsを20・10・5・1に対応させる |
+| game_players | `UNIQUE(game_id,player_id,seat_no)`。3列FKの参照先として設ける |
+| round_results | `UNIQUE(game_id,round_no,seat_no)`。同一回戦の同じ枠に2人を登録できない |
+| プレイヤー名・固定表示名 | 前後のASCII空白を除いた長さ1～255をCHECK。Unicodeを含む空白処理・保存前の正規化はJavaで行う。同名は許可 |
+| is_active・is_applied | 0または1 |
+| total_rounds | 3・6・9・12、初期12 |
+| games.status | IN_PROGRESSまたはCOMPLETED、初期IN_PROGRESS |
+| seat_no | 1・2・3 |
+| round_no | 整数で1～12。試合のtotal_rounds以内であることはJavaで検証 |
+| card_points | 整数で0～264 |
+| round_results.yaku_points | 0以上の整数 |
+| round_score | 整数、負数も可 |
+| 成立役 | コード・名前は空白のみ不可。所定点は20・30・40・60・200。16役のコード・名前・点数の対応と成立条件はJavaで検証 |
+
+`UNIQUE(game_id,seat_no)` をgame_playersには付けない。同じ枠の歴代担当者が複数人いることを許容する。NULLで複合キー・FKを回避できないよう、複合キーの構成列も明示的にNOT NULLとする。
+
+## 6. 外部キーと削除動作
+
+全接続でトランザクション開始前に `PRAGMA foreign_keys=ON` を設定し、値が1であることを確認する。この設定はDBファイルに恒久保存されない。
+
+| 子から親へのFK | ON DELETE | 理由 |
 |---|---|---|
-| cards | 1枚の札 | 実装済み |
-| players | 1人の登録プレイヤー | 実装済み・データ0件 |
-| games | 1試合 | 実装済み・データ0件 |
-| game_players | 試合に登録する人物・所属枠・固定表示名 | 実装済み・データ0件 |
-| rounds | 1確定回戦 | 実装済み・status列なし・データ0件 |
-| round_results | 1回戦を担当した1人・1枠の得点 | 実装済み・データ0件 |
-| captured_cards | 1回戦で1人が獲得した1枚 | 実装済み・データ0件 |
-| round_yaku_results | 1回戦の1人の1成立役 | 実装済み・データ0件 |
+| game_players.game_id → games.game_id | RESTRICT | 試合全体の削除は現在の機能に含めない |
+| game_players.player_id → players.player_id | RESTRICT | 人物を消して履歴を失わず、無効化を用いる |
+| rounds.game_id → games.game_id | RESTRICT | 試合全体の誤削除を防ぐ |
+| round_results.(game_id,round_no) → rounds | CASCADE | 回戦削除で結果を一括削除する |
+| round_results.(game_id,player_id,seat_no) → game_players | RESTRICT | 所属枠の食い違いと出場履歴の誤削除を防ぐ |
+| captured_cards.card_id → cards.card_id | RESTRICT | 取得履歴がある札を削除しない |
+| captured_cards.(game_id,round_no,player_id) → round_results | CASCADE | 回戦結果に従属する取り札を削除する |
+| round_yaku_results.(game_id,round_no,player_id) → round_results | CASCADE | 回戦結果に従属する成立役を削除する |
 
-各確定回戦は異なる3人・3枠、取り札48件、結果3件、成立役0件以上。代打で試合全体の人数が増えても、回戦の人数は3人のまま。試合順位は枠別、個人平均・役履歴は実担当者別に集計する。
+ON UPDATEは全FKでRESTRICT。通常の改名はキー列を変更せず、players.player_nameのみ更新する。固定表示名の保持、無効プレイヤーの新規参加拒否はJavaの操作契約であり、自由なSQL更新を禁止するトリガーは設けない。
 
-## 4. 次に具体化する事項
+## 7. ER図と正規化の確認
 
-承認済みの5項目とDB物理設計・移行・制約テストは完了した。次はJavaの入力検証・16役・4例外・得点計算・JSON・保存・修正削除・試合状態更新・個人成績とJUnitを実装する。Phase2の画面とPhase3の写真認識はその後の工程。DBへの直接SQLで必須の3結果・48枚や試合状態を自動保証するものではなく、Javaのトランザクション処理で保証する。
+```mermaid
+erDiagram
+    players ||--o{ game_players : player_id
+    games ||--o{ game_players : game_id
+    games ||--o{ rounds : game_id
+    game_players ||--o{ round_results : game_player_seat
+    rounds ||--o{ round_results : game_round
+    round_results ||--o{ captured_cards : game_round_player
+    cards ||--o{ captured_cards : card_id
+    round_results ||--o{ round_yaku_results : game_round_player
+```
 
-## 5. 共有会話の確認
+ER図はキーによる関連を表す。正常な確定回戦では結果3件・取り札48件となるが、FK単独ではこの必須件数を保証しない。
 
-指定リンクは <https://chatgpt.com/share/e/6b07dc00-f558-83e8-933f-a93c731abc0f>。利用者が提示した会話本文で基本方針を照合し、その後に示された承認画像の5項目すべてを設計へ反映した。検証コードは [verify-schema.mjs](verify-schema.mjs) を参照する。
+人物、試合参加、回戦、取り札、得点、役明細の単位を分け、札名等を取り札へ複製しない。次の重複は目的を明示して維持するため、全項目が厳密な第三正規形であるとは扱わない。
+
+- cardsの種別と札点：既存マスタの契約を維持し、CHECKで対応を守る。
+- game_playersの固定名：現在名とは別の、試合参加登録時点の履歴。
+- round_resultsのseat_no：所属情報と重複するが、枠の重複禁止と3列FKを実現するために必要。
+- 札点・役点・回戦得点：確定時の計算結果を保存する仕様。取り札・役内訳から検算する。
+- 成立役の名前・所定役点：判定時の内訳を保存する。役定義との一致をJavaで検証する。
+
+## 8. 代打と集計の具体例
+
+例：試合100の得点枠2は第1～4回戦までplayer_id=18、以後第5・6回戦はplayer_id=20、第7回戦にplayer_id=18が復帰。
+
+**game_players（試合に参加した履歴、名前は固定）**
+
+| game_id | player_id | seat_no | player_name_at_game |
+|---:|---:|---:|---|
+| 100 | 17 | 1 | 田中 |
+| 100 | 18 | 2 | 佐藤 |
+| 100 | 19 | 3 | 鈴木 |
+| 100 | 20 | 2 | 高橋 |
+
+**round_results（回戦ごとの実際の担当者）**
+
+| game_id | round_no | seat_no | player_id | round_score（例） |
+|---:|---:|---:|---:|---:|
+| 100 | 4 | 2 | 18 | 20 |
+| 100 | 5 | 2 | 20 | -10 |
+| 100 | 6 | 2 | 20 | 30 |
+| 100 | 7 | 2 | 18 | 15 |
+
+※表は得点枠2の一部のみ。各回戦では必ず残りの2枠にも回戦得点があり、合計0になる。
+
+- **枠2の上記4回戦の累計**：20－10＋30＋15＝**55点**。
+- **player_id=18の上記2回戦の平均**：(20＋15)／2＝**17.5点／回戦**。
+- **player_id=20の上記2回戦の平均**：(－10＋30)／2＝**10点／回戦**。
+- 佐藤が後日マスタ上の名前を改名しても、試合100の表示名は「佐藤」のまま。以後に新規参加する別試合では新名称を保存。
+- 複数人が同じ枠に所属するのは許可するが、**同一回戦で同じ枠に複数の結果は登録できない**。
+
+## 9. DB制約とJavaの責任分担
+
+| 条件 | 実装したDB制約 | Javaの検証 |
+|---|---|---|
+| 個人IDの重複禁止 | `players.player_id` PK | 採番の例外処理 |
+| 同名のプレイヤー | 名前をUNIQUEにしない | 1～255文字、前後空白処理 |
+| 試合内で同じ人を二重登録しない | `game_players(game_id, player_id)` PK | 新規加入時に重複確認 |
+| 同じ枠に歴代の担当者が複数存在 | `seat_no`単独にUNIQUEを付けない | 同じ試合では別枠移籍を受け付けない |
+| 1回戦・同一枠に1人だけ | `UNIQUE(game_id, round_no, seat_no)` | 3つの枠が1,2,3を構成するか |
+| 当該枠に所属しない人の回戦結果 | `round_results`の3列複合FK | 入力時の担当者・席の照合 |
+| 各回戦3件の結果が必ず存在 | UNIQUEと枠番号制約で上限を設定 | **3件あること（不足なし）**を保存前に確認 |
+| 48枚を重複なく割り当てる | `captured_cards(game_id,round_no,card_id)` PK | **48枚が全て存在**することを保存前に確認 |
+| 未参加者の取り札・役を防ぐ | 子から `round_results` への複合FK | 役判定と取り札の対応 |
+| 札点264・回戦得点合計0 | 行ごとの数値型はDBで制約可能 | **複数行の総和**を計算・検証 |
+| プレイヤーの過去表示名固定 | `game_players`に名前スナップショット保存 | マスタ名変更時に旧行を更新しない |
+| 個人平均得点 | 保存テーブル不要 | `player_id`で `round_results` のAVG(round_score)を算出 |
+| 枠別順位 | 保存テーブル不要 | `seat_no`でround_scoreを合計し競技順位を算出 |
+| 削除後の欠番・試合状態 | PKとFKで参照不整合を防止 | 最小未登録番号・IN_PROGRESS/COMPLETED再計算 |
+
+**参照制約の有効化：** SQLiteで実装する際は、接続ごとに `PRAGMA foreign_keys = ON;` を有効にし、テストでも `PRAGMA foreign_key_check;` を実行する。外部キーの参照先に指定する列組は、PKまたは一致するUNIQUEが必要になる。
+
+**保存順序：** `rounds` → `round_results` → `captured_cards`・`round_yaku_results`。修正時は関連行を安全な順序で削除・再挿入する。新規・修正・削除は同じトランザクションで扱う。回戦削除はroundsから結果・取り札・成立役へのCASCADEを使用する。
+
+### 9.1 保存値の検算
+
+48枚・札点合計264・回戦得点合計0に加え、各担当者について次を保存前に確認する。外部から与えられた点数をそのまま保存しない。
+
+- `card_points` ＝その人の `captured_cards` と `cards` から求めた札点合計。
+- `yaku_points` ＝その人の成立役のうち `is_applied=1` の所定役点合計。成立役・適用フラグはJavaの16役・4例外の判定と一致すること。
+- `round_score` ＝自分の札点－88＋自分の役点×2－他2人の役点合計。
+
+保存直前の試合・回戦・所属枠検証、親子行の更新、試合状態更新を同じトランザクションで完結させる。総和0だけでは個人間の誤配点を検出できない。
+
+### 9.2 集計と代打の注意点
+
+- 個人平均は `round_results` に対する `AVG(round_score)` を用いる。整数の `SUM(round_score) / COUNT(*)` は小数を切り捨てる。20点と15点なら17.5点、0件ならNULL（未算出）。Javaでも整数除算を避ける。
+- 得点・参加回数は回戦結果だけから集計する。取り札・役明細を同時にJOINすると件数が増殖し、INNER JOINでは札0枚・役0件の担当回戦を失う。必要な明細は事前集計してLEFT JOINする。同じ得点の別回戦を消す `SUM/AVG(DISTINCT round_score)` は使わない。
+- 固定名を参照するときは `round_results` と `game_players` の `game_id, player_id, seat_no` を一致させる。枠だけでJOINすると歴代担当者の人数分に得点が重複する。
+- 枠別累計・順位は常に3枠で算出する。`game_players` の行数を得点枠数や個人の参加回戦数として数えない。
+- `game_players` は所属者の記録であり「次回戦の予定担当者」は保持しない。選択は未確定入力として扱い、再開時にJSONで再指定する。実出場は `round_results` の確定行だけを用いる。
+- 子行を明示的に削除する場合の順序は成立役・取り札→回戦結果→回戦。物理設計では回戦からのCASCADEを採用した。修正時も参照関係を守り、全変更を1トランザクションで行う。
+- 個人ID、所属枠、試合参加登録時の名前を通常のマスタ改名や代打登録で変更しない。採用ルール・札マスタも現段階では固定し、将来変更する場合は既存の確定結果への影響を別途設計する。
+
+### 9.3 保存せずに求める情報
+
+| 情報 | 求め方 |
+|---|---|
+| 確定回戦数 | 対象試合のrounds行数 |
+| 次の登録番号 | 1～total_roundsのうちroundsにない最小番号 |
+| 取り札枚数 | captured_cardsを回戦・担当者別に集計 |
+| 枠別累計・順位 | round_resultsを指定回戦番号以下・seat_no別に集計。0回戦では順位未確定 |
+| 個人平均 | round_resultsをplayer_id別にAVG。0件はNULL（未算出） |
+| 次回戦の親候補 | 対象回戦の最高得点枠と実担当者。同点は全員、試合終了時は次回戦なし |
+| 勝者 | 試合終了時の3枠累計1位の全枠 |
+| 交代経過 | round_resultsを回戦順に読んだ各枠の担当者の変化 |
+
+入力途中の札・予定担当者、旧修正履歴、画像本体・AI認識情報は保存しない。次回戦の親の実際の引き継ぎはアプリ外の進行判断とする。
+
+
+## 10. 移行と保存操作
+
+現在のDBは移行済みでuser_version=1。現行DBは試合・人物のデータを持たず、札マスタだけを保持している。移行SQLは一度だけ適用し、既存cardsを削除・再作成しない。
+
+新しいDBを作る場合は、空のDBへルートの [札マスタSQL](../hanafuda_cards.sql) を適用後、user_version=0・cardsの6カラム48件を確認して001を適用する。移行SQLも一時テーブルのCHECKでこの版・列数・枚数・264点を確認する。SQL全体をトランザクションで実行し、途中失敗時は必ずROLLBACKする。user_version=1への再適用は拒否する。Javaの接続・移行ランナーは後続の実装対象。
+
+回戦確定は `rounds → round_results → captured_cards/round_yaku_results` の順。回戦削除はroundsを削除すると子行へCASCADEする。修正は該当回戦の子行・結果を入れ替える。いずれも検証、データ更新、games.status更新を同一トランザクションで行う。
+
+次はJava側で、3人・3枠・全48枚、個人別の札点・役点・得点式、総和0、最小欠番、予定回戦数、マスタ名変更・無効化の運用を実装する。DBに行を直接追加しただけでは、回戦の完全性や試合状態は自動更新されない。
+
+新規構築は既存DBと別の空ファイルをSQLiteクライアントで開き、札マスタSQL → 001の順で適用する。各接続でforeign_keys=ONを設定し、最後にuser_version=1、8テーブル・38カラム、cards48行・札点264、integrity_check=ok、foreign_key_checkが0件であることを確認する。現行DBへ初期化SQLを上書き実行しない。
+
+
+## 11. インデックス
+
+PK・UNIQUEのインデックスに加え、プレイヤーの参加履歴、試合の日時順、個人成績、所属者の参照確認、取り札の担当者別取得、札マスタの参照確認、個人の役履歴に対応する7本を追加する。DDLの `idx_` で始まる定義を参照する。小規模なデータを前提に、未計測の性能値や追加の集計キャッシュは設けない。
+
+| 明示作成インデックス | 対象列 |
+|---|---|
+| idx_game_players_player | game_players(player_id) |
+| idx_games_started | games(started_at DESC, game_id DESC) |
+| idx_round_results_player | round_results(player_id, game_id, round_no) |
+| idx_round_results_membership | round_results(game_id, player_id, seat_no) |
+| idx_captured_cards_result | captured_cards(game_id, round_no, player_id) |
+| idx_captured_cards_card | captured_cards(card_id) |
+| idx_round_yaku_results_player | round_yaku_results(player_id, yaku_code, game_id, round_no) |
+
+
+## 12. 検証方法と結果
+
+Node.js 22.13以降の組み込み `node:sqlite` を使い、プロジェクト直下で `node db/verify-schema.mjs` を実行する。Nodeは開発時の検証だけに使用し、アプリの実装言語はJavaのまま。
+
+2026-11-26に12項目すべて成功し、2026-11-30の資料整理時にも再実行して12項目すべて成功。移行、再適用の拒否、札マスタ保持、8本のFK、代打と復帰、同枠・同人・札の重複拒否、参照先不正、値制約、名前履歴・無効化、小数平均、失敗時ロールバック、回戦削除のCASCADEを確認した。実DBは読み取り専用で健全性と定義を確認し、テスト用データはメモリ上だけに作成した。
+
+検証データの一部の点数はDB制約・集計専用の仮数値であり、Javaの役判定・得点計算のテストを兼ねない。ゲームルールの具体的な札IDと期待得点を用いたJUnit、およびJSONからの通しテストは未実装。
