@@ -1,0 +1,81 @@
+package jp.hanaawase.persistence;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import jp.hanaawase.scoring.Card;
+import jp.hanaawase.scoring.CardMaster;
+import jp.hanaawase.scoring.CardType;
+
+/** Each operation owns a connection and a transaction; writes acquire the lock before validation. */
+public final class SqliteDatabase {
+    private final Path path;
+
+    public SqliteDatabase(Path path) {
+        this.path = path.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(this.path)) throw new IllegalArgumentException("Database does not exist: " + this.path);
+    }
+
+    public static SqliteDatabase initialize(Path target, Path projectRoot) throws IOException, SQLException {
+        // CREATE_NEW semantics: initialization can never reset an existing database.
+        Files.createFile(target);
+        SqliteDatabase database = new SqliteDatabase(target);
+        database.transaction(true, connection -> {
+            executeProjectScript(connection, Files.readString(projectRoot.resolve("hanafuda_cards.sql"), StandardCharsets.UTF_8));
+            executeProjectScript(connection, Files.readString(projectRoot.resolve("db/migrations/001_add_game_tables.sql"), StandardCharsets.UTF_8));
+            loadMaster(connection);
+            return null;
+        });
+        return database;
+    }
+
+    private static void executeProjectScript(Connection connection, String script) throws SQLException {
+        // The two repository DDL scripts have no quoted semicolons. Not a general SQL script parser.
+        for (String part : script.replaceAll("(?m)^\\s*--[^\\r\\n]*", "").split(";")) {
+            String sql = part.strip();
+            if (sql.isEmpty() || sql.matches("(?i)BEGIN(?: IMMEDIATE| TRANSACTION)?|COMMIT")
+                    || sql.matches("(?i)PRAGMA foreign_keys\\s*=\\s*ON")) continue;
+            try (Statement statement = connection.createStatement()) { statement.execute(sql); }
+        }
+    }
+
+    public <T> T transaction(boolean write, Work<T> work) throws SQLException, IOException {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + path)) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("PRAGMA foreign_keys=ON");
+                statement.execute("PRAGMA busy_timeout=5000");
+                statement.execute(write ? "BEGIN IMMEDIATE" : "BEGIN");
+            }
+            try {
+                T result = work.run(connection);
+                try (Statement statement = connection.createStatement()) { statement.execute("COMMIT"); }
+                return result;
+            } catch (SQLException | IOException | RuntimeException | Error failure) {
+                try (Statement statement = connection.createStatement()) { statement.execute("ROLLBACK"); }
+                catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                throw failure;
+            }
+        }
+    }
+
+    public static CardMaster loadMaster(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement(); var version = statement.executeQuery("PRAGMA user_version")) {
+            if (!version.next() || version.getInt(1) != 1) throw new IllegalStateException("Expected schema user_version=1");
+        }
+        var cards = new ArrayList<Card>();
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT * FROM cards ORDER BY card_id")) {
+            while (rows.next()) cards.add(new Card(rows.getInt("card_id"), rows.getInt("month"), rows.getString("name"),
+                    CardType.fromLabel(rows.getString("card_type")), rows.getInt("points"), rows.getString("image_path")));
+        }
+        return new CardMaster(cards);
+    }
+
+    @FunctionalInterface
+    public interface Work<T> { T run(Connection connection) throws SQLException, IOException; }
+}

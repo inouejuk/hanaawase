@@ -149,4 +149,4 @@ for (const role of Object.keys(unit.rolePoints)) {
   assert.ok(unit.cases.some(row => row.targetYaku === role && !row.expected.establishedYaku.includes(role)));
 }
 console.log(`PASS role expectation fixtures: ${unit.cases.length} (16 roles, positive and negative)`);
-console.log('STEP 2 data verification passed. Java scoring / JSON integration tests are still pending.');
+console.log('STEP 2 data verification passed. This script does not run the Java scoring / integration tests.');

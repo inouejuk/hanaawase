@@ -1,7 +1,7 @@
 # STEP 3 得点計算ロジックの設計・実装
 
 2026-11-30。対象は[機能仕様](phase1-functional-spec.md)F-03・F-05～F-09のうち、メモリ上で行えるマスタ検証・入力検証・札点・役判定・役点・回戦得点計算。
-Java 21の標準ライブラリだけで実装する。画面・DB・ネットワーク・外部依存ライブラリを使用しない。
+計算コアはJava 21の標準ライブラリだけで実装し、画面・DB・外部依存ライブラリを使用しない。STEP 5では外側に[JSON・SQLiteアダプター](phase1-guide.md)を追加した。
 
 ## クラスの責務
 
@@ -74,7 +74,7 @@ STEP 5で試合終了状態と組み合わせ、次回戦がある場合に親�
 
 ## ビルドと実装確認
 
-JDK 21がPATHにあるWindowsのPowerShellで実行する。Maven・Gradleは不要。
+JDK 21がPATHにあるWindowsのPowerShellで実行する。Maven・Gradleは不要。現在のビルドはSTEP 5のJSON・SQLite用依存関係も解決する。
 
 ```powershell
 .\build.ps1
@@ -100,10 +100,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
 検証は[ScoringVerification](src/test/java/jp/hanaawase/scoring/ScoringVerification.java)で行う。JUnitはまだ導入していない。
 build.ps1はテスト用にJSONの固定期待値をTSVへ移し、Java側が実際の計算結果と比較する。期待値をJavaの計算ロジックから生成しない。
 この変換は開発用の橋渡しで、アプリのJSON読込機能ではない。
-文字列の札ID・必須項目欠落・JSON構文エラー・重複JSONキーの4例は、JSON入力アダプターでの検証として未実装のまま維持する。
+文字列の札ID・必須項目欠落・JSON構文エラー・重複JSONキーの4例は、STEP 5でJSON入力アダプターを実装し、拒否できることを確認済み。
 
 ## 後続の作業
 
 STEP 4の計算テストは完了。既存62件と追加7,778件の結果と受け入れ条件への対応は[STEP 4テスト報告](step4-test-results.md)を参照。build.ps1 -Verifyは追加テストも実行する。
-JSON読込・型検証・重複JSONキー検出、確定回戦の二重登録・最小欠番・試合状態・有効プレイヤーの候補制御、保存直前の再確認は後続の入力・試合管理で実装する。
-STEP 5で回戦管理、累計・順位、修正・削除、履歴再開、個人成績、SQLite保存を接続する。
+JSON読込・型検証・重複JSONキー検出、確定回戦の二重登録・最小欠番・試合状態・有効プレイヤーの候補制御、保存直前の再確認は[STEP 5](phase1-guide.md)で実装済み。
+回戦管理、累計・順位、修正・削除、履歴再開、個人成績、SQLite保存もSTEP 5で接続・検証済み。
