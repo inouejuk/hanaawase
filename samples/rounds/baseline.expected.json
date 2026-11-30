@@ -1,0 +1,58 @@
+{
+  "gameId": 100,
+  "roundNo": 1,
+  "results": [
+    {
+      "playerId": 17,
+      "seatNo": 1,
+      "cardCount": 16,
+      "cardPoints": 88,
+      "establishedYaku": [
+        "AKATAN",
+        "OMOTE_SUGAWARA",
+        "FUJISHIMA"
+      ],
+      "appliedYaku": [
+        "AKATAN",
+        "OMOTE_SUGAWARA",
+        "FUJISHIMA"
+      ],
+      "yakuPoints": 90,
+      "roundScore": 140
+    },
+    {
+      "playerId": 18,
+      "seatNo": 2,
+      "cardCount": 16,
+      "cardPoints": 83,
+      "establishedYaku": [],
+      "appliedYaku": [],
+      "yakuPoints": 0,
+      "roundScore": -135
+    },
+    {
+      "playerId": 19,
+      "seatNo": 3,
+      "cardCount": 16,
+      "cardPoints": 93,
+      "establishedYaku": [
+        "KIRISHIMA",
+        "AMESHIMA"
+      ],
+      "appliedYaku": [
+        "KIRISHIMA",
+        "AMESHIMA"
+      ],
+      "yakuPoints": 40,
+      "roundScore": -5
+    }
+  ],
+  "nextDealerCandidates": [
+    {
+      "playerId": 17,
+      "seatNo": 1
+    }
+  ],
+  "cardPointsTotal": 264,
+  "roundScoreTotal": 0
+}

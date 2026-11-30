@@ -1,0 +1,124 @@
+{
+  "context": "context.json",
+  "validRounds": [
+    {
+      "id": "baseline",
+      "input": "rounds/baseline.json",
+      "expected": "rounds/baseline.expected.json"
+    },
+    {
+      "id": "reordered",
+      "input": "rounds/reordered.json",
+      "expected": "rounds/reordered.expected.json"
+    },
+    {
+      "id": "all-cards-one-player",
+      "input": "rounds/all-cards-one-player.json",
+      "expected": "rounds/all-cards-one-player.expected.json"
+    },
+    {
+      "id": "three-way-tie",
+      "input": "rounds/three-way-tie.json",
+      "expected": "rounds/three-way-tie.expected.json"
+    }
+  ],
+  "invalidRounds": [
+    {
+      "id": "duplicate-within",
+      "input": "invalid/duplicate-within.json",
+      "expectedIssues": [
+        "DUPLICATE_CARD",
+        "MISSING_CARD"
+      ]
+    },
+    {
+      "id": "duplicate-across",
+      "input": "invalid/duplicate-across.json",
+      "expectedIssues": [
+        "DUPLICATE_CARD",
+        "MISSING_CARD"
+      ]
+    },
+    {
+      "id": "missing-card",
+      "input": "invalid/missing-card.json",
+      "expectedIssues": [
+        "CARD_COUNT",
+        "MISSING_CARD"
+      ]
+    },
+    {
+      "id": "unknown-card",
+      "input": "invalid/unknown-card.json",
+      "expectedIssues": [
+        "UNKNOWN_CARD",
+        "MISSING_CARD"
+      ]
+    },
+    {
+      "id": "duplicate-player",
+      "input": "invalid/duplicate-player.json",
+      "expectedIssues": [
+        "DUPLICATE_PLAYER",
+        "SEAT_MISMATCH"
+      ]
+    },
+    {
+      "id": "unregistered-player",
+      "input": "invalid/unregistered-player.json",
+      "expectedIssues": [
+        "UNREGISTERED_PLAYER",
+        "SEAT_MISMATCH"
+      ]
+    },
+    {
+      "id": "only-two-players",
+      "input": "invalid/only-two-players.json",
+      "expectedIssues": [
+        "PLAYER_COUNT",
+        "CARD_COUNT",
+        "MISSING_CARD",
+        "SEAT_MISMATCH"
+      ]
+    },
+    {
+      "id": "string-card-id",
+      "input": "invalid/string-card-id.json",
+      "expectedIssues": [
+        "CARD_ID_TYPE",
+        "MISSING_CARD"
+      ]
+    },
+    {
+      "id": "missing-cardIds",
+      "input": "invalid/missing-cardIds.json",
+      "expectedIssues": [
+        "MISSING_CARD_IDS",
+        "CARD_COUNT",
+        "MISSING_CARD"
+      ]
+    },
+    {
+      "id": "round-out-of-range",
+      "input": "invalid/round-out-of-range.json",
+      "expectedIssues": [
+        "ROUND_RANGE"
+      ]
+    },
+    {
+      "id": "malformed",
+      "input": "invalid/malformed.json",
+      "expectedIssues": [
+        "JSON_SYNTAX"
+      ]
+    },
+    {
+      "id": "duplicate-json-key",
+      "input": "invalid/duplicate-json-key.json",
+      "expectedIssues": [
+        "DUPLICATE_JSON_KEY"
+      ]
+    }
+  ],
+  "yakuCases": "yaku-cases.json"
+}

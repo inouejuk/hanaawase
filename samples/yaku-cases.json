@@ -1,0 +1,840 @@
+{
+  "rolePoints": {
+    "GOKO": 200,
+    "SHIKO": 60,
+    "AKATAN": 40,
+    "AOTAN": 40,
+    "NANATAN": 40,
+    "ROKUTAN": 30,
+    "OMOTE_SUGAWARA": 30,
+    "NOMI": 30,
+    "MATSUKIRI_BOZU": 20,
+    "INOSHIKACHO": 20,
+    "HANAMI": 20,
+    "TSUKIMI": 20,
+    "KUSA": 20,
+    "FUJISHIMA": 20,
+    "KIRISHIMA": 20,
+    "AMESHIMA": 20
+  },
+  "cases": [
+    {
+      "id": "goko-present",
+      "targetYaku": "GOKO",
+      "cardIds": [
+        1,
+        9,
+        29,
+        41,
+        45
+      ],
+      "expected": {
+        "cardCount": 5,
+        "cardPoints": 100,
+        "establishedYaku": [
+          "GOKO",
+          "SHIKO",
+          "MATSUKIRI_BOZU"
+        ],
+        "appliedYaku": [
+          "GOKO",
+          "MATSUKIRI_BOZU"
+        ],
+        "yakuPoints": 220
+      }
+    },
+    {
+      "id": "goko-missing-one",
+      "targetYaku": "GOKO",
+      "cardIds": [
+        1,
+        9,
+        29,
+        41
+      ],
+      "expected": {
+        "cardCount": 4,
+        "cardPoints": 80,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "shiko-present",
+      "targetYaku": "SHIKO",
+      "cardIds": [
+        1,
+        9,
+        29,
+        45
+      ],
+      "expected": {
+        "cardCount": 4,
+        "cardPoints": 80,
+        "establishedYaku": [
+          "SHIKO",
+          "MATSUKIRI_BOZU"
+        ],
+        "appliedYaku": [
+          "SHIKO",
+          "MATSUKIRI_BOZU"
+        ],
+        "yakuPoints": 80
+      }
+    },
+    {
+      "id": "shiko-missing-one",
+      "targetYaku": "SHIKO",
+      "cardIds": [
+        1,
+        9,
+        29
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 60,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "akatan-present",
+      "targetYaku": "AKATAN",
+      "cardIds": [
+        2,
+        6,
+        10
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 15,
+        "establishedYaku": [
+          "AKATAN"
+        ],
+        "appliedYaku": [
+          "AKATAN"
+        ],
+        "yakuPoints": 40
+      }
+    },
+    {
+      "id": "akatan-missing-one",
+      "targetYaku": "AKATAN",
+      "cardIds": [
+        2,
+        6
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 10,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "aotan-present",
+      "targetYaku": "AOTAN",
+      "cardIds": [
+        22,
+        34,
+        38
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 15,
+        "establishedYaku": [
+          "AOTAN"
+        ],
+        "appliedYaku": [
+          "AOTAN"
+        ],
+        "yakuPoints": 40
+      }
+    },
+    {
+      "id": "aotan-missing-one",
+      "targetYaku": "AOTAN",
+      "cardIds": [
+        22,
+        34
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 10,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "nanatan-present",
+      "targetYaku": "NANATAN",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18,
+        22,
+        26
+      ],
+      "expected": {
+        "cardCount": 7,
+        "cardPoints": 35,
+        "establishedYaku": [
+          "AKATAN",
+          "NANATAN",
+          "ROKUTAN",
+          "KUSA"
+        ],
+        "appliedYaku": [
+          "AKATAN",
+          "NANATAN",
+          "KUSA"
+        ],
+        "yakuPoints": 100
+      }
+    },
+    {
+      "id": "nanatan-missing-one",
+      "targetYaku": "NANATAN",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18,
+        22
+      ],
+      "expected": {
+        "cardCount": 6,
+        "cardPoints": 30,
+        "establishedYaku": [
+          "AKATAN",
+          "ROKUTAN"
+        ],
+        "appliedYaku": [
+          "AKATAN",
+          "ROKUTAN"
+        ],
+        "yakuPoints": 70
+      }
+    },
+    {
+      "id": "rokutan-present",
+      "targetYaku": "ROKUTAN",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18,
+        22
+      ],
+      "expected": {
+        "cardCount": 6,
+        "cardPoints": 30,
+        "establishedYaku": [
+          "AKATAN",
+          "ROKUTAN"
+        ],
+        "appliedYaku": [
+          "AKATAN",
+          "ROKUTAN"
+        ],
+        "yakuPoints": 70
+      }
+    },
+    {
+      "id": "rokutan-missing-one",
+      "targetYaku": "ROKUTAN",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18
+      ],
+      "expected": {
+        "cardCount": 5,
+        "cardPoints": 25,
+        "establishedYaku": [
+          "AKATAN"
+        ],
+        "appliedYaku": [
+          "AKATAN"
+        ],
+        "yakuPoints": 40
+      }
+    },
+    {
+      "id": "omote_sugawara-present",
+      "targetYaku": "OMOTE_SUGAWARA",
+      "cardIds": [
+        1,
+        5,
+        9
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 50,
+        "establishedYaku": [
+          "OMOTE_SUGAWARA"
+        ],
+        "appliedYaku": [
+          "OMOTE_SUGAWARA"
+        ],
+        "yakuPoints": 30
+      }
+    },
+    {
+      "id": "omote_sugawara-missing-one",
+      "targetYaku": "OMOTE_SUGAWARA",
+      "cardIds": [
+        1,
+        5
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 30,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "nomi-present",
+      "targetYaku": "NOMI",
+      "cardIds": [
+        9,
+        29,
+        33
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 50,
+        "establishedYaku": [
+          "NOMI",
+          "HANAMI",
+          "TSUKIMI"
+        ],
+        "appliedYaku": [
+          "NOMI"
+        ],
+        "yakuPoints": 30
+      }
+    },
+    {
+      "id": "nomi-missing-one",
+      "targetYaku": "NOMI",
+      "cardIds": [
+        9,
+        29
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 40,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "matsukiri_bozu-present",
+      "targetYaku": "MATSUKIRI_BOZU",
+      "cardIds": [
+        1,
+        29,
+        45
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 60,
+        "establishedYaku": [
+          "MATSUKIRI_BOZU"
+        ],
+        "appliedYaku": [
+          "MATSUKIRI_BOZU"
+        ],
+        "yakuPoints": 20
+      }
+    },
+    {
+      "id": "matsukiri_bozu-missing-one",
+      "targetYaku": "MATSUKIRI_BOZU",
+      "cardIds": [
+        1,
+        29
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 40,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "inoshikacho-present",
+      "targetYaku": "INOSHIKACHO",
+      "cardIds": [
+        21,
+        25,
+        37
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 30,
+        "establishedYaku": [
+          "INOSHIKACHO"
+        ],
+        "appliedYaku": [
+          "INOSHIKACHO"
+        ],
+        "yakuPoints": 20
+      }
+    },
+    {
+      "id": "inoshikacho-missing-one",
+      "targetYaku": "INOSHIKACHO",
+      "cardIds": [
+        21,
+        25
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 20,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "hanami-present",
+      "targetYaku": "HANAMI",
+      "cardIds": [
+        9,
+        33
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 30,
+        "establishedYaku": [
+          "HANAMI"
+        ],
+        "appliedYaku": [
+          "HANAMI"
+        ],
+        "yakuPoints": 20
+      }
+    },
+    {
+      "id": "hanami-missing-one",
+      "targetYaku": "HANAMI",
+      "cardIds": [
+        9
+      ],
+      "expected": {
+        "cardCount": 1,
+        "cardPoints": 20,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "tsukimi-present",
+      "targetYaku": "TSUKIMI",
+      "cardIds": [
+        29,
+        33
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 30,
+        "establishedYaku": [
+          "TSUKIMI"
+        ],
+        "appliedYaku": [
+          "TSUKIMI"
+        ],
+        "yakuPoints": 20
+      }
+    },
+    {
+      "id": "tsukimi-missing-one",
+      "targetYaku": "TSUKIMI",
+      "cardIds": [
+        29
+      ],
+      "expected": {
+        "cardCount": 1,
+        "cardPoints": 20,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "kusa-present",
+      "targetYaku": "KUSA",
+      "cardIds": [
+        14,
+        18,
+        26
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 15,
+        "establishedYaku": [
+          "KUSA"
+        ],
+        "appliedYaku": [
+          "KUSA"
+        ],
+        "yakuPoints": 20
+      }
+    },
+    {
+      "id": "kusa-missing-one",
+      "targetYaku": "KUSA",
+      "cardIds": [
+        14,
+        18
+      ],
+      "expected": {
+        "cardCount": 2,
+        "cardPoints": 10,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "fujishima-present",
+      "targetYaku": "FUJISHIMA",
+      "cardIds": [
+        13,
+        14,
+        15,
+        16
+      ],
+      "expected": {
+        "cardCount": 4,
+        "cardPoints": 17,
+        "establishedYaku": [
+          "FUJISHIMA"
+        ],
+        "appliedYaku": [
+          "FUJISHIMA"
+        ],
+        "yakuPoints": 20
+      }
+    },
+    {
+      "id": "fujishima-missing-one",
+      "targetYaku": "FUJISHIMA",
+      "cardIds": [
+        13,
+        14,
+        15
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 16,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "kirishima-present",
+      "targetYaku": "KIRISHIMA",
+      "cardIds": [
+        45,
+        46,
+        47,
+        48
+      ],
+      "expected": {
+        "cardCount": 4,
+        "cardPoints": 23,
+        "establishedYaku": [
+          "KIRISHIMA"
+        ],
+        "appliedYaku": [
+          "KIRISHIMA"
+        ],
+        "yakuPoints": 20
+      }
+    },
+    {
+      "id": "kirishima-missing-one",
+      "targetYaku": "KIRISHIMA",
+      "cardIds": [
+        45,
+        46,
+        47
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 22,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "ameshima-present",
+      "targetYaku": "AMESHIMA",
+      "cardIds": [
+        41,
+        42,
+        43,
+        44
+      ],
+      "expected": {
+        "cardCount": 4,
+        "cardPoints": 36,
+        "establishedYaku": [
+          "AMESHIMA"
+        ],
+        "appliedYaku": [
+          "AMESHIMA"
+        ],
+        "yakuPoints": 20
+      }
+    },
+    {
+      "id": "ameshima-missing-one",
+      "targetYaku": "AMESHIMA",
+      "cardIds": [
+        41,
+        42,
+        43
+      ],
+      "expected": {
+        "cardCount": 3,
+        "cardPoints": 35,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "ribbons-5",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18
+      ],
+      "expected": {
+        "cardCount": 5,
+        "cardPoints": 25,
+        "establishedYaku": [
+          "AKATAN"
+        ],
+        "appliedYaku": [
+          "AKATAN"
+        ],
+        "yakuPoints": 40
+      }
+    },
+    {
+      "id": "ribbons-8",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18,
+        22,
+        26,
+        34
+      ],
+      "expected": {
+        "cardCount": 8,
+        "cardPoints": 40,
+        "establishedYaku": [
+          "AKATAN",
+          "NANATAN",
+          "ROKUTAN",
+          "KUSA"
+        ],
+        "appliedYaku": [
+          "AKATAN",
+          "NANATAN",
+          "KUSA"
+        ],
+        "yakuPoints": 100
+      }
+    },
+    {
+      "id": "ribbons-9",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18,
+        22,
+        26,
+        34,
+        38
+      ],
+      "expected": {
+        "cardCount": 9,
+        "cardPoints": 45,
+        "establishedYaku": [
+          "AKATAN",
+          "AOTAN",
+          "NANATAN",
+          "ROKUTAN",
+          "KUSA"
+        ],
+        "appliedYaku": [
+          "AKATAN",
+          "AOTAN",
+          "NANATAN",
+          "KUSA"
+        ],
+        "yakuPoints": 140
+      }
+    },
+    {
+      "id": "willow-does-not-make-six",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18,
+        43
+      ],
+      "expected": {
+        "cardCount": 6,
+        "cardPoints": 30,
+        "establishedYaku": [
+          "AKATAN"
+        ],
+        "appliedYaku": [
+          "AKATAN"
+        ],
+        "yakuPoints": 40
+      }
+    },
+    {
+      "id": "willow-does-not-make-seven",
+      "cardIds": [
+        2,
+        6,
+        10,
+        14,
+        18,
+        22,
+        43
+      ],
+      "expected": {
+        "cardCount": 7,
+        "cardPoints": 35,
+        "establishedYaku": [
+          "AKATAN",
+          "ROKUTAN"
+        ],
+        "appliedYaku": [
+          "AKATAN",
+          "ROKUTAN"
+        ],
+        "yakuPoints": 70
+      }
+    },
+    {
+      "id": "empty",
+      "cardIds": [],
+      "expected": {
+        "cardCount": 0,
+        "cardPoints": 0,
+        "establishedYaku": [],
+        "appliedYaku": [],
+        "yakuPoints": 0
+      }
+    },
+    {
+      "id": "shiko-suppresses-sugawara",
+      "cardIds": [
+        1,
+        5,
+        9,
+        29,
+        45
+      ],
+      "expected": {
+        "cardCount": 5,
+        "cardPoints": 90,
+        "establishedYaku": [
+          "SHIKO",
+          "OMOTE_SUGAWARA",
+          "MATSUKIRI_BOZU"
+        ],
+        "appliedYaku": [
+          "SHIKO",
+          "MATSUKIRI_BOZU"
+        ],
+        "yakuPoints": 80
+      }
+    },
+    {
+      "id": "goko-suppresses-sugawara",
+      "cardIds": [
+        1,
+        5,
+        9,
+        29,
+        41,
+        45
+      ],
+      "expected": {
+        "cardCount": 6,
+        "cardPoints": 110,
+        "establishedYaku": [
+          "GOKO",
+          "SHIKO",
+          "OMOTE_SUGAWARA",
+          "MATSUKIRI_BOZU"
+        ],
+        "appliedYaku": [
+          "GOKO",
+          "MATSUKIRI_BOZU"
+        ],
+        "yakuPoints": 220
+      }
+    },
+    {
+      "id": "nomi-with-extra-card",
+      "cardIds": [
+        9,
+        29,
+        33,
+        3
+      ],
+      "expected": {
+        "cardCount": 4,
+        "cardPoints": 51,
+        "establishedYaku": [
+          "NOMI",
+          "HANAMI",
+          "TSUKIMI"
+        ],
+        "appliedYaku": [
+          "NOMI"
+        ],
+        "yakuPoints": 30
+      }
+    }
+  ]
+}

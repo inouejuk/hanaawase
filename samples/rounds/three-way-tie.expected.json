@@ -1,0 +1,52 @@
+{
+  "gameId": 100,
+  "roundNo": 1,
+  "results": [
+    {
+      "playerId": 17,
+      "seatNo": 1,
+      "cardCount": 16,
+      "cardPoints": 88,
+      "establishedYaku": [],
+      "appliedYaku": [],
+      "yakuPoints": 0,
+      "roundScore": 0
+    },
+    {
+      "playerId": 18,
+      "seatNo": 2,
+      "cardCount": 16,
+      "cardPoints": 88,
+      "establishedYaku": [],
+      "appliedYaku": [],
+      "yakuPoints": 0,
+      "roundScore": 0
+    },
+    {
+      "playerId": 19,
+      "seatNo": 3,
+      "cardCount": 16,
+      "cardPoints": 88,
+      "establishedYaku": [],
+      "appliedYaku": [],
+      "yakuPoints": 0,
+      "roundScore": 0
+    }
+  ],
+  "nextDealerCandidates": [
+    {
+      "playerId": 17,
+      "seatNo": 1
+    },
+    {
+      "playerId": 18,
+      "seatNo": 2
+    },
+    {
+      "playerId": 19,
+      "seatNo": 3
+    }
+  ],
+  "cardPointsTotal": 264,
+  "roundScoreTotal": 0
+}

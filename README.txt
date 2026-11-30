@@ -8,13 +8,13 @@ Javaアプリは未実装です。Phase1は未完了で、Phase2までのMVPも�
 資料の読み方
   1. # 花札得点計算アプリ：開発方針と採用ルール.txt
      Java・SQLite、開発順序、3人48枚、16役・4例外・得点式の基準。
-  2. db/phase1-requirements.md
+  2. phase1-requirements.md
      Phase1の要件・入力と出力・採用ルール・受け入れ条件。
-  3. db/phase1-functional-spec.md
+  3. phase1-functional-spec.md
      F-01～F-18の機能仕様。試合、計算、保存、プレイヤー管理、個人成績、代打。
   4. db/DB設計.md
      8テーブルの論理・物理設計、PK/FK、ER図、移行・再構築・検証方法。
-  md配下は旧版の検討履歴です。実装時はdb配下の上記3文書を参照してください。
+  実装時はプロジェクト直下の要件定義書・機能仕様書と、db配下のDB設計書を参照してください。
 
 DBファイルと検証
   ・db/hanafuda_cards.db：現行SQLite。8テーブル・38カラム、user_version=1。
@@ -38,9 +38,17 @@ DBファイルと検証
   ・rounds.statusは設けず、行の存在で確定済みを表します。
   ・3結果・48枚・個人別得点式・試合状態更新は、Javaの同一トランザクションで保証します。
 
+STEP 2の成果物（2026-11-30）
+  ・札マスタ48件・264点、CSV・初期化SQL・既存SQLiteの全6列一致を確認しました。
+  ・samples/README.md：利用方法。samples/manifest.json：データ一覧。
+  ・正常回戦4例、不正入力12例、役判定41例と固定期待値を準備しました。
+  ・test-cases.md：期待得点の手計算と検証観点。
+  ・node samples/verify-data.mjs でデータの整合性を確認できます。
+  ・実DBへのサンプル登録は行っていません。Javaアプリのテストは未実施です。
+
 未実装と次の作業
-  1. 具体的な札IDと期待値を用意し、Javaの入力検証・16役・4例外・得点計算を実装する。
+  1. 準備済みのサンプル・期待値を使い、STEP 3でJavaの入力検証・16役・4例外・得点計算を実装し、STEP 4でテストする。
   2. JSON・保存・修正削除・履歴再開・個人成績を接続し、3/6/9/12回戦を検証する。
   3. Phase2の手入力画面を追加してMVPを完成させ、その後にPhase3の写真認識へ進む。
-  Main.java、Maven/Gradle設定、JUnit、具体的なtest-cases.mdは未作成です。
+  Main.java、Maven/Gradle設定、JUnitは未作成です。
   画像本体の存在・品質・対応関係は今回の確認対象に含めていません。

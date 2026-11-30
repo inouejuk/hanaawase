@@ -1,0 +1,26 @@
+{
+  "gameId": 100,
+  "totalRounds": 12,
+  "status": "IN_PROGRESS",
+  "confirmedRoundNos": [],
+  "players": [
+    {
+      "playerId": 17,
+      "seatNo": 1,
+      "nameAtGame": "テスト太郎",
+      "isActive": true
+    },
+    {
+      "playerId": 18,
+      "seatNo": 2,
+      "nameAtGame": "テスト花子",
+      "isActive": true
+    },
+    {
+      "playerId": 19,
+      "seatNo": 3,
+      "nameAtGame": "テスト次郎",
+      "isActive": true
+    }
+  ]
+}

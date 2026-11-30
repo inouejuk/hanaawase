@@ -7,7 +7,7 @@
 | 実DB | [hanafuda_cards.db](hanafuda_cards.db)：8テーブル・38カラム、PRAGMA user_version=1 |
 | DDL | [札マスタ初期化SQL](../hanafuda_cards.sql)、[001_add_game_tables.sql](migrations/001_add_game_tables.sql) |
 | 検証 | [verify-schema.mjs](verify-schema.mjs)：12項目。実DBは読み取り専用、テストデータはメモリ上 |
-| 関連資料 | [要件定義](phase1-requirements.md)、[機能仕様](phase1-functional-spec.md) |
+| 関連資料 | [要件定義](../phase1-requirements.md)、[機能仕様](../phase1-functional-spec.md) |
 
 本書にDBの案内・論理設計・物理設計を統合する。現行DBは実装済みで、cardsは48行、残る7テーブルは0行。Javaアプリの得点計算・入力検証・保存操作は未実装。
 
