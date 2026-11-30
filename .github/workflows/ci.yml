@@ -1,0 +1,48 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Java 21 / Maven / all verification tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21 and Maven cache
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: pom.xml
+
+      - name: Exclude application database from the runner workspace
+        shell: bash
+        run: |
+          # Delete only the checked-out copy on this disposable runner.
+          # Integration tests initialize their own SQLite DBs from the SQL files.
+          rm -f -- db/hanafuda_cards.db
+
+      - name: Build and verify with Maven
+        run: mvn --batch-mode --no-transfer-progress verify
+
+      - name: Run all existing Java verification tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # dependencies.ps1 uses USERPROFILE; map it to Linux HOME so that
+          # it shares the Maven repository populated and cached above.
+          $env:USERPROFILE = $env:HOME
+          & ./build.ps1 -Verify
