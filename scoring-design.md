@@ -1,0 +1,109 @@
+# STEP 3 得点計算ロジックの設計・実装
+
+2026-11-30。対象は[機能仕様](phase1-functional-spec.md)F-03・F-05～F-09のうち、メモリ上で行えるマスタ検証・入力検証・札点・役判定・役点・回戦得点計算。
+Java 21の標準ライブラリだけで実装する。画面・DB・ネットワーク・外部依存ライブラリを使用しない。
+
+## クラスの責務
+
+| クラス | 責務 |
+|---|---|
+| [Card / CardType](src/main/java/jp/hanaawase/scoring/Card.java) | 札のID・月・名前・種別・点・画像パスと、種別ごとの札点 |
+| [CardMaster](src/main/java/jp/hanaawase/scoring/CardMaster.java) | 48枚・264点・各種枚数・固定IDと月／種別／画像パスの対応を検証。未知ID・重複札を拒否 |
+| [CsvCardMasterReader](src/main/java/jp/hanaawase/io/CsvCardMasterReader.java) | 既存の6列UTF-8札マスタCSVを読み込むI/Oアダプター |
+| [CardPointCalculator](src/main/java/jp/hanaawase/scoring/CardPointCalculator.java) | 1人の取り札の札点を合計。0枚は0点 |
+| [Yaku](src/main/java/jp/hanaawase/scoring/Yaku.java) | F-07の16役のコード・表示名・所定役点・成立条件 |
+| [YakuDetector](src/main/java/jp/hanaawase/scoring/YakuDetector.java) | 1人の取り札に対し全役を判定。必要枚数以上で成立、同一役は1回 |
+| [YakuPointCalculator](src/main/java/jp/hanaawase/scoring/YakuPointCalculator.java) | 4つの重複例外を適用し、加算対象の役点を合計 |
+| [YakuResult](src/main/java/jp/hanaawase/scoring/YakuResult.java) | 成立役と加算対象フラグ。加算対象外の成立役も残す |
+| [ScoreModels](src/main/java/jp/hanaawase/scoring/ScoreModels.java) | 入力・所属枠のスナップショット・計算結果を表す不変の値 |
+| [RoundCalculator](src/main/java/jp/hanaawase/scoring/RoundCalculator.java) | 入力全体を検証してから3人の得点を計算し、枠順の結果と最高得点者を返す |
+
+計算処理はファイル読込や出力を行わない。CSV読込は呼出側で実行する。
+既存CSVは引用符を使わない6列形式であり、この読込器は引用符・列数の不一致を拒否する。汎用CSV編集ツールの仕様は対象外。
+マスタ上の画像パスは検証するが、画像ファイルは開かない。
+
+## データの流れ
+
+```text
+既存CSV → CsvCardMasterReader → 検証済みCardMaster
+                                         ↓
+RoundInput + RoundContext → RoundCalculatorの入力検証
+                                         ↓
+                      札点計算 + 16役判定 → 4例外適用 → 役点合計
+                                         ↓
+                 自分の札点 − 88 + 自分の役点×2 − 他2人の役点
+                                         ↓
+                 札点総和264・得点総和0を検算 → RoundResult
+```
+
+入力が異なる3人・3枠か、登録済みの人物か、札ID1～48が重複・不足なくそろうかを計算前に検証する。
+1人の役判定・札点計算では48枚未満の部分集合を許可するが、同一人物内の重複は拒否する。
+入力エラーはIllegalArgumentException、計算後の総和不一致はIllegalStateException、CSVの読込失敗はIOExceptionで呼出側に返す。
+結果・入力コレクションはコピーして保持し、入力順や呼出回数に左右されない。
+
+RoundContextは試合ID・予定回戦数（3/6/9/12）・playerIdからseatNoへの対応を呼出側から受け取る。
+同じ枠の歴代参加者が複数登録されていても、その回戦で担当するのは1人に限定する。
+コンテキストが正しい登録情報であることの取得・照合はSTEP 5の担当であり、このクラスはDBへ問い合わせない。
+
+## Javaからの呼出例
+
+```java
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
+import jp.hanaawase.io.CsvCardMasterReader;
+import jp.hanaawase.scoring.RoundCalculator;
+import jp.hanaawase.scoring.ScoreModels.*;
+
+var master = CsvCardMasterReader.read(Path.of("hanafuda_cards.csv"));
+var context = new RoundContext(100L, 12, Map.of(17L, 1, 18L, 2, 19L, 3));
+var input = new RoundInput(100L, 1, List.of(
+    new PlayerCards(17L, IntStream.rangeClosed(1, 16).boxed().toList()),
+    new PlayerCards(18L, IntStream.rangeClosed(17, 32).boxed().toList()),
+    new PlayerCards(19L, IntStream.rangeClosed(33, 48).boxed().toList())
+));
+var result = new RoundCalculator(master).calculate(input, context);
+// result.results(): 枠順に回戦得点140、-135、-5。合計0。
+// result.highestScorers(): playerId=17、seatNo=1。
+```
+
+PlayerScoreから札枚数・札点・成立役・加算役・役点・回戦得点を参照できる。
+highestScorersは当該回戦の最高得点者全員であり、確定済み試合状態に基づく「次回戦の有無」の判断は行わない。
+STEP 5で試合終了状態と組み合わせ、次回戦がある場合に親候補として扱う。
+
+## ビルドと実装確認
+
+JDK 21がPATHにあるWindowsのPowerShellで実行する。Maven・Gradleは不要。
+
+```powershell
+.\build.ps1
+.\build.ps1 -Verify
+```
+
+実行ポリシーでスクリプトを起動できない環境では、管理方針に従い、必要に応じて次のように当該プロセスだけに適用する。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
+```
+
+出力先はbuild/classesとbuild/test-classesで、Git管理対象外。
+コンパイルはUTF-8・Java 21指定で、全警告をエラー扱いにして実行する。
+
+2026-11-30に以下の実装確認が成功した。
+
+- [固定期待値](samples/manifest.json)に対する41件の役判定・札点・役点の一致。
+- 正常回戦4件の全員の内訳・得点・最高得点者・順序非依存・再現性の一致。
+- 型付き入力として表現できる不正回戦8件の拒否（札重複、札不足、未知札、人物重複、未登録人物、人数不足、回戦範囲外）。
+- 異なる試合ID・同一枠・単体計算の不正ID／重複・役一覧重複・不完全／重複マスタの拒否、入力のコピー、代打の所属枠による計算の9件。
+
+検証は[ScoringVerification](src/test/java/jp/hanaawase/scoring/ScoringVerification.java)で行う。JUnitはまだ導入していない。
+build.ps1はテスト用にJSONの固定期待値をTSVへ移し、Java側が実際の計算結果と比較する。期待値をJavaの計算ロジックから生成しない。
+この変換は開発用の橋渡しで、アプリのJSON読込機能ではない。
+文字列の札ID・必須項目欠落・JSON構文エラー・重複JSONキーの4例は、JSON入力アダプターでの検証として未実装のまま維持する。
+
+## 後続の作業
+
+STEP 4で計算テストを整理・拡充し、受け入れ条件に照らしてレビューする。
+JSON読込・型検証・重複JSONキー検出、確定回戦の二重登録・最小欠番・試合状態・有効プレイヤーの候補制御、保存直前の再確認は後続の入力・試合管理で実装する。
+STEP 5で回戦管理、累計・順位、修正・削除、履歴再開、個人成績、SQLite保存を接続する。

@@ -1,0 +1,59 @@
+param([switch]$Verify)
+
+$ErrorActionPreference = 'Stop'
+$projectRoot = $PSScriptRoot
+$mainOutput = Join-Path $projectRoot 'build/classes'
+$testOutput = Join-Path $projectRoot 'build/test-classes'
+New-Item -ItemType Directory -Force -Path $mainOutput | Out-Null
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src/main/java') -Recurse -Filter '*.java' | ForEach-Object FullName)
+& javac --release 21 -encoding UTF-8 -Xlint:all -Werror -d $mainOutput @sources
+if ($LASTEXITCODE -ne 0) { throw 'Java compilation failed' }
+Write-Output 'Java 21 compilation passed.'
+if (-not $Verify) { return }
+
+# Test bridge only: translate JSON fixtures into typed TSV for the Java core.
+# Production JSON parsing, duplicate-key detection, and persistence are separate work.
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$samplesRoot = Join-Path $projectRoot 'samples'
+$manifest = Get-Content -LiteralPath (Join-Path $samplesRoot 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$context = Get-Content -LiteralPath (Join-Path $samplesRoot $manifest.context) -Raw -Encoding UTF8 | ConvertFrom-Json
+$lines = New-Object 'System.Collections.Generic.List[string]'
+foreach ($player in $context.players) {
+    $lines.Add((@('C', $context.gameId, $context.totalRounds, $player.playerId, $player.seatNo) -join "`t"))
+}
+$units = Get-Content -LiteralPath (Join-Path $samplesRoot $manifest.yakuCases) -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($case in $units.cases) {
+    $expected = $case.expected
+    $lines.Add((@('U', $case.id, ($case.cardIds -join ','), $expected.cardCount, $expected.cardPoints,
+        ($expected.establishedYaku -join ','), ($expected.appliedYaku -join ','), $expected.yakuPoints) -join "`t"))
+}
+foreach ($case in $manifest.validRounds) {
+    $inputData = Get-Content -LiteralPath (Join-Path $samplesRoot $case.input) -Raw -Encoding UTF8 | ConvertFrom-Json
+    $expected = Get-Content -LiteralPath (Join-Path $samplesRoot $case.expected) -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($player in $inputData.capturedCards) {
+        $row = $expected.results | Where-Object { $_.playerId -eq $player.playerId }
+        $highest = @($expected.nextDealerCandidates | Where-Object { $_.playerId -eq $player.playerId }).Count -gt 0
+        $lines.Add((@('R', $case.id, $inputData.gameId, $inputData.roundNo, $player.playerId, $row.seatNo,
+            ($player.cardIds -join ','), $row.cardCount, $row.cardPoints, ($row.establishedYaku -join ','),
+            ($row.appliedYaku -join ','), $row.yakuPoints, $row.roundScore, $highest) -join "`t"))
+    }
+}
+$typedInvalidCases = @('duplicate-within', 'duplicate-across', 'missing-card', 'unknown-card',
+    'duplicate-player', 'unregistered-player', 'only-two-players', 'round-out-of-range')
+foreach ($case in $manifest.invalidRounds) {
+    if ($case.id -notin $typedInvalidCases) { continue }
+    $inputData = Get-Content -LiteralPath (Join-Path $samplesRoot $case.input) -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($player in $inputData.capturedCards) {
+        $lines.Add((@('I', $case.id, $inputData.gameId, $inputData.roundNo, $player.playerId,
+            ($player.cardIds -join ',')) -join "`t"))
+    }
+}
+$fixturePath = Join-Path $projectRoot 'build/scoring-fixtures.tsv'
+[System.IO.File]::WriteAllLines($fixturePath, $lines, $utf8)
+New-Item -ItemType Directory -Force -Path $testOutput | Out-Null
+$testSources = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src/test/java') -Recurse -Filter '*.java' | ForEach-Object FullName)
+& javac --release 21 -encoding UTF-8 -Xlint:all -Werror -cp $mainOutput -d $testOutput @testSources
+if ($LASTEXITCODE -ne 0) { throw 'Verification harness compilation failed' }
+$classPath = $mainOutput + [System.IO.Path]::PathSeparator + $testOutput
+& java -cp $classPath jp.hanaawase.scoring.ScoringVerification (Join-Path $projectRoot 'hanafuda_cards.csv') $fixturePath
+if ($LASTEXITCODE -ne 0) { throw 'Java scoring verification failed' }
