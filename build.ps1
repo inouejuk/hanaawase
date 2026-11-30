@@ -57,3 +57,5 @@ if ($LASTEXITCODE -ne 0) { throw 'Verification harness compilation failed' }
 $classPath = $mainOutput + [System.IO.Path]::PathSeparator + $testOutput
 & java -cp $classPath jp.hanaawase.scoring.ScoringVerification (Join-Path $projectRoot 'hanafuda_cards.csv') $fixturePath
 if ($LASTEXITCODE -ne 0) { throw 'Java scoring verification failed' }
+& java -cp $classPath jp.hanaawase.scoring.ScoringContractVerification (Join-Path $projectRoot 'hanafuda_cards.csv') (Join-Path $projectRoot 'build/contract-fixtures')
+if ($LASTEXITCODE -ne 0) { throw 'STEP 4 scoring contract verification failed' }

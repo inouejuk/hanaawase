@@ -423,7 +423,7 @@ PK/FK・参照キー、型・制約・削除方式・実装済みDDLは[DB設計
 
 ## 7. テスト・受け入れ条件
 
-以下はアプリの確認観点であり、実施済みテスト結果ではない。具体的な札ID・期待値は [test-cases.md](test-cases.md) と [サンプルデータ](samples/README.md) に整備済み（STEP 2）。JavaのJUnit・JSON結合テストは未作成。DB制約の実行済み検証は[DB設計](db/DB設計.md)を参照。
+以下はアプリ全体の確認観点。Javaの計算部分については[STEP 4テスト報告](step4-test-results.md)に実施結果と未確認範囲を記載する。具体的な札ID・期待値は [test-cases.md](test-cases.md) と [サンプルデータ](samples/README.md) に整備済み（STEP 2）。JavaのJUnit・JSON結合テストは未作成。DB制約の実行済み検証は[DB設計](db/DB設計.md)を参照。
 
 ### 7.1 共通機能
 
