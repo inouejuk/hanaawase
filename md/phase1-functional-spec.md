@@ -1,12 +1,14 @@
 # 花札得点計算アプリ Phase1 機能仕様書（仮案）
 
+> **旧版・履歴参照用（Ver.0.1）**：第7章の未承認表記は作成当時の状態。後続の [機能仕様Ver.1.0](../db/phase1-functional-spec_v1.0.md) で14項目が承認されている。プレイヤーID・個人成績・代打の変更は [機能仕様Ver.1.1](../db/phase1-functional-spec_v1.1-draft.md) を参照する。
+
 | 項目 | 内容 |
 |---|---|
 | バージョン | 0.1（検討用） |
 | 作成日 | 2026-11-24 |
 | 対象 | 3人用「花合わせ」・Phase1 |
 | 前提技術 | Java、SQLite、JSON、JUnit |
-| 基準資料 | phase1-requirements_updated.md（Ver.0.2）、DB設計仮置き.md（image_path 統合版）、hanafuda_cards.csv（6カラム版） |
+| 基準資料 | [phase1-requirements_20261124.md](phase1-requirements_20261124.md)（Ver.0.2）、[DB設計仮置き.md](DB設計仮置き.md)（image_path 統合版）、[hanafuda_cards.csv](../hanafuda_cards.csv)（6カラム版） |
 | 状態 | 仮案。レビュー後に確定する |
 
 ## 1. 目的と前提
