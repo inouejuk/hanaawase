@@ -34,7 +34,7 @@ yaku-cases.jsonは1人の役判定・札点用データで、3人48枚の完了�
 | [baseline](rounds/baseline.json) | 各16枚、複数役、負の得点 | 140 / -135 / -5 |
 | [reordered](rounds/reordered.json) | baselineの担当者順・札順を変更。期待結果は同じ | 140 / -135 / -5 |
 | [all-cards-one-player](rounds/all-cards-one-player.json) | 枠1が48枚、枠2・3が0枚。16役が成立、11役を加算 | 1116 / -558 / -558 |
-| [three-way-tie](rounds/three-way-tie.json) | 各88札点、役なし、親候補3人 | 0 / 0 / 0 |
+| [three-way-tie](rounds/three-way-tie.json) | 各88札点、役なし、最高得点者3人。親は回戦番号で固定 | 0 / 0 / 0 |
 
 ## 検証方法と範囲
 
