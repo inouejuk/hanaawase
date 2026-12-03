@@ -48,6 +48,7 @@ public final class PersistenceVerification {
         test.section("all 4 normal / 12 invalid JSON fixtures", test::jsonFixtures);
         test.section("strict JSON types and syntax", test::jsonBoundaries);
         test.section("round persistence, names, substitutes, personal statistics", test::roundAndStatistics);
+        test.section("player changes protected by all in-progress memberships", test::playerChangeProtection);
         test.section("ties and range summaries", test::tiesAndRanges);
         test.section("isolated personal averages and applied/established role history", test::isolatedStatistics);
         test.section("3/6/9/12 rounds, reopen, edit, delete, refill", test::lifecycle);
@@ -183,9 +184,12 @@ public final class PersistenceVerification {
             equal(service.summary(id, null), before, "no duplicate or skipped registration");
         });
         check("fixed names survive rename and new game gets new name", () -> {
-            service.renamePlayer(a, "改名");
-            equal(service.round(id, 1).results().getFirst().nameAtGame(), "テスト太郎", "old fixed name");
-            equal(service.startGame(players()).participants().getFirst().nameAtGame(), "改名", "new fixed name");
+            List<Long> dedicated = newPlayers("固定名");
+            long completed = service.startGame(3, dedicated).gameId();
+            complete(completed, dedicated);
+            service.renamePlayer(dedicated.getFirst(), "改名");
+            equal(service.round(completed, 1).results().getFirst().nameAtGame(), "固定名A", "old fixed name");
+            equal(service.startGame(dedicated).participants().getFirst().nameAtGame(), "改名", "new fixed name");
         });
         Player sub = service.registerPlayer("代打");
         Player reserve = service.registerPlayer("未出場");
@@ -219,16 +223,172 @@ public final class PersistenceVerification {
             equal(service.summary(id, null).standings().getFirst().totalScore(), 279L, "same seat cumulative total");
             equal(service.summary(id, null).changes(), List.of(new SeatChange(2, 2, b, sub.playerId(), "代打")), "confirmed substitution history");
         });
-        check("inactive participant history and new selection", () -> {
-            service.deactivatePlayer(sub.playerId());
+        check("active-game participant cannot be deactivated and history remains", () -> {
+            rejects(GameService.PlayerChangeBlockedException.class, () -> service.deactivatePlayer(sub.playerId()));
             equal(service.personalStats(sub.playerId()).confirmedRoundCount(), 1L, "history retained");
-            rejects(IllegalArgumentException.class, () -> service.registerSubstitute(id, 2, sub.playerId()));
+            equal(service.personalStats(sub.playerId()).player().active(), true, "rejected deactivation keeps active state");
         });
         check("range excludes later rounds and invalid ranges fail", () -> {
             equal(service.summary(id, 1).standings().stream().map(Standing::totalScore).toList(), List.of(140L, -135L, -5L), "through round 1");
             rejects(IllegalArgumentException.class, () -> service.summary(id, 0));
             rejects(IllegalArgumentException.class, () -> service.summary(id, 13));
             rejects(IllegalArgumentException.class, () -> service.summary(999999, null));
+        });
+    }
+
+    private List<Long> newPlayers(String prefix) throws Exception {
+        var ids = new ArrayList<Long>();
+        for (String suffix : List.of("A", "B", "C")) ids.add(service.registerPlayer(prefix + suffix).playerId());
+        return List.copyOf(ids);
+    }
+
+    private RoundInput assigned(long gameId, int number, List<Long> ids) throws IOException {
+        var original = baseline(gameId, number).capturedCards();
+        var cards = new ArrayList<PlayerCards>();
+        for (int seat = 0; seat < 3; seat++) cards.add(new PlayerCards(ids.get(seat), original.get(seat).cardIds()));
+        return new RoundInput(gameId, number, cards);
+    }
+
+    private void complete(long gameId, List<Long> ids) throws Exception {
+        Integer next;
+        while ((next = service.game(gameId).nextRoundNo()) != null) service.saveRound(assigned(gameId, next, ids), false);
+    }
+
+    private void blocked(GameService caller, long playerId, List<Long> gameIds) throws Exception {
+        byte[] before = Files.readAllBytes(database);
+        for (boolean rename : List.of(true, false)) {
+            try {
+                if (rename) caller.renamePlayer(playerId, "拒否される名前");
+                else caller.deactivatePlayer(playerId);
+                throw new AssertionError("Blocked player was changed");
+            } catch (GameService.PlayerChangeBlockedException expected) {
+                equal(expected.playerId(), playerId, "blocked player ID");
+                equal(expected.gameIds(), gameIds, "all blocking game IDs");
+                if (!expected.getMessage().contains(rename ? "名前を変更できません" : "削除できません")) {
+                    throw new AssertionError("Missing actionable Japanese reason");
+                }
+            }
+            equal(java.util.Arrays.equals(before, Files.readAllBytes(database)), true, "rejection leaves entire DB unchanged");
+        }
+    }
+
+    private void playerChangeProtection() throws Exception {
+        check("unassigned player can change; name and unknown-ID validation remain", () -> {
+            long free = service.registerPlayer("自由").playerId();
+            equal(service.inProgressGameIds(free), List.of(), "no memberships");
+            equal(service.renamePlayer(free, " 新しい名 ").name(), "新しい名", "valid rename");
+            for (String invalid : List.of("", " ", "x".repeat(256), "bad\0name")) {
+                rejects(IllegalArgumentException.class, () -> service.renamePlayer(free, invalid));
+            }
+            equal(service.deactivatePlayer(free).active(), false, "free player deactivated");
+            rejects(IllegalArgumentException.class, () -> service.renamePlayer(999999, "不明"));
+            rejects(IllegalArgumentException.class, () -> service.deactivatePlayer(999999));
+            rejects(IllegalArgumentException.class, () -> service.inProgressGameIds(999999));
+        });
+        List<Long> ids = newPlayers("所属保護");
+        long first = service.startGame(3, ids).gameId();
+        check("zero confirmed rounds already blocks rename and disable", () -> {
+            equal(service.game(first).confirmedRoundCount(), 0, "before first round");
+            blocked(service, ids.getFirst(), List.of(first));
+        });
+        check("recreated service sees persisted unfinished memberships", () ->
+                blocked(new GameService(database), ids.getFirst(), List.of(first)));
+        check("same name with another ID is independent", () -> {
+            long sameName = service.registerPlayer("所属保護A").playerId();
+            equal(service.renamePlayer(sameName, "別人").name(), "別人", "ID-based rename");
+            equal(service.deactivatePlayer(sameName).active(), false, "ID-based disable");
+            blocked(service, ids.getFirst(), List.of(first));
+        });
+        service.saveRound(assigned(first, 1, ids), false);
+        check("current participant with saved results remains protected", () -> blocked(service, ids.getFirst(), List.of(first)));
+        long substitute = service.registerPlayer("所属保護代打").playerId();
+        service.registerSubstitute(first, 1, substitute);
+        check("substitute with no appearances and replaced original are protected", () -> {
+            equal(service.personalStats(substitute).confirmedRoundCount(), 0L, "membership without appearance");
+            blocked(service, substitute, List.of(first));
+            blocked(service, ids.getFirst(), List.of(first));
+        });
+        List<Long> substituted = List.of(substitute, ids.get(1), ids.get(2));
+        check("protected players still support scores, reads, substitutes, return and new games", () -> {
+            service.saveRound(assigned(first, 2, substituted), false);
+            service.saveRound(assigned(first, 2, substituted), true);
+            equal(service.round(first, 2).results().getFirst().playerId(), substitute, "substitute saved");
+            service.registerSubstitute(first, 1, ids.getFirst());
+            equal(service.summary(first, null).rounds().size(), 2, "history and totals readable");
+            equal(service.personalStats(substitute).confirmedRoundCount(), 1L, "personal statistics readable");
+        });
+        long second = service.startGame(3, ids).gameId();
+        check("all unfinished game IDs returned without current-screen filtering", () ->
+                blocked(service, ids.getFirst(), List.of(first, second)));
+        complete(first, ids);
+        check("one completed game cannot release another unfinished membership", () -> {
+            blocked(service, ids.getFirst(), List.of(second));
+            equal(service.inProgressGameIds(substitute), List.of(), "completed-only substitute released");
+            equal(service.renamePlayer(substitute, "終了後代打").name(), "終了後代打", "completed-only rename");
+            equal(service.deactivatePlayer(substitute).active(), false, "completed-only disable");
+            equal(service.round(first, 2).results().getFirst().nameAtGame(), "所属保護代打", "substitute snapshot retained");
+            equal(service.personalStats(substitute).confirmedRoundCount(), 1L, "inactive history retained");
+        });
+        complete(second, ids);
+        check("all memberships completed permits rename and disable", () -> {
+            equal(service.inProgressGameIds(ids.getFirst()), List.of(), "latest completed statuses");
+            equal(service.renamePlayer(ids.getFirst(), "全試合終了後").name(), "全試合終了後", "rename unlocked");
+            equal(service.deactivatePlayer(ids.getFirst()).active(), false, "disable unlocked");
+            equal(service.round(first, 1).results().getFirst().nameAtGame(), "所属保護A", "original snapshot intact");
+        });
+        Summary beforeReopen = service.summary(first, null);
+        service.deleteRound(first, 1, true);
+        check("deleting completed round reapplies restrictions, even to inactive members", () -> {
+            equal(service.game(first).status(), "IN_PROGRESS", "reopened");
+            equal(service.game(first).nextRoundNo(), 1, "missing first round");
+            blocked(service, ids.getFirst(), List.of(first));
+            blocked(service, substitute, List.of(first));
+        });
+        check("inactive existing members can refill and edit without reactivation", () -> {
+            rejects(IllegalArgumentException.class, () -> service.registerSubstitute(first, 1, ids.getFirst()));
+            rejects(IllegalArgumentException.class, () -> service.registerSubstitute(first, 1, substitute));
+            rejects(IllegalArgumentException.class, () -> service.startGame(3, ids));
+            service.saveRound(assigned(first, 1, ids), false);
+            service.saveRound(assigned(first, 1, ids), true);
+            equal(service.summary(first, null), beforeReopen, "refilled data and fixed names unchanged");
+            equal(service.personalStats(ids.getFirst()).player().active(), false, "no automatic reactivation");
+        });
+        List<Long> legacy = newPlayers("旧版");
+        long legacyGame = service.startGame(3, legacy).gameId();
+        // Fixture for pre-existing legacy data only; application operations never bypass the guard.
+        sql("UPDATE players SET is_active=0 WHERE player_id=" + legacy.getFirst());
+        check("legacy inactive member with zero appearances can save and retain membership", () -> {
+            blocked(new GameService(database), legacy.getFirst(), List.of(legacyGame));
+            rejects(IllegalArgumentException.class, () -> service.registerSubstitute(legacyGame, 1, legacy.getFirst()));
+            service.saveRound(assigned(legacyGame, 1, legacy), false);
+            equal(service.game(legacyGame).participants().size(), 3, "no automatic membership addition");
+            equal(service.personalStats(legacy.getFirst()).player().active(), false, "legacy remains inactive");
+        });
+        check("new inactive player cannot join as substitute", () -> {
+            long inactive = service.registerPlayer("無効な新代打").playerId();
+            service.deactivatePlayer(inactive);
+            rejects(IllegalArgumentException.class, () -> service.registerSubstitute(legacyGame, 1, inactive));
+            equal(service.inProgressGameIds(inactive), List.of(), "no membership added");
+        });
+        check("concurrent game start and disable serialize against the same DB", () -> {
+            List<Long> race = newPlayers("並行所属");
+            var gate = new CountDownLatch(1);
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                var start = pool.submit(() -> {
+                    gate.await();
+                    try { new GameService(database).startGame(3, race); return true; }
+                    catch (IllegalArgumentException expected) { return false; }
+                });
+                var disable = pool.submit(() -> {
+                    gate.await();
+                    try { new GameService(database).deactivatePlayer(race.getFirst()); return true; }
+                    catch (GameService.PlayerChangeBlockedException expected) { return false; }
+                });
+                gate.countDown();
+                equal(start.get() != disable.get(), true, "exactly one succeeds");
+                boolean hasGame = !service.inProgressGameIds(race.getFirst()).isEmpty();
+                equal(service.personalStats(race.getFirst()).player().active(), hasGame, "no inactive newly joined player");
+            }
         });
     }
 
@@ -549,6 +709,28 @@ public final class PersistenceVerification {
             process(cli, "init", root.toString());
             process(cli, "player-add", "人物1"); process(cli, "player-add", "人物2"); process(cli, "player-add", "人物3");
             equal(process(cli, "game-start", "1", "2", "3").get("totalRounds").asInt(), 12, "console default");
+        });
+        check("console rejects player changes with exit 1 and reason before the first round", () -> {
+            byte[] before = Files.readAllBytes(cli);
+            for (List<String> command : List.of(List.of("player-rename", "1", "拒否名"), List.of("player-disable", "1"))) {
+                var args = new ArrayList<String>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp", System.getProperty("java.class.path"), "jp.hanaawase.Main", cli.toString()));
+                args.addAll(command);
+                Path stderr = workspace.resolve(command.getFirst() + "-blocked.log");
+                var rejected = new ProcessBuilder(args).redirectError(stderr.toFile()).start();
+                equal(new String(rejected.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), "", "no success JSON");
+                equal(rejected.waitFor(), 1, "existing error exit contract");
+                String error = Files.readString(stderr);
+                if (!error.contains("ERROR: 進行中の試合に参加しているため") || !error.contains("[1]")) {
+                    throw new AssertionError("Missing CLI reason or game ID: " + error);
+                }
+                equal(java.util.Arrays.equals(before, Files.readAllBytes(cli)), true, "CLI rejection leaves DB unchanged");
+            }
+        });
+        check("console still permits unassigned player rename and disable", () -> {
+            long free = process(cli, "player-add", "自由人物").get("playerId").asLong();
+            equal(process(cli, "player-rename", Long.toString(free), "自由改名").get("name").asText(), "自由改名", "CLI rename");
+            equal(process(cli, "player-disable", Long.toString(free)).get("active").asBoolean(), false, "CLI disable");
         });
         var input = new ObjectMapper().readTree(root.resolve("samples/rounds/baseline.json").toFile());
         ((com.fasterxml.jackson.databind.node.ObjectNode) input).put("gameId", 1);

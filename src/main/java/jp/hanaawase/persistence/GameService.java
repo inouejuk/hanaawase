@@ -35,6 +35,7 @@ public final class GameService {
         String normalized = validName(name);
         return database.transaction(true, c -> {
             player(c, playerId);
+            requirePlayerChangeAllowed(c, playerId, "進行中の試合に参加しているため、このプレイヤーの名前を変更できません。");
             update(c, "UPDATE players SET player_name=? WHERE player_id=?", normalized, playerId);
             return player(c, playerId);
         });
@@ -43,6 +44,7 @@ public final class GameService {
     public Player deactivatePlayer(long playerId) throws SQLException, IOException {
         return database.transaction(true, c -> {
             player(c, playerId);
+            requirePlayerChangeAllowed(c, playerId, "進行中の試合に参加しているため、このプレイヤーを削除できません。");
             update(c, "UPDATE players SET is_active=0 WHERE player_id=?", playerId);
             return player(c, playerId);
         });
@@ -51,6 +53,45 @@ public final class GameService {
     public List<Player> players(boolean activeOnly) throws SQLException, IOException {
         return database.transaction(false, c -> query(c, "SELECT * FROM players "
                 + (activeOnly ? "WHERE is_active=1 " : "") + "ORDER BY player_id", GameService::playerRow));
+    }
+
+    /** Current memberships, including substitutes who have never appeared in a saved round. */
+    public List<Long> inProgressGameIds(long playerId) throws SQLException, IOException {
+        return database.transaction(false, c -> {
+            player(c, playerId);
+            return inProgressGameIds(c, playerId);
+        });
+    }
+
+    private static List<Long> inProgressGameIds(Connection c, long playerId) throws SQLException {
+        return List.copyOf(query(c, """
+                SELECT g.game_id FROM players p
+                JOIN game_players gp ON gp.player_id=p.player_id
+                JOIN games g ON g.game_id=gp.game_id
+                WHERE p.player_id=? AND g.status='IN_PROGRESS'
+                ORDER BY g.game_id
+                """, row -> row.getLong(1), playerId));
+    }
+
+    private static void requirePlayerChangeAllowed(Connection c, long playerId, String message) throws SQLException {
+        List<Long> gameIds = inProgressGameIds(c, playerId);
+        if (!gameIds.isEmpty()) throw new PlayerChangeBlockedException(playerId, gameIds, message);
+    }
+
+    /** Shared by CLI and future Web callers; the IDs are derived, never a persisted change flag. */
+    public static final class PlayerChangeBlockedException extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+        private final long playerId;
+        private final ArrayList<Long> gameIds;
+
+        private PlayerChangeBlockedException(long playerId, List<Long> gameIds, String message) {
+            super(message + " 進行中の試合ID: " + gameIds);
+            this.playerId = playerId;
+            this.gameIds = new ArrayList<>(gameIds);
+        }
+
+        public long playerId() { return playerId; }
+        public List<Long> gameIds() { return List.copyOf(gameIds); }
     }
 
     public Game startGame(List<Long> playerIds) throws SQLException, IOException { return startGame(12, playerIds); }

@@ -287,6 +287,8 @@ ER図はキーによる関連を表す。正常な確定回戦では結果3件�
 
 **参照制約の有効化：** SQLiteで実装する際は、接続ごとに `PRAGMA foreign_keys = ON;` を有効にし、テストでも `PRAGMA foreign_key_check;` を実行する。外部キーの参照先に指定する列組は、PKまたは一致するUNIQUEが必要になる。
 
+人物の改名・無効化は[機能仕様F-16](../phase1-functional-spec.md#f-16-プレイヤーマスタ管理)の共通Javaガードで制御する。対象player_idのgame_playersとgamesを結合し、IN_PROGRESSの所属が1件でもあればUPDATEを拒否する。出場0件でも対象とし、round_resultsでは判定しない。判定とUPDATEは同じBEGIN IMMEDIATE内で行い、変更可否フラグ・列・テーブル・トリガーは追加しない。全試合終了・回戦削除後の最新状態で再判定し、既存の8テーブル・user_version=1を維持する。
+
 **保存順序：** `rounds` → `round_results` → `captured_cards`・`round_yaku_results`。修正時は関連行を安全な順序で削除・再挿入する。新規・修正・削除は同じトランザクションで扱う。回戦削除はroundsから結果・取り札・成立役へのCASCADEを使用する。
 
 ### 9.1 保存値の検算
