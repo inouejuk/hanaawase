@@ -1,5 +1,7 @@
 # STEP 5 保存・回戦管理のテスト報告
 
+以下の本文は2026-11-30の実施記録。親ルール変更後の2026-12-03の実施記録は末尾に分けて追記する。
+
 実施日：2026-11-30。JDK 21、Windows PowerShell、SQLite JDBCによるファイルDBで実施。
 **既存の計算テスト7,840件と、新規の結合テスト92件、計7,932件がすべて成功した。**
 
@@ -70,3 +72,81 @@ Mainの標準出力・標準エラー出力をUTF-8へ明示し、run.ps1もUTF-
 F-01～F-18のコンソール操作・JSON入力・計算・保存・履歴・集計を実装し、上記範囲で検証した。
 JUnitではなく、Java検証クラスをbuild.ps1から起動する方式で実行している。
 Phase2の手入力画面、Phase3の写真認識は未実装。入力途中の永続化・旧版履歴・共同担当など、要件の対象外機能は追加していない。
+
+## 2026-12-03追記：回戦番号による親の固定順序
+
+上記2026-11-30の記録とは別の再検証。JDK 21、Windows PowerShellで実施し、Java検証は**7,987件成功、0件失敗**。内訳は既存の計算7,840件、既存の結合92件、親ルールの追加55件。
+
+### 調査と変更ファイル
+
+- `GameService.round()`が`verified.highestScorers()`を`RoundView.nextDealerCandidates`として返していた。得点・同点の結果を親候補へ流す旧処理を削除した。
+- `GameModels.java`の旧候補フィールドを廃止。保存済み回戦の`dealer()`は対象回戦の実担当者と固定名から算出し、`Game.nextDealer()`は選択された入力対象回戦の番号と、その回戦に最初から固定された親枠のみを返す。全予定回戦確定時は次回戦情報をJSONから省略する。
+- `rules/DealerRotation.java`を追加。公開メソッド`seatNo(int roundNo)`に`((roundNo - 1) % 3) + 1`を集約した。DB・JSON・得点に依存せず、Phase2から直接利用可能。
+- `ScoreModels.java`は最高得点者が親を決めない旨のコメントのみ変更。`RoundCalculator`の最高得点者算出は維持した。
+- `PersistenceVerification.java`の同点・終了時の親期待値を変更し、親ルール55ケースを追加。既存の削除・再開テストにも欠番の親枠検証を追加した。
+- `samples/rounds`の正常期待値4ファイル、`build.ps1`、`samples/verify-data.mjs`は旧`nextDealerCandidates`を得点情報の`highestScorers`へ改名。得点・役・最高得点者の値は変更していない。
+- `phase1-guide.md`、`scoring-design.md`、`test-cases.md`、`samples/README.md`、`step4-test-results.md`と本書を更新。未対応という記述は実装・検証完了後に更新した。
+
+`Main.java`は返却モデルをJacksonで出力するため変更不要。開始・保存・集計・履歴・再開・修正・削除の返却モデルすべてに新しい親情報が反映される。CLI契約の詳細は[使い方](phase1-guide.md#親情報のjson出力)を参照。
+
+`phase1-requirements.md`、`phase1-functional-spec.md`、`db/DB設計.md`、Phase2の`phase2-requirements.md`・`phase2-screen-design.md`・`phase2-design.md`も調査した。初回調査では固定順序の仕様に一致していたが、後続の説明訂正で各回戦の親枠が最初から固定されることを明記した（末尾参照）。Phase2の実装は行っていない。作業開始時から変更されていた開発方針のtxtファイルには手を加えていない。
+
+### 追加55ケースと実施結果
+
+| 検証 | ケース数 | 結果 |
+|---|---:|---|
+| 第1～12回戦の共通処理の固定期待値 | 12 | 成功 |
+| 0・負の回戦番号の拒否 | 1 | 成功 |
+| 予定3・6・9・12回戦の全回戦、保存前の次の親・保存後の実担当者・再接続 | 30 | 成功 |
+| 各予定回戦数の終了時JSONで次回戦情報を省略、履歴の親は維持 | 4 | 成功 |
+| 最高得点者が各枠の場合と、過去得点を同点へ修正しても親は不変 | 3 | 成功 |
+| 未確認人物を次回戦の確定情報へ出さない | 1 | 成功 |
+| 親枠Bの代打を実際の親として履歴・CLIへ表示 | 1 | 成功 |
+| Bへの復帰後も固定順序、過去の代打は維持 | 1 | 成功 |
+| 過去の担当者訂正が親の人物・固定名へ反映、次の親枠は不変 | 1 | 成功 |
+| 複数欠番の最小番号、別プロセス再開、再登録後の次の欠番 | 1 | 成功 |
+| **追加合計** | **55** | **成功55・失敗0** |
+
+既存の2人・3人同点テストも新しい親枠の期待値で成功。既存の得点・役・保存・集計・修正・削除・個人成績・ロールバック・並行登録・破損検出を含め、全体の結果は次のとおり。
+
+| Java検証クラス | 成功件数 | 失敗件数 |
+|---|---:|---:|
+| ScoringVerification | 62 | 0 |
+| ScoringContractVerification | 7,778 | 0 |
+| PersistenceVerification | 147 | 0 |
+| **合計** | **7,987** | **0** |
+
+実際に実行したコマンド：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
+& 'C:/Users/academia/.m2/wrapper/dists/apache-maven-3.10.1/0533dd77e4cdfed563aa13aebe806065f2920a12f2ab9be1d5ecae2042eae982/bin/mvn.cmd' --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' verify
+java -cp 'C:/Users/academia/.m2/repository/org/yaml/snakeyaml/2.5/snakeyaml-2.5.jar' build/ci-validation/CheckWorkflow.java .github/workflows/ci.yml
+git diff --check
+```
+
+MavenはPATHにないため、既存のMaven 3.10.1を絶対パスで実行した。既存の専用依存キャッシュ`build/ci-m2`を使ったオフライン実行でBUILD SUCCESS。Maven単独ではJava検証クラスを起動しないため、7,987件は上記PowerShell経路で実行した件数である。
+
+サンプル検証はNode REPLから次のコードを実行して成功した（CLIの`node`はPATHにない）。マスタ48件のCSV・SQL・SQLite一致、正常4例、不正12例、役期待値41例が成功した。この件数はJava検証7,987件に含めていない。
+
+```javascript
+await import('file:///C:/project/hanaawase/samples/verify-data.mjs');
+```
+
+既存の`build/ci-validation/CheckWorkflow.java`によるYAML解析・重複キー検査・CI設定の検査も成功。GitHub Actionsは引き続きMaven verify後にPowerShellで既存3検証クラスを実行する構成で、pom・CIワークフローの変更は不要だった。
+
+### DB・非変更範囲と未確認事項
+
+結合検証DBは`build/step5-8456912590183725981/verification.db`と同ディレクトリのCLI専用DB。既存の実データDBへの保存・修正・初期化は行っていない。サンプル検証の実DB接続は読み取り専用。既存DB・DDL・札マスタ・`RoundCalculator`のGit差分はない。既存DBのSHA-256は`A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE`。
+
+8テーブル・スキーマバージョン1を維持し、48札・札点・16役・役点・4重複例外・回戦得点式・累計・順位・個人成績の計算方法も変更していない。親情報のDB保存は追加していない。新フレームワークは導入せず、既存検証クラス・実行方式を維持した。
+
+残存する既知の機能不具合はなし。GitHub上およびUbuntuランナーでの実行は未確認。Phase2の画面実装・動作確認は今回の範囲外。旧CLI契約からは`nextDealerCandidates`の廃止と終了時の次回戦プロパティ省略という変更があるため、利用側は新契約へ合わせる必要がある。コミット・プッシュは行っていない。
+
+### 同日追記：親は各回戦について最初から固定されることの明確化
+
+「最小未登録番号を基準に親を決定する」という説明を訂正した。各回戦の親枠は最初からA→B→C→A→…で固定され、第1・4・7・10回戦はA、第2・5・8・11回戦はB、第3・6・9・12回戦はCである。未登録状況や削除によって割当てを変更しない。
+
+新規入力する回戦を選ぶ既存処理と、その回戦に固定された親枠を参照する処理を文書上も区別した。`DealerRotation.seatNo()`は回戦番号だけを受け取る既存の実装でこの条件を満たしており、実行ロジックの変更は不要だった。親情報のDB保存は行わない。
+
+今回の訂正対象はPhase1の要件・機能仕様・ガイド・得点設計・テスト観点、本書、DB設計の親説明、Phase2の要件・画面設計・システム設計の親説明、およびJavaの説明コメントのみ。親以外の仕様、JSON契約、回戦の選択方法、テストの期待値は変更していない。今回の確認はコード確認と`git diff --check`で行い、自動テストの再実行は行っていない。上記7,987件は訂正前に実際に実行した結果である。

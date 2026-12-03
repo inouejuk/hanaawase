@@ -34,7 +34,7 @@ foreach ($case in $manifest.validRounds) {
     $expected = Get-Content -LiteralPath (Join-Path $samplesRoot $case.expected) -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($player in $inputData.capturedCards) {
         $row = $expected.results | Where-Object { $_.playerId -eq $player.playerId }
-        $highest = @($expected.nextDealerCandidates | Where-Object { $_.playerId -eq $player.playerId }).Count -gt 0
+        $highest = @($expected.highestScorers | Where-Object { $_.playerId -eq $player.playerId }).Count -gt 0
         $lines.Add((@('R', $case.id, $inputData.gameId, $inputData.roundNo, $player.playerId, $row.seatNo,
             ($player.cardIds -join ','), $row.cardCount, $row.cardPoints, ($row.establishedYaku -join ','),
             ($row.appliedYaku -join ','), $row.yakuPoints, $row.roundScore, $highest) -join "`t"))

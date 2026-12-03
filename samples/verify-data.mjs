@@ -115,7 +115,7 @@ for (const fixture of manifest.validRounds) {
   assert.equal(expected.results.reduce((sum, row) => sum + row.roundScore, 0), expected.roundScoreTotal);
   assert.equal(expected.roundScoreTotal, 0);
   const top = Math.max(...expected.results.map(row => row.roundScore));
-  assert.deepEqual(expected.nextDealerCandidates, expected.results.filter(row => row.roundScore === top)
+  assert.deepEqual(expected.highestScorers, expected.results.filter(row => row.roundScore === top)
     .map(({ playerId, seatNo }) => ({ playerId, seatNo })));
 }
 assert.deepEqual(json('rounds/baseline.expected.json'), json('rounds/reordered.expected.json'));

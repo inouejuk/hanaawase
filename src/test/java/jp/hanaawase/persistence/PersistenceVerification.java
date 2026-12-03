@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import jp.hanaawase.Main;
+import jp.hanaawase.rules.DealerRotation;
 import jp.hanaawase.io.RoundJsonReader;
 import jp.hanaawase.persistence.GameModels.*;
 import jp.hanaawase.scoring.RoundCalculator;
@@ -50,6 +51,7 @@ public final class PersistenceVerification {
         test.section("ties and range summaries", test::tiesAndRanges);
         test.section("isolated personal averages and applied/established role history", test::isolatedStatistics);
         test.section("3/6/9/12 rounds, reopen, edit, delete, refill", test::lifecycle);
+        test.section("fixed dealer rotation and actual round assignments", test::dealerRotation);
         test.section("transaction rollback and concurrent duplicate registration", test::rollbackAndConcurrency);
         test.section("saved corruption detection", test::corruption);
         test.section("console entry point across separate processes", test::console);
@@ -236,7 +238,7 @@ public final class PersistenceVerification {
         service.saveRound(tie, false);
         check("three-way tie", () -> {
             equal(service.summary(game.gameId(), null).standings().stream().map(Standing::rank).toList(), List.of(1, 1, 1), "all first");
-            equal(service.round(game.gameId(), 1).nextDealerCandidates().size(), 3, "all parent candidates");
+            equal(service.game(game.gameId()).nextDealer(), new NextDealer(2, 2), "three-way tie does not change dealer seat");
         });
         var groups = tie.capturedCards().stream().map(p -> new ArrayList<>(p.cardIds())).toList();
         groups.get(2).remove(Integer.valueOf(4)); groups.get(0).add(4);
@@ -247,7 +249,7 @@ public final class PersistenceVerification {
             var summary = service.summary(game.gameId(), null);
             equal(summary.standings().stream().map(Standing::totalScore).toList(), List.of(1L, 1L, -2L), "two-way tie scores");
             equal(summary.standings().stream().map(Standing::rank).toList(), List.of(1, 1, 3), "competition ranks");
-            equal(summary.rounds().getFirst().nextDealerCandidates().size(), 2, "two parent candidates");
+            equal(summary.game().nextDealer(), new NextDealer(2, 2), "two-way tie does not change dealer seat");
             service.saveRound(new RoundInput(game.gameId(), 2, tie.capturedCards()), false);
             service.saveRound(new RoundInput(game.gameId(), 3, tie.capturedCards()), false);
             equal(service.summary(game.gameId(), null).winningSeats(), List.of(1, 2), "both tied winners are returned");
@@ -267,7 +269,7 @@ public final class PersistenceVerification {
                 equal(summary.standings().stream().map(Standing::totalScore).toList(), List.of(140L * total, -135L * total, -5L * total), "cumulative scores");
                 equal(summary.standings().stream().map(Standing::rank).toList(), List.of(1, 3, 2), "rank order");
                 equal(summary.winningSeats(), List.of(1), "all winning seats");
-                equal(service.round(id, total).nextDealerCandidates().size(), 0, "no parent after completion");
+                equal(summary.game().nextDealer(), null, "no parent after completion");
                 rejects(IllegalArgumentException.class, () -> service.saveRound(baseline(id, total + 1), false));
                 rejects(IllegalArgumentException.class, () -> service.registerSubstitute(id, 1, a));
             });
@@ -278,6 +280,7 @@ public final class PersistenceVerification {
                 var summary = service.summary(id, null);
                 equal(summary.game().status(), "IN_PROGRESS", "reopened");
                 equal(summary.game().nextRoundNo(), 2, "smallest missing number");
+                equal(new GameService(database).game(id).nextDealer(), new NextDealer(2, 2), "reopened missing round dealer");
                 equal(summary.rounds().getLast().roundNo(), total, "last number unchanged");
                 equal(summary.rounds().size(), total - 1, "one fewer round");
                 equal(scalar("SELECT COUNT(*) FROM round_results WHERE game_id=" + id + " AND round_no=2"), 0L, "results cascaded");
@@ -307,6 +310,100 @@ public final class PersistenceVerification {
                 equal(service.summary(id, null), before, "old confirmed state unchanged");
             });
         }
+    }
+
+    private void dealerRotation() throws Exception {
+        List<Integer> expected = List.of(1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3);
+        for (int index = 0; index < expected.size(); index++) {
+            int number = index + 1;
+            int seat = expected.get(index);
+            check("rotation round " + number, () -> equal(DealerRotation.seatNo(number), seat, "fixed seat"));
+        }
+        check("invalid rotation numbers", () -> {
+            rejects(IllegalArgumentException.class, () -> DealerRotation.seatNo(0));
+            rejects(IllegalArgumentException.class, () -> DealerRotation.seatNo(-1));
+        });
+        for (int total : List.of(3, 6, 9, 12)) {
+            Game game = service.startGame(total, players());
+            long id = game.gameId();
+            for (int number = 1; number <= total; number++) {
+                int roundNo = number;
+                int seat = expected.get(number - 1);
+                check("saved and resumed dealer " + total + "/" + number, () -> {
+                    equal(new GameService(database).game(id).nextDealer(), new NextDealer(roundNo, seat), "before save");
+                    service.saveRound(baseline(id, roundNo), false);
+                    var view = new GameService(database).round(id, roundNo);
+                    var actual = view.results().get(seat - 1);
+                    equal(view.dealer(), new Dealer(seat, players().get(seat - 1), actual.nameAtGame()), "saved actual dealer");
+                });
+            }
+            check("completed JSON omits future information " + total, () -> {
+                var result = process(database, "resume", Long.toString(id));
+                equal(result.get("game").has("nextRoundNo"), false, "no next round property");
+                equal(result.get("game").has("nextDealer"), false, "no next dealer property");
+                equal(result.get("rounds").get(0).has("dealer"), true, "historical dealer remains");
+                equal(result.get("rounds").get(0).has("nextDealerCandidates"), false, "old contract removed");
+                equal(service.summary(id, 1).game().nextDealer(), null, "range does not invent future rounds");
+            });
+        }
+        var deck = java.util.stream.IntStream.rangeClosed(1, 48).boxed().toList();
+        for (int winner = 0; winner < 3; winner++) {
+            int winningSeat = winner;
+            check("highest scorer in seat " + (winner + 1), () -> {
+                long id = service.startGame(3, players()).gameId();
+                var input = new RoundInput(id, 1, java.util.stream.IntStream.range(0, 3)
+                        .mapToObj(i -> new PlayerCards(players().get(i), i == winningSeat ? deck : List.of())).toList());
+                var saved = service.saveRound(input, false);
+                equal(saved.rounds().getFirst().results().get(winningSeat).score().roundScore(), 1116, "winner fixture");
+                equal(saved.game().nextDealer(), new NextDealer(2, 2), "winner does not determine next dealer");
+                service.saveRound(mapped(RoundJsonReader.read(root.resolve("samples/rounds/three-way-tie.json")), id, 1), true);
+                equal(service.game(id).nextDealer(), new NextDealer(2, 2), "score edit to tie preserves next dealer");
+                equal(service.round(id, 1).dealer().seatNo(), 1, "score edit preserves saved dealer seat");
+            });
+        }
+        long id = service.startGame(6, players()).gameId();
+        long sub = service.registerPlayer("dealer substitute").playerId();
+        service.registerSubstitute(id, 2, sub);
+        check("unconfirmed next person absent from CLI JSON", () -> {
+            var start = process(database, "game", Long.toString(id));
+            equal(start.get("nextDealer").size(), 2, "only round and seat");
+            equal(start.get("nextDealer").get("seatNo").asInt(), 1, "first dealer A");
+            service.saveRound(baseline(id, 1), false);
+            var next = process(database, "resume", Long.toString(id)).get("game").get("nextDealer");
+            equal(next.size(), 2, "no confirmed player/name or inferred candidate");
+            equal(next.get("seatNo").asInt(), 2, "next seat B despite multiple members");
+        });
+        RoundInput second = baseline(id, 2);
+        service.saveRound(new RoundInput(id, 2, second.capturedCards().stream()
+                .map(p -> new PlayerCards(p.playerId() == b ? sub : p.playerId(), p.cardIds())).toList()), false);
+        check("substitute is actual saved dealer", () -> {
+            equal(service.round(id, 2).dealer(), new Dealer(2, sub, "dealer substitute"), "actual substitute");
+            equal(process(database, "round", Long.toString(id), "2").get("dealer").get("playerId").asLong(), sub, "CLI actual person");
+        });
+        service.registerSubstitute(id, 2, b);
+        for (int number = 3; number <= 5; number++) service.saveRound(baseline(id, number), false);
+        check("return preserves rotation and historical substitute", () -> {
+            equal(service.round(id, 2).dealer().playerId(), sub, "return does not rewrite history");
+            equal(service.round(id, 5).dealer().playerId(), b, "returning actual person");
+            equal(service.round(id, 5).dealer().seatNo(), 2, "B remains dealer");
+            equal(service.game(id).nextDealer(), new NextDealer(6, 3), "next remains C");
+        });
+        check("correct past assignment updates only actual dealer person", () -> {
+            var future = service.game(id).nextDealer();
+            service.saveRound(second, true);
+            equal(service.round(id, 2).dealer().playerId(), b, "corrected actual person");
+            equal(service.round(id, 2).dealer().nameAtGame(), service.round(id, 2).results().get(1).nameAtGame(), "corrected fixed name");
+            equal(service.game(id).nextDealer(), future, "future seat unchanged");
+        });
+        check("multiple gaps use smallest missing number across CLI restart", () -> {
+            service.deleteRound(id, 4, true);
+            service.deleteRound(id, 2, true);
+            equal(new GameService(database).game(id).nextDealer(), new NextDealer(2, 2), "earliest gap B");
+            equal(process(database, "resume", Long.toString(id)).get("game").get("nextDealer").get("seatNo").asInt(), 2, "restart gap");
+            service.saveRound(second, false);
+            equal(service.game(id).nextDealer(), new NextDealer(4, 1), "next gap A, not saved count");
+            equal(service.round(id, 5).dealer().seatNo(), 2, "later saved round retains B");
+        });
     }
 
     private void isolatedStatistics() throws Exception {

@@ -243,7 +243,7 @@ public final class GameService {
             List<Integer> ids = input.stream().filter(p -> p.playerId() == score.playerId()).findFirst().orElseThrow().cardIds();
             players.add(new RoundPlayer(score.playerId(), score.seatNo(), member.nameAtGame(), ids, score, persistedRoles));
         }
-        return new RoundView(game.gameId(), roundNo, players, game.status().equals("COMPLETED") ? List.of() : verified.highestScorers());
+        return new RoundView(game.gameId(), roundNo, players);
     }
 
     private static Game game(Connection c, long gameId) throws SQLException {

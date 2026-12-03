@@ -47,7 +47,7 @@ public final class ScoreModels {
         }
     }
 
-    /** Highest scorers are returned; match lifecycle decides whether a next round exists. */
+    /** Highest scorers are scoring information only; they do not determine the dealer. */
     public record RoundResult(long gameId, int roundNo, List<PlayerScore> results,
                               List<Participant> highestScorers) {
         public RoundResult {

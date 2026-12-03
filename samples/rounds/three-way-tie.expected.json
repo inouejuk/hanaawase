@@ -33,7 +33,7 @@
       "roundScore": 0
     }
   ],
-  "nextDealerCandidates": [
+  "highestScorers": [
     {
       "playerId": 17,
       "seatNo": 1

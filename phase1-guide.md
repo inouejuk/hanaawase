@@ -26,6 +26,17 @@ initは新規ファイルにだけ使用でき、同名DBがあれば拒否す�
 
 ## コマンド一覧
 
+### Phase2 Web版との併用方針（STEP05以降に実装）
+
+Phase2の設計では、WebとCLIで対象DBごとのOSファイルロックを共用する。WebはDBの初期化・移行・利用前に取得して起動中保持し、CLIは更新開始前に取得して処理終了まで保持する。現時点のPhase1 CLIにこの共通ロックが実装済みという意味ではない。接続設計は[Phase2システム設計12.1.1](phase2-design.md#1211-webcli共通のdbプロセスロック)を参照。
+
+- Web起動中の同一DBへの`init`、人物登録・改名・無効化、試合開始、回戦保存・修正・削除、代打、その他の更新・移行・復旧はCLI側で拒否し、Webアプリケーションを終了してから実行するよう案内する。CLI更新が先なら同一DBのWeb起動を拒否する。ロック取得失敗時はDBを変更しない。
+- `players`・`games`・`game`・`resume`・`round`・`summary`・`stats`等は、DBを作成・移行・修復等で変更しない読取り専用操作として許可する。Webが使用していない別の開発用・テスト用DBへのCLI更新も可能とする。
+- 相対パス・絶対パス等で同じDBを指定した場合も共通ロックを使う。ロックファイルの存在だけで使用中とは判断せず、終了・異常終了後にOSロックが解放されれば利用できる。ブラウザを閉じるだけではWebアプリケーションは終了しない。
+- **Web起動中はA5:SQL Mk-2等の外部ツールから直接DBを更新しない。** 共通ロックは本アプリのWebとCLIの排他を目的とし、外部ツールの直接更新まで完全に禁止する仕組みではない。
+
+### Phase1 CLIの操作
+
 すべてrun.ps1の`-Action`以降に指定する。登録で返されたIDを使用する。
 
 | Actionと引数 | 内容 |
@@ -48,7 +59,7 @@ initは新規ファイルにだけ使用でき、同名DBがあれば拒否す�
 | stats 人物ID | 担当確定回戦数・合計・平均・参加履歴・成立役回数・加算役回数・明細 |
 
 2回戦以降はJSONのgameId・roundNo・playerId・cardIdsを実際の取り札に合わせて指定する。
-12回戦の全番号が保存されるとCOMPLETEDとなり、次回戦と次回戦の親は出力しない。
+予定回戦数（3・6・9・12）の全番号が保存されるとCOMPLETEDとなり、次回戦と次回戦の親は出力しない。
 途中の回戦を削除するとIN_PROGRESSへ戻り、最小の欠番を次の入力番号とする。修正後の累計と順位は再計算される。
 同点は1位・1位・3位の競技順位で、1位の枠が複数あれば同着優勝。最終集計のwinningSeatsに優勝した全枠、changesに確定回戦から復元した担当者の交代経過を出力する。未確定0回戦の順位と、出場0回戦の個人平均はnull（未算出）。
 平均は小数のままJSONへ出力し、Phase1では表示用の丸めを行わない。手入力画面のレイアウトはPhase2で定める。
@@ -76,9 +87,268 @@ initは新規ファイルにだけ使用でき、同名DBがあれば拒否す�
 履歴を読む際も、結果3人・48枚・個人別の保存得点・成立役が一致するか検査し、不完全な保存データを黙って集計しない。
 
 アプリを終了しても、確定回戦は同じDBから再開できる。入力途中の札や次回戦の予定担当者は保存しない。
-親はA→B→C→A→…の順で回戦番号により固定する。第1・4・7・10回戦はA、第2・5・8・11回戦はB、第3・6・9・12回戦はC。得点・同点にかかわらず、その回戦の親枠の担当者が親を務め、代打・復帰でも順序は変わらない。再開・削除後も最小未登録番号に対応する親枠を使い、担当者確認前の人物は候補として扱う。親そのものはDBへ保存しない。
+各回戦の親枠は最初からA→B→C→A→…の順で固定されている。第1・4・7・10回戦はA、第2・5・8・11回戦はB、第3・6・9・12回戦はC。得点・同点にかかわらず、その回戦の親枠の担当者が親を務め、代打・復帰でも順序は変わらない。修正・削除・再開や未登録状況によって、この割当てを変更しない。親枠の参照と、新規入力する回戦の選択は別の処理である。担当者確認前の人物は候補として扱う。親そのものはDBへ保存しない。
 
-この親ルールは変更後の仕様であり、CLIの出力を含む既存コードの対応は別途必要となる。
+2026-12-03にCLIを含む実装と追加55件の検証を完了した。共通処理は[DealerRotation.seatNo](src/main/java/jp/hanaawase/rules/DealerRotation.java)で、DB・CLIに依存せずPhase2からも直接利用できる。
+
+### 親情報のJSON出力
+
+試合情報（`game-start`・`game`・`games`・`substitute`の返却値、保存・集計・再開・修正・削除結果の`game`）に、次の入力対象を示す`nextRoundNo`と、その回戦にあらかじめ固定された親枠を示す`nextDealer`を出力する。例：`"nextRoundNo": 2, "nextDealer": {"roundNo": 2, "seatNo": 2}`。次回戦の人物は未確認なので、名前・人物ID・候補を出力しない。`participants`は所属履歴であり、次回戦の担当者確定情報ではない。
+
+全予定回戦確定時は`nextRoundNo`・`nextDealer`の両プロパティを省略する（Javaのアクセサーはnull）。範囲指定の集計でも、次回戦は試合全体の未登録番号から決める。
+
+保存済み回戦（`round`、保存・集計・履歴等の`rounds`）には`dealer`を出力する。例：`"dealer": {"seatNo": 1, "playerId": 1, "nameAtGame": "太郎"}`。対象回戦の実担当者と試合参加時の固定名を使用し、担当者訂正時は更新後の回戦記録を反映する。親情報は読み出し時に算出し、DBには保存しない。
+
+旧`RoundView.nextDealerCandidates`は廃止した。得点計算の`RoundResult.highestScorers`は最高得点者情報として維持する。サンプル期待値も旧名を`highestScorers`へ変更し、親候補としては扱わない。
+
+## DBの手動バックアップと復元
+
+### 1. 対象と現在利用できる範囲
+
+バックアップは**使用中のSQLite DB全体**を対象にする。8テーブルに保存したプレイヤー、試合、担当者、確定回戦、取り札、得点、成立役をまとめて保護する。累計・順位・個人成績は復元した確定回戦から再集計する。未保存の札選択・予定担当者はDBに含まれず、画像本体・アプリ・ソースコードもDBとは別に保管する。GitHubへのソースコードのプッシュは、使用中DBのバックアップにはならない。
+
+| 区分 | 現在利用できる操作 | STEP05以降の実装が必要な操作 |
+|---|---|---|
+| Phase1 | 停止中のDBの手動取得、SQLiteでの検証、別パスへのコピー、CLIの`-Database`による利用先指定、既存CLIでの記録確認 | バックアップ専用機能は追加しない |
+| Phase2 | 下記の保存先・起動制御は設計情報。SQLiteファイルを扱う共通の手動手順は利用可能 | Web起動、S00のDB検証・既知の移行、利用管理記録の更新・復旧コマンド、Web／CLI共通ロック。現時点では実行不可 |
+
+ここでは自動バックアップや専用画面を追加しない。Windows PowerShell 5.1以降で、同じPowerShellウィンドウを使って順に操作する。異常が出たら後続へ進まない。
+
+### 2. 使用中のDB・設定・利用管理記録の場所を確認する
+
+| 対象 | 保存先・確認方法 |
+|---|---|
+| Phase1のDB | `run.ps1`の`-Database`は必須で、既定DBの自動選択はない。実際に実行したコマンド・起動用スクリプトを確認する。`db/hanafuda_cards.db`はリポジトリ内の開発用DB、冒頭の練習例は`build/demo.db`。どちらが実際の記録先かは実行時の指定で決まる |
+| Phase2の既定DB（設計） | Javaの`user.home`配下の`.hanaawase/data/hanaawase.db`。通常のWindows環境の例は`C:\Users\利用者名\.hanaawase\data\hanaawase.db`。開発用DBを自動的にコピー・選択しない |
+| Phase2の手動指定（設計） | 起動引数・設定の`hanaawase.database-path`を確認する。明示指定→利用管理記録の現在DB→既定パスの順で解決し、利用不能でも別候補へ自動切替えしない。起動時の対象パス表示も照合する |
+| Phase2の利用管理記録（設計） | 同じ`user.home`配下の`.hanaawase/config/database-state.json`。現在・過去のDBパス、初期化・移行状態、処理ID等を保持し、DB不在を初回と誤認することを防ぐ。DBを別パスにしてもこの保存先は変えない |
+| その他の設定 | 使用した起動スクリプト・ショートカット・設定ファイルを、保存場所とともに控える。DBパス設定はDB内のテーブルではない。Phase2の設定ファイル名・配布時の配置は実装時の案内で確認し、未確定のファイル名を前提にしない |
+
+Javaのホームディレクトリは次で表示して確認できる。PowerShellのユーザーフォルダーと異なる場合はJavaの値を基準にする。
+
+```powershell
+java -XshowSettings:properties -version 2>&1 | Select-String 'user.home'
+```
+
+バックアップ・復元の前に、以下の値を**実際の使用先**へ置き換える。相対パスは現在の作業ディレクトリ基準なので、解決した絶対パス・サイズ・更新日時を確認する。存在しないDBを作る`init`は使わない。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$dbPathInput = '.\build\demo.db'  # 例。実際の-Database指定先等へ変更する
+if (-not (Test-Path -LiteralPath $dbPathInput -PathType Leaf)) { throw '対象DBがありません。保存先を確認してください。' }
+$dbPath = (Resolve-Path -LiteralPath $dbPathInput).ProviderPath
+Get-Item -LiteralPath $dbPath | Select-Object FullName, Length, LastWriteTime
+```
+
+Phase2利用時は、停止後に利用管理記録と使用した設定・起動引数も日時別の保管先へ別途コピーし、DBと対応付けて保管する。これは復旧判断の資料であり、復元先へ古い管理記録を上書きする指示ではない。管理記録を削除・手動書換えして起動制御を回避しない。
+
+### 3. 事前準備と全接続の停止
+
+検証とSQLiteによる取得には、別途SQLite公式のWindows用コマンドラインツール`sqlite3.exe`が必要。アプリのSQLite JDBCだけではこの実行ファイルは提供されない。[公式配布元](https://www.sqlite.org/download.html)から使用PCに合うツールをあらかじめ用意し、以下のパスを変更する。VACUUM INTOはSQLite 3.27.0以降で利用できる。ツール導入後の本手順にネット接続は不要。Phase1で記録を確認する際も、JDK 21とビルド用の依存ライブラリを事前にローカルへ用意する。
+
+```powershell
+$sqlite = 'C:\Tools\sqlite\sqlite3.exe'  # 用意した実行ファイルの絶対パス
+if (-not (Test-Path -LiteralPath $sqlite -PathType Leaf)) { throw 'sqlite3.exeを先に用意してください。' }
+& $sqlite -version
+if ($LASTEXITCODE -ne 0) { throw 'SQLiteツールを起動できません。' }
+```
+
+1. 保存処理の完了を確認する。処理中・結果不明なら先に状況照会・既存の復旧手順で処理終了を確認し、実行中のままコピーしない。未確定入力はバックアップ対象にならない。
+2. Webアプリ本体、CLI、A5:SQL Mk-2等のDB操作ツールを正常終了する。ブラウザを閉じるだけではWeb本体は終了しない。対象プロセス・DB接続が終了したことを起動元・タスクマネージャー等で確認し、作業完了まで再起動しない。
+3. 前節の実際のDBパスを確認する。コピー中の排他をファイルの有無だけで証明することはできない。終了を確認できなければ取得を中止する。Phase2の共通ロックをSQLiteツールが自動取得するとは扱わない。
+4. DBの隣の`-wal`・`-shm`・`-journal`も確認する。残存時は本体だけを無条件にコピーせず、次節Bを使う。関連ファイルを手動削除したり、元DBと別DBのjournalを混ぜたりしない。
+
+[SQLite公式の破損防止説明](https://www.sqlite.org/howtocorrupt.html#backup_or_restore_while_a_transaction_is_active)に従い、通常のファイルコピーは全接続終了と関連ファイルの状態確認を条件とする。
+
+### 4. 日時付きバックアップを作る
+
+保存先は使用中DB・ソースコードのディレクトリと分ける。次の例はWindowsユーザーフォルダー内。既存バックアップと同名なら中止し、別の日時・保存先を指定する。
+
+```powershell
+$backupDir = Join-Path $env:USERPROFILE 'HanaawaseBackups'
+[System.IO.Directory]::CreateDirectory($backupDir) | Out-Null
+$backupStamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+$backupPath = Join-Path $backupDir ('hanaawase_' + $backupStamp + '.db')
+if (Test-Path -LiteralPath $backupPath) { throw '同名のバックアップがあります。上書きせず別名にしてください。' }
+$sidecars = @('-wal','-shm','-journal') | ForEach-Object { $dbPath + $_ } | Where-Object { Test-Path -LiteralPath $_ }
+$sidecars | ForEach-Object { Get-Item -LiteralPath $_ } | Select-Object FullName, Length, LastWriteTime
+```
+
+**A：正常終了を確認でき、関連ファイルが一つもない場合のコピー**
+
+全接続が終了し、未反映WAL・復旧を要するjournalがないことを確認できた場合だけ実行する。関連ファイルが残る場合は、サイズが0でもBへ進む。コピー先が既存なら必ず失敗する指定にする。
+
+```powershell
+if (@($sidecars).Count -ne 0) { throw '関連ファイルがあります。Aを中止し、Bで一式を保全してください。' }
+[System.IO.File]::Copy($dbPath, $backupPath, $false)
+$backupMethod = 'stopped-file-copy'
+```
+
+**B：関連ファイルが残る場合、またはSQLiteで整合したスナップショットを取得する場合**
+
+すべての接続を停止した状態で、元のDBと関連ファイルを同じ時点の一式として新規ディレクトリへコピーする。これは復旧用の作業コピーであり、まだ検証済みバックアップではない。元のDB・関連ファイルはその場所に保全する。以下の関数は、復元前の現在DBの保全にも使用する。
+
+```powershell
+function Copy-StoppedDbSet {
+    param([string]$SourceDb, [string]$NewDirectory)
+    if (-not (Test-Path -LiteralPath $SourceDb -PathType Leaf)) { throw '保全元DBがありません。' }
+    if (Test-Path -LiteralPath $NewDirectory) { throw '保全先は未使用のディレクトリにしてください。' }
+    [System.IO.Directory]::CreateDirectory($NewDirectory) | Out-Null
+    $dbLeaf = [System.IO.Path]::GetFileName($SourceDb)
+    foreach ($suffix in @('', '-wal', '-shm', '-journal')) {
+        $part = $SourceDb + $suffix
+        if (Test-Path -LiteralPath $part -PathType Leaf) {
+            [System.IO.File]::Copy($part, (Join-Path $NewDirectory ($dbLeaf + $suffix)), $false)
+        }
+    }
+}
+```
+
+上のブロックは関数の定義だけで、ファイルをコピーしない。Aで取得した場合も、復元前の一式保全に使うときはこの定義を先に実行する。Bで取得する場合は続けて次を実行する。
+
+```powershell
+$workDir = Join-Path $backupDir ('work_' + $backupStamp)
+Copy-StoppedDbSet -SourceDb $dbPath -NewDirectory $workDir
+$workDb = Join-Path $workDir ([System.IO.Path]::GetFileName($dbPath))
+if (Test-Path -LiteralPath $backupPath) { throw '出力先が既にあります。上書きしません。' }
+$backupSqlPath = $backupPath.Replace('\', '/').Replace("'", "''")
+& $sqlite -bail $workDb "VACUUM INTO '$backupSqlPath';"
+if ($LASTEXITCODE -ne 0) { throw '取得失敗です。出力を成功扱いせず、元DBと作業コピーを保持してください。' }
+$backupMethod = 'vacuum-into-from-stopped-copy'
+```
+
+SQLiteが作業コピーのWALを読み、必要なjournal復旧を行ってから別ファイルを生成する。作業コピーの関連ファイルはSQLite自身が処理するため、手動削除しない。失敗・破損・ロックエラー時は停止し、元DB・一式・不完全な出力を保持して別名で対応を検討する。元DBへ復旧SQL・checkpoint・VACUUMを直接実行する手順ではない。
+
+VACUUM INTOは元と同じ論理内容を持つ新しいDBを作り、中断時は出力が不完全になる可能性があるため、次節の検証が必要。[SQLite公式VACUUM INTO](https://www.sqlite.org/lang_vacuum.html#vacuum_with_an_into_clause)を参照。SQLiteの[Backup API](https://www.sqlite.org/backup.html)を使うツールも取得方法の選択肢だが、保存先を上書きするツールもあるため、利用する場合は新規保存先への出力と成功確認を必須とする。本アプリにBackup APIの専用コマンドはない。
+
+### 5. バックアップの検証と記録
+
+作成したバックアップを読取り専用で検証する。`-readonly`を使い、指定間違いで空DBを作成しない。SQLiteの終了コード0だけでは検証合格ではなく、各結果を確認する。次のSQLは現行の`user_version=1`・8テーブル用。
+
+```powershell
+if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) { throw '検証対象がありません。' }
+$checkSql = @'
+PRAGMA quick_check;
+PRAGMA integrity_check;
+PRAGMA foreign_key_check;
+PRAGMA user_version;
+SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;
+SELECT COUNT(*) AS card_count, SUM(points) AS master_points FROM cards;
+SELECT month, COUNT(*) AS card_count FROM cards GROUP BY month ORDER BY month;
+SELECT COUNT(*) AS player_count FROM players;
+SELECT COUNT(*) AS game_count FROM games;
+SELECT g.game_id, g.total_rounds, g.status, COUNT(r.round_no) AS confirmed_rounds
+FROM games g LEFT JOIN rounds r ON r.game_id=g.game_id GROUP BY g.game_id ORDER BY g.game_id;
+SELECT COUNT(*) AS round_count FROM rounds;
+SELECT COUNT(*) AS result_count FROM round_results;
+SELECT COUNT(*) AS captured_count FROM captured_cards;
+SELECT COUNT(*) AS yaku_count FROM round_yaku_results;
+SELECT r.game_id, r.round_no,
+ (SELECT COUNT(*) FROM round_results x WHERE x.game_id=r.game_id AND x.round_no=r.round_no) AS result_count,
+ (SELECT COUNT(*) FROM captured_cards c WHERE c.game_id=r.game_id AND c.round_no=r.round_no) AS captured_count,
+ (SELECT SUM(card_points) FROM round_results x WHERE x.game_id=r.game_id AND x.round_no=r.round_no) AS card_points,
+ (SELECT SUM(round_score) FROM round_results x WHERE x.game_id=r.game_id AND x.round_no=r.round_no) AS score_total
+FROM rounds r ORDER BY r.game_id, r.round_no;
+'@
+$checkOutput = & $sqlite -readonly -bail -header -column $backupPath $checkSql
+if ($LASTEXITCODE -ne 0) { throw 'DB検証の実行に失敗しました。バックアップ合格ではありません。' }
+$checkOutput
+$checkOutput | Out-File -LiteralPath ($backupPath + '.checks.txt') -Encoding utf8 -NoClobber
+```
+
+| 確認対象 | 合格条件・確認方法 |
+|---|---|
+| DB・外部キー | quick_checkとintegrity_checkがそれぞれ`ok`、foreign_key_checkの違反行が0件。quick_checkだけでは全インデックス・UNIQUE等の検証を代替しない |
+| 版・テーブル | user_versionが現行は`1`。テーブル一覧は`cards, captured_cards, game_players, games, players, round_results, round_yaku_results, rounds`の8個。版番号だけで互換性を断定しない |
+| 札マスタ | 48枚・札点総計264、各月4枚。札ID・名前・画像対応は既存マスタとも照合する |
+| 人物・試合・回戦 | 控えていたプレイヤー・試合ID・日時・予定数・状態・確定回戦数と一致する。0件は元から記録がない場合だけ正常で、復元成功の証拠にしない |
+| 結果・取り札・役 | 各確定回戦は結果3件・取り札48件・札点264・回戦得点総和0。成立役数は回戦により0件以上で、固定件数を要求しない。個人別得点・取り札配分・成立役と適用フラグは次節のアプリ読取りで検算する |
+| 累計・順位・個人成績 | 専用保存テーブルはない。次節で確定回戦から再取得し、取得時点の既知の記録と照合する |
+
+異常が一つでもあれば未検証／不合格とし、通常利用の復元元に選ばない。物理検査と件数だけで業務上の完全性を保証せず、次節のCLI読取り確認も行う。[SQLite公式PRAGMA](https://www.sqlite.org/pragma.html)を参照。
+
+確認後、日時・対象DB・取得方法・保存先・版・確認結果をDBと対応する別ファイルへ記録する。次の`userVersion`は表示結果を確認してから記入する。SQLのログにはプレイヤー等の情報が含まれる場合があるのでDBと同様に保管する。
+
+```powershell
+[pscustomobject]@{
+    createdAt = (Get-Date).ToString('o')
+    sourceDb = $dbPath
+    backupDb = $backupPath
+    method = $backupMethod
+    userVersion = 1  # 実際の確認値。未確認のまま記録しない
+    validation = 'SQLとアプリの読取り確認に合格'  # 両方を確認した後だけ記録する
+    sha256 = (Get-FileHash -LiteralPath $backupPath -Algorithm SHA256).Hash
+} | ConvertTo-Json | Out-File -LiteralPath ($backupPath + '.info.json') -Encoding utf8 -NoClobber
+Get-Item -LiteralPath $backupPath | Select-Object FullName, Length, LastWriteTime
+```
+
+### 6. バックアップを別パスへ復元し、記録を確認する
+
+1. 第3節と同じくWeb本体・CLI・DBツールを停止し、保存処理と全接続の終了を確認する。
+2. 現在のDBと`-wal`・`-shm`・`-journal`を削除・置換せず、元の場所で保持する。DBが残る場合は第4節の`Copy-StoppedDbSet`で一式を新規の日時別ディレクトリへ追加保全する。DBが見つからない場合も残存関連ファイル・設定・利用管理記録を保持し、空DBを作らない。
+3. 復元元の`.info.json`・`.checks.txt`で取得日時・対象DB・方法・user_versionを確認する。ハッシュが記録済みなら照合する。情報がない場合は対象・日時をファイル名だけで断定せず、検査した内容と元の記録を照合する。
+4. `$backupPath`に復元元の絶対パスを設定する。まず読取り専用の`PRAGMA quick_check; PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;`で健全性と版を確認する。現行の版1は第5節の全SQLを再実行する（ログは既存`.checks.txt`を上書きしない別名にする）。既知の版0・cardsのみのDBは第6項の移行条件を先に確認し、移行前に8テーブル用SQLの合格を要求しない。破損・不明な版なら中止する。
+5. 以下のようにバックアップを新しい復元先へコピーする。元DB・元バックアップ・他の復元DBは上書きしない。バックアップ取得後の登録・修正・削除は、この復元結果には反映されない。
+
+現在のDBが存在する場合の追加保全例（`$dbPath`は第2節で確認した現在DBのままにする）。元ファイルは移動・削除しない。
+
+```powershell
+$preserveDir = Join-Path $env:USERPROFILE ('HanaawasePreserved\' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
+Copy-StoppedDbSet -SourceDb $dbPath -NewDirectory $preserveDir
+```
+
+```powershell
+$backupPath = 'C:\Users\利用者名\HanaawaseBackups\hanaawase_20261203_120000.db' # 実際の復元元
+if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) { throw '復元元がありません。' }
+$backupSidecars = @('-wal','-shm','-journal') | ForEach-Object { $backupPath + $_ } | Where-Object { Test-Path -LiteralPath $_ }
+if (@($backupSidecars).Count -ne 0) { throw '復元元に関連ファイルがあります。一式を保全し、第4節Bから新しいバックアップを作成・検証してください。' }
+$restoreDir = Join-Path $env:USERPROFILE ('HanaawaseRestored\' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
+if (Test-Path -LiteralPath $restoreDir) { throw '復元先は未使用のディレクトリにしてください。' }
+[System.IO.Directory]::CreateDirectory($restoreDir) | Out-Null
+$restoredDb = Join-Path $restoreDir 'hanaawase.db'
+[System.IO.File]::Copy($backupPath, $restoredDb, $false)
+if ((Get-FileHash -LiteralPath $backupPath).Hash -ne (Get-FileHash -LiteralPath $restoredDb).Hash) { throw '復元コピーのハッシュが一致しません。' }
+Get-Item -LiteralPath $restoredDb | Select-Object FullName, Length, LastWriteTime
+```
+
+元バックアップの隣にWAL・journalが残る場合は、検証済みの単独バックアップとはみなさない。全接続を停止して一式を保全し、第4節Bから新しい出力を作成・検証する。復元先に元DBの古いWAL・journalを持ち込まない。利用管理記録の原本・保全物・過去のバックアップも保持する。
+
+6. 復元先も第4項と同じ健全性・版の確認を行い、現行の版1なら第5節の全SQLで検証する。対象引数を`$restoredDb`に替え、元のバックアップログへ上書きしない。現行Phase1はuser_version=1を対象とする。旧版・新しい版・不明な構造は初期化して読み直さない。既知の版0・cardsのみの移行は[DB設計第10章](db/DB設計.md#10-移行と保存操作)の構造・48枚・264点等の条件を確認し、対応できる移行だけを保全済みの復元コピーへ適用する。元のDBやバックアップには適用せず、版1への移行成功後に第5節の全SQLで確認する。Phase2の自動移行は未実装。
+7. Phase1ではプロジェクト直下から復元DBを明示指定し、下記の読取り操作で確認する。試合ID・回戦番号・人物IDは復元DBの一覧から実在するものを選び、必要な全試合・回戦・人物について確認する。読み出し時の再計算照合も利用する。`resume`は保存済みデータの読取りであり、未保存入力を復元しない。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Database $restoredDb -Action players all
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Database $restoredDb -Action games
+# 以下の1は例。一覧に存在するID・回戦番号へ変更して実行する
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Database $restoredDb -Action game 1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Database $restoredDb -Action round 1 1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Database $restoredDb -Action summary 1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Database $restoredDb -Action stats 1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Database $restoredDb -Action resume 1
+```
+
+各コマンドの終了コード0と出力を確認する。現在名・固定名、試合履歴・確定回戦数、取り札・個人別得点・成立役／加算対象、累計・同点順位・平均・役履歴を元の記録と照合する。進行中試合は`game`／`resume`で状態・最小未登録番号・所属履歴を確認し、その番号・3人の担当者を再指定して入力を続けられることを確認する。試験的な`round-save`等は専用の検証コピーだけで行い、確認のために本番へ架空の結果を登録しない。
+
+8. **Phase2はSTEP05以降の実装後だけ**、復元DBの絶対パスを`hanaawase.database-path`として明示し、S00の検証・必要な既知の移行・利用記録登録が成功してから利用する。設計上の起動引数例は`--hanaawase.database-path="C:\Users\利用者名\HanaawaseRestored\日時\hanaawase.db"`であり、現時点の`run.ps1`の引数ではない。復元では`create-database=true`を付けない。利用中の設定・起動引数をこの復元先とそろえ、管理記録の更新はアプリに任せる。
+9. 実装後のPhase2ではS01・S09・S10・S13の人物・履歴・結果・成績を照合し、進行中試合はS09から最小未登録回戦の3人確認を経て再開できることを確認する。S00がFAILEDの管理記録等を理由に停止する場合は既存の[復旧設計12.2.2](phase2-design.md#1222-初期化移行失敗後の明示的な復旧)に従う専用コマンドの実装後に対応する。`repair-registry`等は現在未実装であり、本手順で実行可能とは扱わない。
+
+復元失敗を空DB作成・初期化で成功扱いしない。利用管理記録の削除・手動書換えによる回避も行わない。失敗時は元DB、関連ファイル、元バックアップ、検査ログを保持し、同じ出力を上書きせず別の検証・復元先で対応する。
+
+### 7. 取得時期と保管場所
+
+1試合の終了後、重要な試合記録の保存後、アプリのバージョンアップ前、DBの移動前、DBの直接操作前、PCの買い替え・初期化前に、日時付きの手動バックアップを取得する。
+
+同じPC内だけではPC・ストレージ故障で元DBとバックアップを同時に失う可能性がある。検証済みDBと対応するメタ情報・検査ログ、別途保管した設定・利用管理記録をUSBメモリ・外付けストレージ等にも複製する。コピー後にSHA-256一致を確認し、媒体を安全に取り外す。以下は用意したUSB内フォルダーへの例で、同名ファイルがあれば上書きせず停止する。
+
+```powershell
+$mediaDir = 'E:\HanaawaseBackups'  # 接続した記憶媒体の実際のパス
+if (-not (Test-Path -LiteralPath $mediaDir -PathType Container)) { throw '媒体・保存先を確認してください。' }
+$mediaDb = Join-Path $mediaDir ([System.IO.Path]::GetFileName($backupPath))
+[System.IO.File]::Copy($backupPath, $mediaDb, $false)
+if ((Get-FileHash -LiteralPath $backupPath).Hash -ne (Get-FileHash -LiteralPath $mediaDb).Hash) { throw '媒体側のコピーが一致しません。' }
+```
+
+DBにはプレイヤー名・試合履歴等が含まれる。DB・設定・ログを公開GitHubリポジトリ等へ不用意にアップロードしない。ソースコード、配布アプリ・画像、記録DBのバックアップを区別し、DBの保全にGitのpushだけで済ませない。これらはすべてローカル媒体で実施でき、自動バックアップ機能は今回追加しない。
 
 ## 依存関係とビルド
 
