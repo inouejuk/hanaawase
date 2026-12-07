@@ -353,3 +353,194 @@ CLI回帰の初回補助スクリプトは、PowerShellのstderr変換により�
 - **作業Bへ進むための環境上の阻害は今回の回帰では認められない。ただし今回は未着手で、別途の作業指示を待つ。** 単一所有・30分・NEW/EDIT・トークン・revision/世代・OperationStore等は未実装・未合格のまま。
 
 以上の環境整理・回帰結果の報告をもって今回の作業を終了する。
+
+## 作業B：共通更新制御・操作セッション（2026-12-07）
+
+### B-1. 目的・参照資料・開始状態
+
+今回の判定は**作業Bの基盤実装完了**。作業C・D、STEP05-3以降および業務画面の公開は実施していない。上記の「作業B未着手」は、その記録時点の状態として保持する。P2-T53・T54・T63・T64等の受け入れ条件全体は、今回の基盤テスト成功によって合格にしない。
+
+参照：`AGENTS.md`、`phase1-requirements.md`、`phase1-functional-spec.md`、`scoring-design.md`、`test-cases.md`、`phase1-guide.md`、DB設計・SQL、`phase2-requirements.md`、`phase2-screen-design.md`、`phase2-design.md`（特に6.1.1・6.1.2・9.1）、`phase2-test-cases.md`（4.53・4.54・4.63・4.64）、`phase2-step05-1-results.md`、本書の作業A・環境整理の記録。
+
+- 開始コミット：`97ad7418e893c228cbfd994c7e40d289daf5b134`（phase2_Step05-2A_2）。開始時の作業ツリーは変更なし。commit・push・reset等は行っていない。
+- 変更前Maven：119件、Failures / Errors / Skipped = 0 / 0 / 0、BUILD SUCCESS。
+- 変更前`build.ps1 -Verify`：計算62・入力契約7,778・永続化164、計8,004件成功。
+- 証拠：[baseline-maven.log](build/phase2-verification/step05-2-B/baseline-maven.log)、[baseline-phase1.log](build/phase2-verification/step05-2-B/baseline-phase1.log)。
+- 実行環境：Java Temurin 21.0.12.1+1-LTS、Apache Maven 3.10.1、Spring Boot 4.0.10、SQLite JDBC 3.50.3.0。バージョン・依存関係・Maven配置・PATHに変更なし。[versions.log](build/phase2-verification/step05-2-B/versions.log)
+
+### B-2. 共通更新制御と読取りの構成
+
+`web.application.UpdateCoordinator`をアプリ全体で1つのsingleton Beanとして登録した。設計どおり`ReentrantLock.tryLock()`を使い、取得できない要求は409で即時拒否する。待ち行列・非同期実行・後日の自動実行は設けない。同一スレッド内で再入しようとする呼出しも拒否する。取得した実行スレッドが`finally`で解放する。
+
+| 入口 | 責務 | 時刻・改訂への影響 |
+|---|---|---|
+| `start` | 空き・期限・停止状態を検証し、操作所有者を取得 | 取得時刻とlastUsedAtを設定。全体世代を進める |
+| `post` | 所有・期限・bootId・世代・個別revision・追加の受付条件を共通ロック内で検証し、同期処理を実行 | 受理時に世代・対象revisionを進め、正常に終了した処理は終了時刻を反映 |
+| `prepare` | フォーム等の新規発行に必要な処理を直列化する接続口 | 通常POSTと区別。世代・既存revision・lastUsedAtを進めない。期限切れの整理もしない |
+| `end` | 所有・期限・世代と終了ガードを検証して資源を整理し、所有を終了 | 世代を進める。HTTPセッションをinvalidateしない |
+| `view` | AtomicReferenceから不変のUpdateViewを取得する純粋な参照 | ロック待ち・発行・期限整理・期限延長・業務状態変更なし |
+
+共通ロックは処理の受付から終了・反映まで保持する契約とした。将来のDB処理をコールバックへ接続する際は、トランザクションと接続の終了、操作記録の確定、不変の業務表示の公開まで終了させてから戻る必要がある。今回DB更新処理は接続していない。
+
+`UpdateView`は世代、所有区分、処理中・更新停止中、所有者向け時刻だけを一体公開する。HTTPセッションID・内部lease ID・変更中の入力本体は公開しない。他所有者向けには取得時刻・lastUsedAtも公開しない。個別画面の読取り権限やDBの読取り専用処理は後続工程で接続する。
+
+### B-3. 操作セッションと期限
+
+`OperationSession`はHTTPセッションIDに結び付く不変のメモリ内leaseで、アプリ全体に最大1件。`Caller`はサーバーの`HttpSession`からのみ作成し、本文のowner等を所有権判定に使わない。同じCookieを持つタブは同一所有者になる。別HTTPセッションからの取得・更新は拒否する。HTTPセッションの消失やブラウザ終了を、実行中処理の解放根拠にしない。
+
+設計6.1.2に従い`server.servlet.session.timeout=0`を設定した。実Tomcat上で`getMaxInactiveInterval() <= 0`を確認した。CookieのHttpOnly・SameSite=Lax、CSRF等の既存設定は維持した。HTTPセッションのアクセス時刻と業務上のlastUsedAtは同期させない。
+
+| 条件 | 今回の動作・検証 |
+|---|---|
+| 取得時 | 注入されたClockの時刻を取得時刻・lastUsedAtへ設定 |
+| 正当な通常POST | SUCCESS / INPUT_INVALID / ROLLBACK_CONFIRMEDという「処理終了を確認した」通知を受け、ロック解放前の終了時刻で更新 |
+| GET・状況照会・表示準備・未送信入力 | 通常POSTの終了処理を通さず、期限を延長しない |
+| 古いフォーム・世代、別所有者、追加受付検証の拒否 | 受理前に拒否し、世代・revision・lastUsedAtを変えない（通常の期限切れ整理は別） |
+| CSRF不正 | 既存Spring Securityで入口到達前に403。期限・世代を変えない |
+| 29分59.999秒 | 受付可能 |
+| 30分ちょうど・30分超 | 受付前に失効。期限切れPOST自身による延長を許さない |
+| 期限切れの純粋な参照・表示準備 | 参照では期限切れと表示可能。表示準備は拒否するが整理しない |
+| 安全な更新入口での通常失効 | 共通ロック内で資源整理契約を呼び、所有を解放する。DBは変更しない |
+| 31分かかる正常処理 | 実行中のロック・所有を保持し、強制中断しない。終了時刻でlastUsedAtを更新 |
+| 結果不明・復旧必要 | 更新停止を保持。時間経過やHTTPセッション消失で通常復帰・所有移譲しない |
+
+入力エラー・rollback確認済みの通知は、DB結果を検出する実装ではない。未分類の実行例外をrollback済みと推測せず、更新停止へ移行する。`requireRecovery()`は後続処理が停止を通知する最小限の接続口であり、停止後に通常成功として返さない。UNKNOWNの識別、commit／rollback確認、OperationStore、復旧処理の本実装は作業D以降に残す。
+
+### B-4. revision・世代と作業Cへの接続契約
+
+- 起動ごとにbootIdを生成し、全体generationをメモリ内で管理する。
+- `Revision`は個別資源用のサーバー内ハンドル。Coordinatorと取得したleaseに結び付け、旧leaseや別Coordinatorでの再利用を拒否する。setupId・draftId等の具体的な資源識別は作業Cで結び付ける。
+- `Version(bootId, generation, revision)`の3項目を別々に照合する。全体世代だけで個別revision検証を代用しない。
+- 受理済み通常更新では世代・対象revisionを進める。入力エラー・確認済みrollbackで業務入力を保持する場合にも、進めた値を巻き戻さない。受付拒否では進めない。
+- 受付後の追加実行を許可するには、呼出し側が明示的に最新状態を再取得する。古い要求の統合・再実行を行わない。
+- `AdmissionCheck`は、作業Cのトークン・段階等の読取り専用受付検証をロック内へ接続するための契約。拒否は業務変更前に行う。
+- `SessionResources.checkEndAllowed()` / `clear(EXPLICIT|EXPIRED)`は作業Cの終了ガード・メモリ内資源整理の契約。現在は資源が存在しないためNONEを使う。テストでは終了拒否、通常失効、整理失敗を差し込んだ。NEW・EDITやD04の実装はない。
+- コールバックの能力オブジェクトは呼出し元スレッド・実行期間内だけで使用可能。終了後や別スレッドでの改訂操作を拒否する。
+
+### B-5. 変更ファイル一覧
+
+| 区分 | ファイル | 変更理由 |
+|---|---|---|
+| 追加 | `src/main/java/jp/hanaawase/web/application/UpdateCoordinator.java` | 全更新の非待機排他、所有・期限・改訂の受付、停止、表示準備と読取りの区別 |
+| 追加 | `src/main/java/jp/hanaawase/web/application/OperationSession.java` | HTTPセッションに結び付く不変の操作lease・利用時刻 |
+| 追加 | `src/main/java/jp/hanaawase/web/application/UpdateView.java` | 途中の入力を露出しない不変の運用状態表示 |
+| 追加 | `src/main/java/jp/hanaawase/web/application/UpdateRejectedException.java` | 安全な固定文言と409の共通受付拒否 |
+| 追加 | `src/main/java/jp/hanaawase/web/application/SessionResources.java` | 後続の終了ガード・期限整理の接続契約 |
+| 変更 | `src/main/java/jp/hanaawase/web/config/WebConfig.java` | Clockとsingleton CoordinatorをDI登録。既存Phase1 Beanを維持 |
+| 変更 | `src/main/resources/application.properties` | 設計指定のHTTPセッション無操作自動失効の無効化 |
+| 追加 | `src/test/java/jp/hanaawase/web/application/UpdateCoordinatorTest.java` | 制御可能なClock・ラッチによる31件の基盤検証 |
+| 追加 | `src/test/java/jp/hanaawase/web/OperationSessionHttpTest.java` | テスト専用HTTPアダプターでCookie・CSRF・所有・改訂等を確認する1件の複合シナリオ |
+| 変更 | `phase2-step05-2-results.md` | 本章を追記。過去の成功・失敗記録を保持 |
+
+アプリのController・テンプレート・CSS・Phase1コード・固定fixture・pom.xml・GitHub Actions・README・.gitignore・AGENTS.mdは変更していない。ソース／設定／文書の削除なし。Maven cleanによるtargetの再生成以外に既存生成物を削除していない。用途不明DB・削除済みPNGにも手を加えていない。
+
+証拠・CLI用DB・補助スクリプトはGit除外済み`build/phase2-verification/step05-2-B/`へ作成した。既存の一時領域設定（`build/tmp/junit`、`build/tmp/phase1`、`build/tmp/cli`、`build/tmp/web`、Mavenキャッシュ`build/ci-m2`、テスト用home `build/phase2-verification/step05-2-A/junit-home`）を使用する。通常CLI・Maven起動補助等の標準一時領域は前章の許容範囲を維持。プロジェクト外の新しいアプリ固有ファイル作成や全体環境変数変更は行っていない。
+
+### B-6. 実行コマンド・最終結果
+
+プロジェクトルートをカレントディレクトリとしたPowerShellで実行する。ローカルMaven本体は正式なWrapperではなく、新規クローンには含まれない。標準Maven環境なら先頭の実行ファイルを`mvn`へ置き換える。今回は取得済みキャッシュでオフライン実行できた。
+
+```powershell
+& .\.mvn\wrapper\bin\mvn.cmd -v
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' verify
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' '-Dtest=UpdateCoordinatorTest' test
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' '-Dtest=UpdateCoordinatorTest,OperationSessionHttpTest' test
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' clean verify
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
+& .\build\phase2-verification\step05-1\tools\node.exe samples/verify-data.mjs
+& .\build\phase2-verification\step05-1\tools\node.exe db/verify-schema.mjs
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build\phase2-verification\step05-2-B\cli-regression.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run-web-dev.ps1
+```
+
+基準verifyは変更前、対象指定テストは実装途中、clean verifyは実装途中150件と最終151件の2回を実行した。初回の対象指定テストは非static内部クラスPreparationのimport不足でコンパイル失敗し、明示import追加で修正した。[coordinator-test.log](build/phase2-verification/step05-2-B/coordinator-test.log)を保持する。その後の対象指定30件成功、全体150件成功も保持し、フォーム発行中の排他・読取り検証追加後の151件を最終結果とする。既存テストの削除・無効化・期待値変更は行っていない。
+
+| 最終Maven内訳 | Tests run | Failures | Errors | Skipped |
+|---|---:|---:|---:|---:|
+| UpdateCoordinatorTest（新規） | 31 | 0 | 0 | 0 |
+| OperationSessionHttpTest（新規） | 1 | 0 | 0 | 0 |
+| WebConfigTest（既存） | 1 | 0 | 0 | 0 |
+| WebFoundationTest（既存） | 10 | 0 | 0 | 0 |
+| Phase1ConnectionTest（既存） | 3 | 0 | 0 | 0 |
+| Phase1RegressionTest（既存） | 3 | 0 | 0 | 0 |
+| Phase1CandidateExchangeTest（既存） | 102 | 0 | 0 | 0 |
+| **合計** | **151** | **0** | **0** | **0** |
+
+**BUILD SUCCESS**、2026-12-07 15:07:48 JST完了、所要1分25秒。従来119件に32件追加した。Phase1RegressionTest内部の8,004項目は別のJUnit件数として二重加算しない。clean・JAR再生成・repackageまで成功し、JAR使用中エラーなし。[maven-clean-verify-final.log](build/phase2-verification/step05-2-B/maven-clean-verify-final.log)、[test-summary.json](build/phase2-verification/step05-2-B/test-summary.json)、`target/surefire-reports/`。
+
+| 回帰対象 | 結果・証拠 |
+|---|---|
+| Phase1 Java / build.ps1 -Verify | 62 + 7,778 + 164 = 8,004項目成功。[phase1-regression.log](build/phase2-verification/step05-2-B/phase1-regression.log) |
+| Nodeデータ | 札48件、正常4、不正12、役fixture41成功。[node-data.log](build/phase2-verification/step05-2-B/node-data.log) |
+| Nodeスキーマ | 12項目成功。実DBはreadOnly、更新検証はメモリ内。[node-schema.log](build/phase2-verification/step05-2-B/node-schema.log) |
+| 既存CLI | 専用DBでinit→3人物→試合開始→Q保存→summary、全exit0。得点140/-135/-5、順位1/3/2。Developmentなしの通常run.ps1 summaryでも同じ結果。[cli-regression.log](build/phase2-verification/step05-2-B/cli-regression.log)、[cli-results.json](build/phase2-verification/step05-2-B/cli-results.json)、[cli-standard-result.log](build/phase2-verification/step05-2-B/cli-standard-result.log) |
+| 作業Aの接続 | 共通RoundCalculator・GameService、起動時DB非生成、Q・ALL-A/B/C・同等候補102件を維持。Mavenの既存接続／回帰テストで確認 |
+| STEP05-1 | 既存10件成功。CSRF、Cookie、400/403/404/409/503/500の安全な共通表示、未知URL、Host/Origin、未準備保護を維持 |
+
+Qは札点88/83/93・役点90/0/40・得点140/-135/-5。ALL-Aは264/0/0・470/0/0・1116/-558/-558、ALL-Bは0/264/0・0/470/0・-558/1116/-558、ALL-Cは0/0/264・0/0/470・-558/-558/1116。全16役成立・11加算・5除外、総得点0を既存接続テストで再確認した。Phase1の人工配分計算テストと月別0・2・4枚を満たす接続用fixtureは区別したまま。Web入力画面・正常入力フローの受け入れ確認は未実施。
+
+Mockito自己attach・Byte Buddy agent・Node SQLite実験機能・CLI SLF4J等の既存警告は保持した。PowerShellのログ取込みで警告がNativeCommandError表記になる場合もあるが、上記の終了コード・JUnit XML・PASS出力で結果を確認した。警告を隠すための依存変更はしていない。
+
+### B-7. 設計ケースとの対応・排他／期限の検証
+
+| ケースID | 今回の基盤結果 | 受け入れケース全体の判定・残件 |
+|---|---|---|
+| P2-C53-01 | 個別revision・全体世代・bootIdの旧要求409、拒否時に最新値／lastUsedAtを保持 | 部分検証。札・担当・保存・修正・削除・破棄の実機能は未実施 |
+| P2-C53-02 | ラッチで先行要求を保持し、同revision後続が解放前に409。先行終了後も後続実行0、旧要求は再送しても409 | 基盤成功。実draftによる検証は作業C以降 |
+| P2-C53-03 | 旧leaseの改訂ハンドル再利用拒否のみ確認 | 未実装。破棄済みdraft・直近COMMITTED再送はC・D |
+| P2-C54-01 | 同一ロック内でrevision・世代を独立照合 | 部分検証。setupId・S01選択・二重試合の実検証は未実施 |
+| P2-C54-02 | 入力エラー／rollback確認通知で終了時刻反映、進めた改訂を保持、受付拒否では進めない | 部分検証。NEW保持・D04・実トランザクション・保存済み結果案内はC・D |
+| P2-C54-03 | 別所有・同時要求の拒否を確認 | 部分検証。試合／NEW作成のDB連携は未実施 |
+| P2-C63-01 | post/start/end/prepareと期限整理が同一tryLock。即時拒否・最大1件・自動実行0・再入拒否・例外時解放 | 基盤成功。全業務入口一覧への適用は後続工程 |
+| P2-C63-02 | 実行中にも不変UpdateView参照可能。過去スナップショット不変、他所有者に時刻非公開、入力本体を公開しない | 基盤成功。履歴／成績のDB読取りと業務Viewは未実施 |
+| P2-C63-03 | フォーム表示準備中も共通排他、競合時発行0、純粋な参照は可能。表示準備で期限・世代を進めない | 基盤成功。実フォーム再利用・操作トークン発行はC |
+| P2-C64-01 | 同じHttpSession／Cookieの共有、別セッション取得・更新拒否、偽owner本文でも所有移譲なし、同時取得1件 | 基盤成功。S01操作UIは未実施 |
+| P2-C64-02 | 制御可能Clockで正常・入力エラー・rollback確認通知の全3分岐を処理開始10分／終了12分として検証 | 基盤成功。実業務・実DBの各分岐は後続 |
+| P2-C64-03 | 29:59.999受付、30:00.000／30:00.001／31分拒否。GET・発行準備・旧フォーム・別所有・CSRFで期限延長0。GETで整理しない | 基盤成功。画像／画面入力／実操作トークンを伴う全フローは未実施 |
+| P2-C64-04 | ラッチ中にClockを31分へ進めても処理／所有を保持、終了時刻反映。例外・停止通知後は90分／120分経過でも停止維持。HTTPセッションinvalidate後も解放しない | 基盤成功。UNKNOWNのDB結果判定と実OperationStore連携はD |
+| P2-C64-05 | 終了ガード拒否で資源保持、承認可能時に整理、期限整理は同じロック内、整理失敗なら停止・所有移譲なし | 接続契約のみ検証。NEW・EDIT・奇数保留・D04実処理とOSロックは未実施 |
+
+同時実行テストはCountDownLatchで先行処理の実行点を固定し、後続Futureが先行ラッチ解放前に完了することを検証した。sleepの時間差で競合を作っていない。Future／ラッチのタイムアウトはハングを不合格にする上限としてのみ使う。31分処理と境界値はClockの時刻を進め、実時間の待機は行わない。
+
+**P2-T53・T54・T63・T64全体は未合格（部分検証）**。P2-T31等の全画面確認およびP2-T65の操作トークン全体も未合格のまま。
+
+### B-8. 実JAR・HTTP・終了確認
+
+最終JARを既存`run-web-dev.ps1`で検証用に起動した（PID336）。接続先は`http://127.0.0.1:8080/startup`。netstatで**127.0.0.1:8080のみ**のLISTENINGを確認した。
+
+| HTTP確認 | 結果 |
+|---|---|
+| GET /startup・/startup/status | 200、S00・DB未準備を表示、READY表記なし |
+| GET /css/common.css | 200 |
+| GET /games | 302でS00へ戻る |
+| GET /__test-control/bootstrap・/__test/form・未知URL | 404。テスト用ControllerはJARに含まれない |
+| CSRFなしPOST /games・/session/start | 403 |
+| 正当CSRF付きの業務POST | 既存WebFoundationTestと新規HTTPテストで503を維持。業務用ハンドラーを公開していない |
+| 停止 | この検証セッションへCtrl+Cを送信。Graceful shutdown completeを確認し、8080待受け消失を確認 |
+
+Ctrl+CによるPowerShell実行セッションの終了コードは1だったが、Springのgraceful shutdownログと待受け消失を確認している。他のプロセスは停止していない。
+
+証拠：[http-results.json](build/phase2-verification/step05-2-B/http-results.json)、[listening.txt](build/phase2-verification/step05-2-B/listening.txt)、[development-server.log](build/phase2-verification/step05-2-B/development-server.log)、[shutdown-result.txt](build/phase2-verification/step05-2-B/shutdown-result.txt)、[jar-classes.txt](build/phase2-verification/step05-2-B/jar-classes.txt)。今回の表示確認は実HTTPとHTML/CSSによるもの。実ブラウザの再撮影・全viewport確認は未実施で、STEP05-1の証拠を保持する。
+
+### B-9. 実データDBの非更新
+
+| 項目 | 作業前 | 作業後 |
+|---|---|---|
+| db/hanafuda_cards.db SHA-256 | A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE | A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE |
+| サイズ | 102400 bytes | 102400 bytes |
+| 更新時刻UTC | 2026-11-26T07:29:41.1323964Z | 同一 |
+| journal / wal / shm | 全て不存在 | 全て不存在 |
+
+共有読取りFileStreamによるSHA計算と関連ファイルの存在確認だけでスナップショットを取得した。[db-before.json](build/phase2-verification/step05-2-B/db-before.json)と[db-after.json](build/phase2-verification/step05-2-B/db-after.json)は一致し、提示された既存記録値とも一致する。DBスキーマ・user_version・48枚マスタの変更なし。テスト更新は専用DB／メモリ内に限定した。
+
+### B-10. 未実施事項・作業Cへの申し送り・最終判定
+
+1. 作業Cでsetup/draftのID・個別Revisionハンドルを保持し、全ての状態更新を共通Coordinator内へ接続する。NEW・EDIT枠、D04、段階、操作トークン発行・失効の具体処理は未実装。
+2. `SessionResources`を実資源に接続する。明示終了のEDIT／D04ガード、通常失効時のNEW／EDIT・旧フォーム・未受付トークンの整理を実装する。受付済み操作記録は未実行に戻さない。現在のNONEだけで実資源が整理されると解釈しない。
+3. 本文ownerからCallerを生成しない。CSRFはSpring Securityで検証し、操作トークンとは別に扱う。トークン・資源ID・改訂・段階等の検証を共通ロック内で行い、業務入力検証は正当POST受理後の終了処理へ接続する。
+4. `CompletionKind`は処理が終了したという通知契約だけ。実DBのcommit／rollback確認、接続終了、OperationStore・UNKNOWN・コミット後反映失敗・直近結果再送は作業Dで接続する。例外をrollback済みと推測しない。今回の停止状態は再起動以外で解除するAPIを持たない。
+5. 各業務Viewは不変の一体スナップショットを作り、処理・記録・入力反映終了前の可変状態を公開しない。現在のUpdateViewは運用メタデータだけで、業務結果ID・戻り先・照会ID等はD以降で追加する。
+6. DB準備／ReadinessGuard／Lifecycle／OSロック／利用管理記録／バックアップ／配布・CIの本整備は対象外。既存の未準備保護を解除しない。
+7. 実ブラウザ・新規クローン・他PC・GitHub Actions実行は今回未実施。削除済みPNGの経緯不明、用途不明の生成物保持、正式Maven WrapperをSTEP05-6で検討する申し送りを継続する。
+
+作業Bの完了条件（単一受付・即時拒否・所有者・30分境界・長時間処理・改訂／世代・Clock／ラッチ検証・既存回帰・DB非更新）はすべて基盤範囲で確認した。発見したコンパイル不備は修正済みで、実装方針を保留する新たな設計矛盾や未解決のテスト不合格はない。**作業Bは完了。受け入れ条件全体は部分検証のまま。作業Cには着手していない。**

@@ -1,0 +1,267 @@
+package jp.hanaawase.web.application;
+
+import jakarta.servlet.http.HttpSession;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+import static jp.hanaawase.web.application.UpdateRejectedException.Reason.*;
+
+/**
+ * One application-wide, non-waiting update entrance. Callbacks run synchronously while locked.
+ * Callers must finish transactions/connections and publish immutable business views before
+ * returning. This class does not perform DB work, readiness checks, or operation recording.
+ */
+public final class UpdateCoordinator {
+    private static final Duration IDLE_LIMIT = Duration.ofMinutes(30);
+    private final Clock clock;
+    private final SessionResources resources;
+    private final UUID bootId = UUID.randomUUID();
+    private final ReentrantLock lock = new ReentrantLock();
+    private final AtomicReference<Published> published = new AtomicReference<>();
+    // Mutable fields below are exclusively accessed under lock.
+    private OperationSession session;
+    private long generation;
+    private boolean recoveryRequired;
+
+    /** Trusted identity adapter: never construct an owner from request parameters. */
+    public static final class Caller {
+        private final String httpSessionId;
+
+        private Caller(String httpSessionId) { this.httpSessionId = httpSessionId; }
+        String httpSessionId() { return httpSessionId; }
+    }
+
+    public static Caller caller(HttpSession session) {
+        return new Caller(Objects.requireNonNull(session).getId());
+    }
+
+    /** Per-resource handle kept on the server, not deserialized from an HTTP body. */
+    public static final class Revision {
+        private final UpdateCoordinator coordinator;
+        private final UUID leaseId;
+        private long value;
+
+        private Revision(UpdateCoordinator coordinator, UUID leaseId) {
+            this.coordinator = coordinator;
+            this.leaseId = leaseId;
+        }
+    }
+
+    public record Version(UUID bootId, long generation, long revision) { }
+    public record SessionVersion(UUID bootId, long generation) { }
+
+    /** Only outcomes with a known, completed processing/transaction boundary. */
+    public enum CompletionKind { SUCCESS, INPUT_INVALID, ROLLBACK_CONFIRMED }
+    public record Completion<T>(CompletionKind kind, T value) {
+        public Completion { Objects.requireNonNull(kind); }
+    }
+
+    /** Runs additional read-only admission checks (future token, stage, D04, etc.). */
+    @FunctionalInterface
+    public interface AdmissionCheck { void check(); }
+
+    /** Short-lived capability: cannot be reused outside its callback or on another thread. */
+    public class Preparation {
+        private final Thread thread = Thread.currentThread();
+        private boolean active = true;
+
+        private Preparation() { }
+
+        final void checkActive() {
+            if (!active || Thread.currentThread() != thread || !lock.isHeldByCurrentThread()) {
+                throw new IllegalStateException("Coordinator callback is no longer active");
+            }
+        }
+
+        public final Revision newRevision() {
+            checkActive();
+            return new Revision(UpdateCoordinator.this, session.id);
+        }
+
+        public final Version version(Revision revision) {
+            checkActive();
+            checkRevision(revision);
+            return new Version(bootId, generation, revision.value);
+        }
+    }
+
+    public final class AcceptedUpdate extends Preparation {
+        private AcceptedUpdate() { }
+
+        /** Work D reports uncertainty here; no automatic recovery or DB inference. */
+        public void requireRecovery() {
+            checkActive();
+            recoveryRequired = true;
+            publish(true);
+        }
+    }
+
+    private record Published(OperationSession session, long generation,
+            boolean inProgress, boolean recoveryRequired) { }
+
+    public UpdateCoordinator(Clock clock) { this(clock, SessionResources.NONE); }
+
+    public UpdateCoordinator(Clock clock, SessionResources resources) {
+        this.clock = Objects.requireNonNull(clock);
+        this.resources = Objects.requireNonNull(resources);
+        publish(false);
+    }
+
+    /** Pure read: no lock, expiry cleanup, lease renewal, or mutable business data. */
+    public UpdateView view(Caller caller) {
+        Objects.requireNonNull(caller);
+        Published state = published.get();
+        OperationSession lease = state.session();
+        boolean owner = lease != null && lease.owns(caller);
+        var ownership = lease == null ? UpdateView.Ownership.NONE
+                : !state.inProgress() && !state.recoveryRequired() && expired(lease, clock.instant())
+                        ? UpdateView.Ownership.EXPIRED
+                        : owner ? UpdateView.Ownership.OWNER : UpdateView.Ownership.OTHER;
+        return new UpdateView(bootId, state.generation(), ownership, state.inProgress(),
+                state.recoveryRequired(), owner ? lease.acquiredAt : null, owner ? lease.lastUsedAt : null);
+    }
+
+    public SessionVersion start(Caller caller) {
+        Objects.requireNonNull(caller);
+        return locked(() -> {
+            ensureRunning();
+            cleanExpired();
+            if (session != null) reject(session.owns(caller) ? ALREADY_OWNED : OTHER_OWNER);
+            long next = Math.incrementExact(generation);
+            session = new OperationSession(caller.httpSessionId(), clock.instant());
+            generation = next;
+            return new SessionVersion(bootId, generation);
+        });
+    }
+
+    public void end(Caller caller, SessionVersion expected) {
+        locked(() -> {
+            ensureOwner(caller, true);
+            if (expected == null || !bootId.equals(expected.bootId()) || generation != expected.generation()) {
+                reject(STALE);
+            }
+            resources.checkEndAllowed();
+            generation = Math.incrementExact(generation);
+            clearResources(SessionResources.EndReason.EXPLICIT);
+            session = null;
+            return null;
+        });
+    }
+
+    /**
+     * Form issuance is serialized but does not renew the lease or advance versions.
+     * Expected rejection must precede mutation; other failures stop updates conservatively.
+     */
+    public <T> T prepare(Caller caller, Function<Preparation, T> action) {
+        Objects.requireNonNull(action);
+        return locked(() -> {
+            ensureOwner(caller, false);
+            var context = new Preparation();
+            try { return action.apply(context); }
+            catch (UpdateRejectedException rejection) { throw rejection; }
+            catch (RuntimeException | Error failure) {
+                recoveryRequired = true;
+                throw failure;
+            } finally { context.active = false; }
+        });
+    }
+
+    /** CSRF is validated by Spring Security before reaching this entrance. */
+    public <T> Completion<T> post(Caller caller, Revision revision, Version expected,
+            AdmissionCheck admission, Function<AcceptedUpdate, Completion<T>> action) {
+        Objects.requireNonNull(admission);
+        Objects.requireNonNull(action);
+        return locked(() -> {
+            ensureOwner(caller, true);
+            checkRevision(revision);
+            if (expected == null || !bootId.equals(expected.bootId())
+                    || generation != expected.generation() || revision.value != expected.revision()) reject(STALE);
+            admission.check();
+            long nextGeneration = Math.incrementExact(generation);
+            long nextRevision = Math.incrementExact(revision.value);
+            generation = nextGeneration;
+            revision.value = nextRevision;
+            publish(true);
+            var context = new AcceptedUpdate();
+            try {
+                Completion<T> result = Objects.requireNonNull(action.apply(context));
+                if (recoveryRequired) reject(RECOVERY_REQUIRED);
+                session = session.usedAt(clock.instant());
+                return result;
+            } catch (RuntimeException | Error failure) {
+                // A thrown exception is not evidence of rollback. Never transfer ownership.
+                recoveryRequired = true;
+                throw failure;
+            } finally { ((Preparation) context).active = false; }
+        });
+    }
+
+    private <T> T locked(Supplier<T> action) {
+        // ReentrantLock itself permits recursion; a second request/callback must not.
+        if (lock.isHeldByCurrentThread() || !lock.tryLock()) {
+            throw new UpdateRejectedException(BUSY);
+        }
+        try {
+            publish(true);
+            return action.get();
+        }
+        finally {
+            publish(false);
+            lock.unlock();
+        }
+    }
+
+    private void ensureRunning() {
+        if (recoveryRequired) reject(RECOVERY_REQUIRED);
+    }
+
+    private void ensureOwner(Caller caller, boolean cleanup) {
+        Objects.requireNonNull(caller);
+        ensureRunning();
+        if (session != null && expired(session, clock.instant())) {
+            if (cleanup) cleanExpired();
+            reject(EXPIRED);
+        }
+        if (session == null) reject(NO_OWNER);
+        if (!session.owns(caller)) reject(OTHER_OWNER);
+    }
+
+    private void checkRevision(Revision revision) {
+        if (revision == null || revision.coordinator != this || !revision.leaseId.equals(session.id)) reject(STALE);
+    }
+
+    private void cleanExpired() {
+        if (session != null && expired(session, clock.instant())) {
+            generation = Math.incrementExact(generation);
+            clearResources(SessionResources.EndReason.EXPIRED);
+            session = null;
+        }
+    }
+
+    private void clearResources(SessionResources.EndReason reason) {
+        try { resources.clear(reason); }
+        catch (RuntimeException | Error failure) {
+            recoveryRequired = true;
+            throw failure;
+        }
+    }
+
+    private static boolean expired(OperationSession session, Instant now) {
+        return !now.isBefore(session.lastUsedAt.plus(IDLE_LIMIT));
+    }
+
+    private void publish(boolean inProgress) {
+        published.set(new Published(session, generation, inProgress, recoveryRequired));
+    }
+
+    private static void reject(UpdateRejectedException.Reason reason) {
+        throw new UpdateRejectedException(reason);
+    }
+}

@@ -3,6 +3,8 @@ package jp.hanaawase.web.config;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.time.Clock;
+import jp.hanaawase.web.application.UpdateCoordinator;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.scoring.CardMaster;
 import jp.hanaawase.scoring.RoundCalculator;
@@ -15,6 +17,16 @@ import org.springframework.context.annotation.Scope;
 
 @Configuration(proxyBeanMethods = false)
 public class WebConfig {
+    @Bean
+    Clock operationClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    UpdateCoordinator updateCoordinator(Clock operationClock) {
+        return new UpdateCoordinator(operationClock);
+    }
+
     /** Caller supplies an already validated master; no startup I/O or default master. */
     @Bean
     @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
