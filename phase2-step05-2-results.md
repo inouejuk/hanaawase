@@ -219,3 +219,137 @@ Mavenのfixture準備はJavaだけで完結する。MavenのPhase1検証実行�
 | 記録・未実施・申し送り | 完了。本書に記録 |
 
 作業Aの範囲で終了する。作業Bへの着手は行っていない。
+
+## 環境整理・回帰再検証（2026-12-07追記）
+
+### E-1. 結果と範囲
+
+**環境整理と今回の回帰確認は完了。STEP05-1・作業Aの実装は維持し、作業Bには未着手。** 過去の実装・コミットへ戻していない。配布版のDB保存先・利用管理記録・OSロック・採用ルール・スキーマは変更していない。
+
+以前のMaven移動後の`clean verify`失敗は、実行中の`target/hanaawase-1.0.0.jar`のロックによるものだった。過去ログ`build/maven-relocation/clean-verify-online.log`を保持したまま、今回の成功結果を追加する。Mavenは既存の`.mvn/wrapper`を使用し、再取得・再移動していない。
+
+証拠は[build/phase2-verification/environment-cleanup](build/phase2-verification/environment-cleanup)配下。今回も受け入れ条件全体の未実装部分を合格へ変更しない。
+
+### E-2. 変更・削除ファイル
+
+| ファイル | 区分 | 内容・理由 |
+|---|---|---|
+| .gitignore | 既存未コミット差分を確認して維持 | Maven本体のbin/boot/conf/lib等だけを除外。build/targetも除外。今回の追加修正は不要だった |
+| README.txt | 変更 | 標準MavenとローカルMaven、新規クローンの前提、相対パスの回帰コマンド、開発用起動と一時領域を明記。無関係な履歴は維持 |
+| AGENTS.md | 新規 | 既存文書がなかったため、プロジェクト内配置・生成物・外部配置の承認と例外・不明ファイル保持・環境/Git管理・終了報告の規則を追加 |
+| development.ps1 | 新規 | 開発用JVMオプションを返す小さな共通関数。環境変数を変更しない |
+| build.ps1 | 変更 | javac/JVMの一時領域をbuild/tmp/phase1へ、Verifyのuser.homeを専用領域へ限定 |
+| run.ps1 | 変更 | 任意の`-Development`指定時だけCLIのJVM一時領域をbuild/tmp/cliへ設定。既存引数・指定なしの実行を維持 |
+| run-web-dev.ps1 | 新規 | 開発用Web起動だけのJVM/Tomcat一時領域・ログを指定。通常のjava -jar設定は変更しない |
+| pom.xml | 変更 | 既存resourcesプラグインでテスト一時領域を準備し、Surefireのfork JVMへjava.io.tmpdir/org.sqlite.tmpdirを渡す。依存・プラグイン版は変更なし |
+| src/test/runtime/README.txt | 新規 | 初回ビルドでもbuild/tmp/junitが存在するよう、Mavenのgenerate-test-resourcesでコピーするマーカーと説明 |
+| src/test/java/jp/hanaawase/persistence/PersistenceVerification.java | 変更 | 別JVMのCLI検証にも親のtmpdir・SQLite展開先・user.homeを渡す。期待値・テスト数・拒否条件は変更しない |
+| phase2-step05-2-results.md | 追記 | 本記録。既存結果・過去の失敗記録を削除しない |
+
+指定プロファイルのみ、削除前の絶対パス・workspace内であること・reparse pointがないことを確認して削除した。
+
+- `C:\project\hanaawase\build\phase2-verification\step05-1\browser-chrome-1796611247774`
+- `C:\project\hanaawase\build\phase2-verification\step05-1\browser-edge-1796611255723`
+
+開始時CIM照会では、プロジェクトのJava/Webプロセスと両プロファイルを使うChrome/Edgeは0件。ソース・テストに固定プロファイル参照がないこと、別保存のPNG/JSON/ログがプロファイルを必要としないことを確認した。[deleted-profiles.json](build/phase2-verification/environment-cleanup/deleted-profiles.json)へ記録。既存のPNG/JSON/ログ36ファイルは[ハッシュ一覧](build/phase2-verification/environment-cleanup/preserved-browser-evidence.json)と照合し、削除後も完全一致した。
+
+`build/manual-check.db`、`build/wrapper-init-7d0f85220b6f4efe9ade22aea5d6a999.db`は開始前後のSHA-256一致を確認して保持。その他の用途不明生成物・既存Windows一時ファイルは削除していない。削除済みの`phase2-test-case_P2-C42、第6章修正内容.png`は復元も追加操作もせず、削除経緯不明の申し送りを維持する。
+
+### E-3. 一時生成物と通常実行の分離
+
+| 対象 | 開発・検証時の配置 | 確認方法 |
+|---|---|---|
+| MavenテストのJVM一時領域 | build/tmp/junit | Surefire XMLのjava.io.tmpdirを確認 |
+| テスト内Tomcat | build/tmp/junit/tomcat.*、tomcat-docbase.* | 実際の生成ディレクトリを確認。固定basedirを共有させず、複数コンテキストの分離を維持 |
+| Mockito生成JAR | build/tmp/junit/mockitoboot*.jar | 生成ファイルを確認。標準のテスト機構・依存を維持 |
+| MavenテストのSQLite JNI | build/tmp/junit/sqlite-* | org.sqlite.tmpdirのXML値とDLL生成先を確認 |
+| Phase1独自検証・コンパイル | build/tmp/phase1 | javacの-Jオプションとjavaの-Dオプション。実際のSQLite DLLを確認 |
+| 開発用CLI | build/tmp/cli | run.ps1 -Developmentでのみ指定。別プロセスの実CLI操作を確認 |
+| 開発用Web | build/tmp/web、同配下tomcat | run-web-dev.ps1でのみ指定。JAR起動・HTTP応答・停止を確認 |
+| 開発用Webログ | build/logs/development-server.log | 起動・HTTP初期化・graceful shutdownを保存 |
+| Mavenテスト用user.home | build/phase2-verification/step05-2-A/junit-home | 既存設定を維持。XMLで確認。設定先ディレクトリは実際に書込みが必要になるまで不存在でもよい |
+| Phase1 Verify用user.home | build/phase2-verification/phase1-user-home | Verify時だけ指定し、子CLIにも引継ぎ |
+| ブラウザ検証 | 既存のbuild/phase2-verification内に作る設計を維持 | 今回は旧専用プロファイル2件だけ整理。正式Playwrightは未導入 |
+
+[runtime-locations.json](build/phase2-verification/environment-cleanup/runtime-locations.json)に実測の生成先を保存。POMの一時領域は`${project.basedir}`から解決し、PC固有の絶対パスをアプリ本体/POMへ追加しない。resourcesプラグインはもともとMavenで使用しているものを再利用し、新しい依存ライブラリは追加していない。
+
+テスト用user.homeと一時領域は別に扱う。通常の`run.ps1`（Developmentなし）と`java -jar`は従来の利用者環境を使用し、配布版データ配置の設計を上書きしない。Windows全体・ユーザー全体のPATH/TEMP/TMP、MAVEN_OPTS等は変更しない。開発用指定は起動するJVMの引数に限定する。
+
+**標準の外部一時領域を許容するもの：** WindowsのSurefire起動用ブートファイルは、テストforkより前のMaven JVMでOS標準一時領域へ作られる。JDKのattach/性能管理等もOSの仕組みを使用し得る。これらまで変更するためのMaven全体・OS環境変数変更や、ライブラリの改造は行わない。通常実行モードのCLI/JARも標準一時領域を使用する。既存の.m2依存キャッシュ・JDK等の標準外部配置は維持する。
+
+参照：[Surefire一時領域](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html#tempDir)、[SQLite JDBC展開先](https://github.com/xerial/sqlite-jdbc/blob/master/USAGE.md#configure-directory-to-extract-native-library)、[Spring BootのTomcat basedir](https://docs.spring.io/spring-boot/4.0/appendix/application-properties/index.html)。実装版についてもSurefire 3.5.6の設定動作と実際の出力先を確認した。
+
+### E-4. Maven・Git除外・新規クローン
+
+Maven本体は`.mvn/wrapper`のまま。正式Wrapperの`mvnw`/`mvnw.cmd`/maven-wrapper.properties等は今回追加していない。正式導入はSTEP05-6で検討する。
+
+`git check-ignore`でローカルMaven・build/ci-m2・build/tmp・targetが除外されることを確認した。一方、将来の`mvnw.cmd`・`mvnw`・`.mvn/wrapper/maven-wrapper.properties`・`.mvn/wrapper/maven-wrapper.jar`、今回のAGENTS.md・テスト設定ファイルが除外されないことを確認した。ソース・固定fixture・正式文書をまとめて除外するルールは追加していない。
+
+READMEは標準MavenとローカルMavenを別記し、初回はJDK/Maven等と依存取得が必要であること、ローカル本体・キャッシュ・生成物がクローンには含まれないことを明記した。Mavenの実行はプロジェクトルートからの相対パスを使用する。新規クローンや別PC・GitHub Actionsでの実行は今回未実施だが、テスト用ディレクトリはMaven自身で準備でき、Windows固有の絶対パスやPowerShellをMavenテストの前提へ追加していない。
+
+### E-5. clean verifyの再実行結果
+
+実コマンド（プロジェクトルート）：
+
+```powershell
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' clean verify
+```
+
+| 項目 | 実測 |
+|---|---|
+| Maven | Apache Maven 3.10.1、Maven homeはプロジェクト内.mvn/wrapper |
+| Java | Eclipse Temurin 21.0.12.1+1-LTS |
+| Spring Boot | 4.0.10、変更なし |
+| Tests run | **119** |
+| Failures / Errors / Skipped | **0 / 0 / 0** |
+| 結果 | **BUILD SUCCESS** |
+| 完了時刻 | 2026-12-07 13:59:11 JST |
+| 所要時間 | 1分27秒 |
+| 過去119件との差 | 件数・クラス別内訳の変更なし。環境指定と子CLI引数伝播だけを変更 |
+
+内訳：WebConfigTest 1、WebFoundationTest 10、Phase1ConnectionTest 3、Phase1RegressionTest 3、Phase1CandidateExchangeTest 102。
+
+Phase1RegressionTestの3件内部では、既存の62＋7,778＋164＝8,004件が実行されたことをPASS出力で確認した。JUnit119件と内部8,004件を別々の独立テストとして加算しない。
+
+証拠：[maven-clean-verify.log](build/phase2-verification/environment-cleanup/maven-clean-verify.log)、target/surefire-reports。cleanによるtarget削除、全119件の実行、JAR再生成・repackageまで成功した。開始時のプロセス照会で対象Java/Webプロセスは0件、8080待受けなし。以前のJAR使用中によるclean失敗は今回解消した。他者のプロセス停止は行っていない。
+
+### E-6. 回帰結果
+
+| 対象 | 結果・範囲 | 証拠 |
+|---|---|---|
+| build.ps1 -Verify・既存Java | 8,004件成功。62/7,778/164の内訳を維持 | [phase1.log](build/phase2-verification/environment-cleanup/phase1.log) |
+| Nodeサンプル | 48枚一致・正常4・不正12・役41成功 | [node-data.log](build/phase2-verification/environment-cleanup/node-data.log) |
+| Node DB制約 | 12項目成功。実DBは読取り専用、試験更新はメモリ内 | [node-schema.log](build/phase2-verification/environment-cleanup/node-schema.log) |
+| 開発用CLI | run.ps1でinit→3人登録→3回戦試合作成→Q保存→summary。得点140/-135/-5、順位1/3/2、全exit0 | [cli-regression-final.log](build/phase2-verification/environment-cleanup/cli-regression-final.log)、[cli-results.json](build/phase2-verification/environment-cleanup/cli-results.json) |
+| 通常CLI | Developmentなしで既存のsummary 1引数を実行しexit0、同じQ得点を確認。従来引数を維持 | [cli-standard-summary.log](build/phase2-verification/environment-cleanup/cli-standard-summary.log) |
+| Spring Boot実プロセス | run-web-dev.ps1でPID18556を起動。8080起動・S00/CSS応答後、こちらの起動セッションにCtrl+Cを送りGraceful shutdown completeを確認。停止後の8080待受けなし | [development-server.log](build/phase2-verification/environment-cleanup/development-server.log)、[listening.txt](build/phase2-verification/environment-cleanup/listening.txt) |
+| S00・未準備保護 | 実JARの/startup・/startup/statusは200でDB未準備、/games GETはS00へ302、POSTは不正CSRF403、test-only URLは404 | [http-results.json](build/phase2-verification/environment-cleanup/http-results.json) |
+| CSRF・HTTPセッション・共通エラー | 既存WebFoundationTest10件すべて成功。正当CSRFでも更新503、Cookie属性・別セッション、400/403/404/409/503/500等を維持 | maven-clean-verify.log |
+| ループバック制限 | 実待受けは127.0.0.1:8080だけ。既存の設定上書き拒否・Host/Originテストも成功 | listening.txt、WebConfigTest、WebFoundationTest |
+| 作業A接続 | 既存Spring接続3件成功。共通クラスの利用、起動時DB非生成、Q・ALL-A/B/C固定値と16成立/11加算/5除外・総和0を維持 | Phase1ConnectionTest、maven-clean-verify.log |
+| 同等候補・業務未公開 | 候補計算102件成功。業務Controller追加なし。未準備保護・本番にtest-only URLがないことを確認 | Phase1CandidateExchangeTest、http-results.json |
+
+CLI回帰の初回補助スクリプトは、PowerShellのstderr変換により既存SLF4J警告を停止扱いして終了した。アプリ本体や期待値を変更せず、補助スクリプトの出力取得を独立プロセスのstdout/stderrファイルへ変更して再実行し成功した。初回[cli-regression.log](build/phase2-verification/environment-cleanup/cli-regression.log)も保持する。SLF4J NOP、NodeのSQLite実験機能、Mockito動的agentの既存警告を隠す依存変更はしていない。
+
+今回のS00表示確認は実JARへのHTTP・生成HTML/CSSによる確認。実Chrome/Edgeの画面撮影は再実施せず、STEP05-1の既存証拠を保持した。P2-T31等の全画面受け入れや、未実装業務条件を合格にしていない。
+
+### E-7. DB・保持対象の非更新
+
+| 項目 | 作業前 | 作業後 |
+|---|---|---|
+| 実DB SHA-256 | A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE | A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE |
+| サイズ | 102400 bytes | 102400 bytes |
+| 最終更新UTC | 2026-11-26T07:29:41.1323964Z | 同一 |
+| journal/wal/shm | 全て不存在 | 全て不存在 |
+
+[db-before.json](build/phase2-verification/environment-cleanup/db-before.json)と[db-after.json](build/phase2-verification/environment-cleanup/db-after.json)が一致。用途不明DB2件と旧ブラウザ証拠36件もハッシュ一致。検証の書込みはbuild内の専用DBだけに限定した。
+
+### E-8. 未解決事項と作業Bへの申し送り
+
+- 今回の実施範囲に未解決の不合格なし。新規クローン・他PC・GitHub Actions・実ブラウザ再撮影・全機能オフラインは今回未実施。
+- Surefire起動用等の標準OS一時領域は前述の理由で許容する。Maven本体や他アプリの環境変数を変更して完全隔離する方式は採用しない。
+- 正式Wrapper・Playwright・配布JAR資源・オフライン・CI整備はSTEP05-6で検討・検証する。
+- 用途不明DBと既存Windows一時ファイルは保持した。削除済みPNGの経緯不明を引き継ぐ。今回は復元・追加削除なし。
+- **作業Bへ進むための環境上の阻害は今回の回帰では認められない。ただし今回は未着手で、別途の作業指示を待つ。** 単一所有・30分・NEW/EDIT・トークン・revision/世代・OperationStore等は未実装・未合格のまま。
+
+以上の環境整理・回帰結果の報告をもって今回の作業を終了する。

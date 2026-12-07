@@ -1,5 +1,13 @@
 /build/
 /target/
+# Local Maven distribution; keep runtime binaries out of source control.
+/.mvn/wrapper/bin/
+/.mvn/wrapper/boot/
+/.mvn/wrapper/conf/
+/.mvn/wrapper/lib/
+/.mvn/wrapper/LICENSE
+/.mvn/wrapper/NOTICE
+/.mvn/wrapper/README.txt
 *.db-journal
 *.db-wal
 *.db-shm

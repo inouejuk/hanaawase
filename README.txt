@@ -1,5 +1,39 @@
 花札得点計算アプリ 開発状況と資料案内
 
+開発環境・回帰テスト（2026-12-07 環境整理）
+  必須：JDK 21、Maven 3.6.3以上。今回確認したMavenは3.10.1です。
+  PowerShellスクリプトの実行にはWindows PowerShellまたはPowerShellが必要です。
+  Node検証を行う場合は別途Node.js 22.13以降が必要です。
+  コマンドはプロジェクトルートで実行します。cleanの前に起動中のアプリをCtrl+Cで終了してください。
+
+  標準Mavenが利用できる環境：
+    mvn --batch-mode --no-transfer-progress '-Dmaven.repo.local=build/ci-m2' clean verify
+  このPCのローカルMavenを使う場合（PATH変更不要）：
+    & .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress '-Dmaven.repo.local=build/ci-m2' clean verify
+  取得済み依存だけで動かす場合は -o を追加できます。初回取得にはネットワークが必要です。
+  build/ci-m2は依存キャッシュで、cleanによるtargetの削除後も保持されます。
+
+  Maven本体は .mvn/wrapper に配置していますが、正式なMaven Wrapperではありません。
+  mvnw.cmd等の正式導入はSTEP05-6で検討します。今回は追加していません。
+  Maven本体・依存キャッシュ・Node実行ファイル・ビルド生成物はGit管理対象外です。
+  新規クローンにはこれらが含まれないため、標準JDK/Maven等を用意し依存を取得してください。
+  過去の実施記録にあるユーザー配下のMaven絶対パスは、当時の配置を表します。
+
+  既存のPhase1検証：
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
+  開発用CLI例（必ず専用の未使用DBパスを指定）：
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Development -Database .\build\cli-demo-new.db -Action init
+  開発用Web起動（ビルド後）：
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run-web-dev.ps1
+  URL：http://127.0.0.1:8080/startup。停止は起動したターミナルでCtrl+Cを押します。
+  現段階ではS00のDB未準備表示が正常で、Webの試合操作はまだ利用できません。
+
+  開発用一時領域：build/tmp/junit、build/tmp/phase1、build/tmp/cli、build/tmp/web。
+  開発用Webログ：build/logs/development-server.log。
+  テスト用user.homeはbuild/phase2-verification内に隔離します。
+  通常のCLI（-Developmentなし）や java -jar .\target\hanaawase-1.0.0.jar の実行設定は維持しています。
+  Windows全体のPATH/TEMP/TMPは変更しません。Surefire起動用等のOS一時ファイルは標準領域を許容します。
+
 2026-12-07 STEP05-2 作業A実施記録：phase2-step05-2-results.md
 Phase1の既存計算・サービスをSpringから明示的に生成する接続と、Mavenからの既存検証実行を追加しました。
 作業Aのみ完了。作業B～Dは未実施で、Webは引き続きDB未準備・業務更新不可です。

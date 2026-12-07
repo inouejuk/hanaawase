@@ -713,8 +713,7 @@ public final class PersistenceVerification {
         check("console rejects player changes with exit 1 and reason before the first round", () -> {
             byte[] before = Files.readAllBytes(cli);
             for (List<String> command : List.of(List.of("player-rename", "1", "拒否名"), List.of("player-disable", "1"))) {
-                var args = new ArrayList<String>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                        "-cp", System.getProperty("java.class.path"), "jp.hanaawase.Main", cli.toString()));
+                var args = consoleArguments(cli);
                 args.addAll(command);
                 Path stderr = workspace.resolve(command.getFirst() + "-blocked.log");
                 var rejected = new ProcessBuilder(args).redirectError(stderr.toFile()).start();
@@ -749,14 +748,25 @@ public final class PersistenceVerification {
     }
 
     private JsonNode process(Path db, String... command) throws Exception {
-        var args = new ArrayList<String>();
-        args.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-        args.add("-cp"); args.add(System.getProperty("java.class.path"));
-        args.add("jp.hanaawase.Main"); args.add(db.toString()); args.addAll(List.of(command));
+        var args = consoleArguments(db);
+        args.addAll(List.of(command));
         var process = new ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.appendTo(workspace.resolve("console-stderr.log").toFile())).start();
         String stdout = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         equal(process.waitFor(), 0, "console exit status");
         return new ObjectMapper().readTree(stdout);
+    }
+
+    /** Child CLI JVMs keep the verification process's isolated runtime directories. */
+    private static ArrayList<String> consoleArguments(Path db) {
+        var args = new ArrayList<String>();
+        args.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        for (String name : List.of("java.io.tmpdir", "org.sqlite.tmpdir", "user.home")) {
+            String value = System.getProperty(name);
+            if (value != null) args.add("-D" + name + "=" + value);
+        }
+        args.add("-cp"); args.add(System.getProperty("java.class.path"));
+        args.add("jp.hanaawase.Main"); args.add(db.toString());
+        return args;
     }
 
     private RoundInput baseline(long gameId, int number) throws IOException {
