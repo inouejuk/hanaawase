@@ -1,12 +1,34 @@
 package jp.hanaawase.web.config;
 
+import java.io.IOException;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import jp.hanaawase.persistence.GameService;
+import jp.hanaawase.scoring.CardMaster;
+import jp.hanaawase.scoring.RoundCalculator;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Scope;
 
 @Configuration(proxyBeanMethods = false)
 public class WebConfig {
+    /** Caller supplies an already validated master; no startup I/O or default master. */
+    @Bean
+    @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
+    RoundCalculator roundCalculator(CardMaster master) {
+        return new RoundCalculator(master);
+    }
+
+    /** Explicit creation only. Lifecycle must validate readiness before production use. */
+    @Bean
+    @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
+    GameService gameService(Path databasePath) throws SQLException, IOException {
+        return new GameService(databasePath);
+    }
+
     /** Reject configuration overrides before any listening socket is opened. */
     @Bean
     WebServerFactoryCustomizer<TomcatServletWebServerFactory> loopbackOnly() {

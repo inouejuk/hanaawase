@@ -23,6 +23,9 @@
   </dependencies>
   <build><plugins>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId>
+      <configuration><systemPropertyVariables><user.home>${project.basedir}/build/phase2-verification/step05-2-A/junit-home</user.home></systemPropertyVariables></configuration>
+    </plugin>
     <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId><configuration><mainClass>jp.hanaawase.web.WebApplication</mainClass></configuration></plugin>
   </plugins></build>
 </project>
