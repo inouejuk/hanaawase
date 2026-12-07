@@ -544,3 +544,191 @@ Ctrl+CによるPowerShell実行セッションの終了コードは1だったが
 7. 実ブラウザ・新規クローン・他PC・GitHub Actions実行は今回未実施。削除済みPNGの経緯不明、用途不明の生成物保持、正式Maven WrapperをSTEP05-6で検討する申し送りを継続する。
 
 作業Bの完了条件（単一受付・即時拒否・所有者・30分境界・長時間処理・改訂／世代・Clock／ラッチ検証・既存回帰・DB非更新）はすべて基盤範囲で確認した。発見したコンパイル不備は修正済みで、実装方針を保留する新たな設計矛盾や未解決のテスト不合格はない。**作業Bは完了。受け入れ条件全体は部分検証のまま。作業Cには着手していない。**
+
+## 作業C：NEW・EDIT・フォーム・操作トークン管理（2026-12-07）
+
+### C-1. 範囲・参照・開始状態
+
+**作業Cの基盤実装は完了。作業Dは未着手。** NEW／EDIT枠、フォームの識別・改訂、未受付トークンの発行・受付・失効を作業Bの共通制御へ接続した。業務画面・DB更新・OperationStore・DB結果の最終管理を実装していない。以下の成功は共通基盤の検証であり、P2-T30・T50～54・T63～67・T76等の受け入れ条件全体の合格ではない。
+
+参照資料：`AGENTS.md`、`phase2-requirements.md`、`phase2-screen-design.md`、`phase2-design.md`（5.2～6.1.2、9.1～9.3）、`phase2-test-cases.md`（4.30、4.50～54、4.63～67、4.76）、`phase2-step05-1-results.md`、本書の作業A・Bと環境整理の記録。既存のPhase1モデル・CLI・テスト・DB設計との責務分担も確認した。
+
+- 開始コミット：`4e9bd5754053d10f1c098ce18d5fcebd73e6de1b`（phase2_Step05-2B）。開始時の作業ツリーは変更なし。
+- 変更前Maven verify：151件、Failures / Errors / Skipped = 0 / 0 / 0、BUILD SUCCESS。[baseline-maven.log](build/phase2-verification/step05-2-C/baseline-maven.log)
+- 実行環境はJava Temurin 21.0.12.1+1-LTS、Maven 3.10.1、Spring Boot 4.0.10、SQLite JDBC 3.50.3.0を維持。[versions.log](build/phase2-verification/step05-2-C/versions.log)
+
+### C-2. 共通管理構成
+
+`RoundDraftService`が`DraftStore`・`FormStore`・`OperationTokens`をまとめ、同じsingleton `UpdateCoordinator`を利用する。Springへ公開するCoordinator Beanは、このサービスが使用するものと同一インスタンスである。別の更新ロック、タイマー、待ち行列は追加していない。
+
+| 構成 | 責務 |
+|---|---|
+| DraftStore | アプリ全体のNEW最大1・EDIT最大1。作成・置換・入力保持・破棄・取消・起点の保護 |
+| FormStore | setup／draft／確認フォームのサーバー側ID、改訂ハンドル、対象、許可操作。未知IDを取得時に作成しない |
+| InputModels | 不変の入力、対象、起点、基準指紋、許可済み画面へのreturnContext等の保持契約 |
+| OperationTokens | 現在有効なフォームに必要な未受付トークンのホワイトリスト。受付済み結果の履歴を持たない |
+| RoundDraftService | 所有者・フォーム・許可操作・対象・トークンの受付接続、資源の一括整理、不変の入力表示の一体公開 |
+| UpdateCoordinatorの接続拡張 | ロック取得後の資源ID解決、受付前の追加検証、受付中の対象確認、終了後の資源公開、公開完了後のlastUsedAt反映 |
+
+入力用Storeの更新には有効期間内のAcceptedUpdateが必要で、別Coordinator・別スレッド・終了後の能力オブジェクトを使えない。フォーム初期生成・トークン発行は`prepare`を通す。純粋な`view`は状態を更新せず、フォーム発行・期限整理・期限延長をしない。
+
+入力の読取りは、NEW・EDIT・setup・未受付照会情報をまとめた不変スナップショットだけを参照する。実行中の可変Entryは公開しない。CoordinatorのPublishedへ入力スナップショットも含め、運用メタデータと入力を同じAtomicReferenceの1回の取得から読む。内部leaseにも結び付け、所有者切替時に別所有者の入力・照会IDを返さない。実行中・復旧必要時には過去スナップショットの未受付一覧を表示対象から外し、「未受付だった」という古い表示を再実行の根拠にさせない。
+
+### C-3. draftの保持・切替・破棄契約
+
+| 条件 | 基盤の動作 |
+|---|---|
+| 保持枠 | NEW0＋EDIT0、NEW1＋EDIT0、NEW0＋EDIT1、NEW1＋EDIT1を許可。第2NEW・第2EDIT・入れ子EDITは拒否 |
+| NEW切替 | 現在NEWのID／revisionと現在フォームを検証。取消なら準備処理を呼ばず保持。準備は旧NEWを保持したまま行い、成功後の代入だけで枠を置換 |
+| 同一対象NEW | 切替先が同じ有効NEWなら既存IDを返し、複製・初期化しない。単純な第2枠作成は拒否する |
+| 準備失敗 | 代入前なので旧NEWの入力・確認・基準・戻り先を保持。既知の準備失敗は呼出し側がDB開始前と確認してINPUT_INVALID等へ分類する。未分類例外をrollback済みと推測しない |
+| DBを伴う置換 | 検証、必要なDB処理・成否確認、記録確定、新NEW準備の成功後にだけ置換する接続契約。実際の順序接続は作業D |
+| EDIT開始 | 対象試合・回戦を固定し、存在するNEWのID／revision・baseSnapshotを起点として同じロック内で捕捉。別所有やbodyのmode等で起点を迂回しない |
+| EDIT中 | EDIT自身の入力・保存用受付・取消以外の更新を共通受付で拒否。NEWの更新・確定・破棄・終了、新規入力・別編集・再開・代打・削除等を許可しない。純粋な参照は可能 |
+| EDIT取消 | EDIT枠だけ解放。NEWの入力・基準・戻り先・確認状態へEDITの内容をコピーしない |
+| 入力保持 | 札の順序・重複・奇数枚の保留選択もそのまま保持し、Set化・補正・同等札への置換をしない。月別検証やA変更時のB調整は未実装 |
+| 基準・戻り先 | 通常の入力保持ではbaseSnapshot・returnContextを変更しない。基準はSHA-256指紋の不変値、戻り先はScreen列挙値等のサーバー保持情報。GETでDB基準を取り直さない |
+| 通常失効 | 操作セッションの30分境界に従い、安全な更新入口でNEW・EDIT・setup・確認フォーム・未受付トークンを一括整理。GETでは整理しない |
+| 操作終了 | NEWがあれば現在NEWフォームと承認に結び付けた入口で破棄と終了を一体実行。取消は入力を保持。既存の直接endでは未保存入力を迂回できない。EDIT中は取消／完了を要求 |
+| IN_PROGRESS・復旧必要 | 処理中のロックを期限で奪わない。31分の正常処理は終了時刻で延長。停止通知後は通常破棄・終了・所有切替・期限整理で保護を解除しない |
+| 旧draft・再起動 | 破棄済みIDを再登録しない。起動ごとにメモリ状態とbootIdを新しくし、未確定入力・旧フォーム・旧トークンを復元しない |
+
+受理済みの取消・確定した失敗でも、進めた全体世代・対象revisionを巻き戻さない。入力が変わっていない場合は、保持可能なconfirmedRevisionを新revisionへ対応付ける。業務入力の保持と改訂値の進行を区別する。入力変更時の確認無効化・A/B/Cの段階判定そのものは担当する後続業務サービスの責務である。
+
+### C-4. フォーム・操作トークンの契約
+
+- setupId・draftId・確認フォームIDはサーバー側で発行し、対象、フォーム種別、許可操作、現在の操作lease、個別改訂ハンドルへ結び付ける。更新受付時にIDを共通ロック内で解決し、bootId・世代・revisionを照合する。本文のownerを所有権判定に使わない。
+- setupの選択順0～3件・回戦数3/6/9/12はメモリ状態として保持する。人物管理・試合開始等の処理は実装していない。確認フォームは同一操作・対象の既存発行を再利用し、別更新によって不要になった確認フォームを整理する。
+- トークンはSecureRandomの32バイト値から発行する。照会IDは別のUUID。トークン本体をURLへ載せず、Issued／ReceiptのtoStringも秘匿する。今回本番用フォーム・照会URLは追加していない。
+- トークンは所有lease・操作種別・対象・formId・bootId・世代・revisionに結び付く。現在フォームの同一操作・対象への再発行要求は同じ未受付トークンを再利用する。
+- 設計9.1に従いDB更新種別では操作トークンを必須とする。メモリだけの操作も共通排他・フォーム検証の対象とし、トークン付きで行う場合は同じ検証を通す。CSRFは独立したSpring Securityの検証である。
+- 欠落・未知・別所有・別対象・別種別・別フォーム・旧改訂／世代・失効済みを拒否する。未知トークンを登録して救済しない。受付時に未受付集合から取り除き、以後の同一／異内容再利用を拒否する。入力エラー・rollback確認済みでも消費済みを戻さない。
+- 受付時のReceiptはトークンの結び付き・照会ID・サーバーで生成した要求指紋だけを渡す。要求の正規化済みバイト列からSHA-256を算出し、生の要求内容・取り札・baseSnapshotをReceiptへ保存しない。具体的な業務要求の正規化は担当するMapperが行い、クライアントの指紋を信用しない。
+- 未受付照会は読取りだけで、新規トークン発行・再試行許可を行わない。明示cancel-unacceptedは共通ロック内で現在未受付と確認して除去し、世代・関連改訂を進める。失効後の遅着要求を拒否する。
+- 旧要求が先に受付した場合、競合する失効要求は処理中として拒否し、終了後も旧トークンを復活させない。失効が先なら旧要求を受け付けない。
+
+現在のRegistryは未受付集合だけを保持する。**同一COMMITTEDの再送結果案内、異内容の受付済み記録との詳細照合、実行中1件／直近終了1件の保持は未実装**。Cでは消費済み再送を409として再実行させない。作業DでReceiptを使い、draftの存在・revision検査より前に直近COMMITTEDの同一要求を照合する受付順序を接続する。記録の欠落や照会情報の不在を未実行の証拠にしない。
+
+### C-5. 変更ファイル一覧
+
+| 区分 | ファイル | 変更理由 |
+|---|---|---|
+| 追加 | `src/main/java/jp/hanaawase/web/application/InputModels.java` | 不変の入力・基準指紋・戻り先・起点・setup等の共通保持契約 |
+| 追加 | `src/main/java/jp/hanaawase/web/application/DraftStore.java` | NEW／EDIT単一枠、置換・取消・凍結・期限整理 |
+| 追加 | `src/main/java/jp/hanaawase/web/application/FormStore.java` | サーバー側のsetup／draft／確認フォームの識別・改訂・許可操作 |
+| 追加 | `src/main/java/jp/hanaawase/web/application/OperationTokens.java` | 未受付トークンの発行再利用・検証・一回受付・失効・最小Receipt |
+| 追加 | `src/main/java/jp/hanaawase/web/application/RoundDraftService.java` | 共通Coordinatorへの受付接続と入力資源の一体公開・整理 |
+| 変更 | `src/main/java/jp/hanaawase/web/application/UpdateCoordinator.java` | ロック内のID解決、対象capability確認、資源公開後の時刻更新、原子的終了の接続 |
+| 変更 | `src/main/java/jp/hanaawase/web/application/SessionResources.java` | 一体公開の終了フックを追加。既存実装用defaultを維持 |
+| 変更 | `src/main/java/jp/hanaawase/web/application/UpdateRejectedException.java` | 枠競合・EDIT凍結・未承認・不正トークンの安全な409理由 |
+| 変更 | `src/main/java/jp/hanaawase/web/config/WebConfig.java` | 入力サービスと、その内部の同じCoordinatorをDI登録 |
+| 追加 | `src/test/java/jp/hanaawase/web/application/RoundDraftServiceTest.java` | Clock・ラッチによる48件の枠／フォーム／トークン基盤検証 |
+| 追加 | `src/test/java/jp/hanaawase/web/InputTokenHttpTest.java` | テスト専用HTTP入口でCSRFと操作トークンの独立検証・DI同一性を確認する1件の複合シナリオ |
+| 変更 | `phase2-step05-2-results.md` | 本章を追記し、過去の記録を保持 |
+
+既存テストの内容・期待値・fixtureは変更していない。Phase1コード・pom.xml・application.properties・本番Controller／テンプレート／CSS・GitHub Actions・README／.gitignore／AGENTS.mdも変更していない。ソース・文書の削除なし。Gitのcommit・push・reset等は実行していない。
+
+実行ログ・HTML・集計JSON・CLI用専用DB・CLI補助スクリプトはGit除外済み`build/phase2-verification/step05-2-C/`へ生成した。Maven成果物は`target/`、一時領域・キャッシュ・テスト用homeは前章の既存設定を維持。新しいアプリ固有ファイルをプロジェクト外へ配置していない。
+
+### C-6. テスト結果・コマンド
+
+プロジェクトルートのPowerShellで実行。ローカルMavenは正式なWrapperではなく、標準Mavenを使う環境では先頭を`mvn`へ置き換える。
+
+```powershell
+& .\.mvn\wrapper\bin\mvn.cmd -v
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' verify
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' '-DskipTests' package
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' '-Dtest=UpdateCoordinatorTest,RoundDraftServiceTest' test
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' '-Dtest=UpdateCoordinatorTest,RoundDraftServiceTest,InputTokenHttpTest,OperationSessionHttpTest' test
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' clean verify
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
+& .\build\phase2-verification\step05-1\tools\node.exe samples/verify-data.mjs
+& .\build\phase2-verification\step05-1\tools\node.exe db/verify-schema.mjs
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build\phase2-verification\step05-2-C\cli-regression.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run-web-dev.ps1
+```
+
+初期コンパイル確認の`-DskipTests package`はテスト未実施として扱い、検証合格の根拠にしない。続く対象指定テストの初回は新規テストの非static内部型import不足とAssertJ型推論でコンパイル失敗、修正後の76件では1件の新規テスト前提が第2NEW拒否に抵触した。フォーム生成順を正しい前提へ修正し、基盤80件成功、全件199件成功を確認した。その後の読取り公開の補強と回帰テスト1件追加を経て、最終200件成功を確認した。初期失敗・中間結果も保持する：[compile.log](build/phase2-verification/step05-2-C/compile.log)、[input-tests.log](build/phase2-verification/step05-2-C/input-tests.log)、[input-tests-second.log](build/phase2-verification/step05-2-C/input-tests-second.log)、[foundation-tests.log](build/phase2-verification/step05-2-C/foundation-tests.log)、[199件時点のclean verify](build/phase2-verification/step05-2-C/maven-clean-verify.log)。
+
+| 最終Maven内訳 | Tests run | Failures | Errors | Skipped |
+|---|---:|---:|---:|---:|
+| RoundDraftServiceTest（今回追加） | 48 | 0 | 0 | 0 |
+| InputTokenHttpTest（今回追加） | 1 | 0 | 0 | 0 |
+| UpdateCoordinatorTest（作業B） | 31 | 0 | 0 | 0 |
+| OperationSessionHttpTest（作業B） | 1 | 0 | 0 | 0 |
+| WebConfigTest | 1 | 0 | 0 | 0 |
+| WebFoundationTest | 10 | 0 | 0 | 0 |
+| Phase1ConnectionTest | 3 | 0 | 0 | 0 |
+| Phase1RegressionTest | 3 | 0 | 0 | 0 |
+| Phase1CandidateExchangeTest | 102 | 0 | 0 | 0 |
+| **合計** | **200** | **0** | **0** | **0** |
+
+**BUILD SUCCESS、2026-12-07 15:48:29 JST、所要1分12秒。** 作業Bまでの151件を維持し49件追加した。clean、JAR作成・repackageまで成功。[maven-clean-verify-final.log](build/phase2-verification/step05-2-C/maven-clean-verify-final.log)、[test-summary-final.json](build/phase2-verification/step05-2-C/test-summary-final.json)、`target/surefire-reports/`。
+
+| 回帰対象 | 結果・証拠 |
+|---|---|
+| build.ps1 -Verify・既存Java | 計算62・入力契約7,778・永続化164＝8,004項目成功。[phase1-regression.log](build/phase2-verification/step05-2-C/phase1-regression.log)。Maven内の3 bridge testと二重にJUnit件数へ加算しない |
+| Nodeデータ・DB設計 | 48枚マスタ、正常4・不正12・役41、スキーマ12項目成功。実DBはreadOnly、更新試験はメモリ内。[node-data.log](build/phase2-verification/step05-2-C/node-data.log)、[node-schema.log](build/phase2-verification/step05-2-C/node-schema.log) |
+| CLI | C専用DBでinit・3人物登録・試合開始・Q保存・summary、全exit0。得点140/-135/-5、順位1/3/2。[cli-regression.log](build/phase2-verification/step05-2-C/cli-regression.log)、[cli-results.json](build/phase2-verification/step05-2-C/cli-results.json) |
+| 作業A | Q、ALL-A/B/C、16成立・11加算・5除外、合計0、同等候補102件と同一計算クラス利用を既存接続テストで維持。人工配分のPhase1検証と月別0/2/4枚の接続用fixtureを区別したまま |
+| 作業B | 既存31＋HTTP1件成功。単一受付・即時拒否、所有・30分境界・長時間処理・改訂・停止を維持 |
+| STEP05-1 | 既存WebFoundationTest10件・WebConfigTest1件成功。CSRF・Cookie・共通エラー・未知URL・Host/Origin・未準備保護・ループバック制限を維持 |
+
+既存のMockito／Byte Buddy・Node SQLite・CLI SLF4J警告は保持した。PowerShellによるstderr取込み表記だけで失敗判定せず、終了コード・PASS出力・JUnit XMLを照合した。
+
+### C-7. 設計ケースとの対応
+
+| ケースID | 今回の実施結果 | 全ケースの残件・判定 |
+|---|---|---|
+| P2-C30-01～02 | 奇数・重複を含む保留入力保持、切替取消・準備失敗・終了取消の保護、成功後だけNEW置換 | 基盤成功。S01移動・D04画面・実際の試合開始／再開は未実施 |
+| P2-C30-03 | 取消・既知の失敗で入力／基準保持の契約を確認 | 実修正・削除の継続判定とcommit連携はD・後続業務 |
+| P2-C30-04～05 | ラッチ中31分到達でも旧入力とロック保持、終了時刻更新。停止通知後は期限・通常終了・別所有取得で迂回不可。再起動オブジェクトでは未復元 | 基盤成功。実UNKNOWN・異常終了・OSロック確認・復旧は未実施 |
+| P2-C50-01～02 | NEW最大1、第2NEW受付前拒否、取消／失敗は全入力保持、同一対象再利用、成功後1枠置換 | 基盤成功。不要試合のDB作成防止やcommit・記録確定との実接続はD以降 |
+| P2-C50-03 | 純粋なviewで枠・フォーム・トークンを作成しない | 保存済み複数試合の実画面参照は未実施 |
+| P2-C51-01～02 | NEW0＋EDIT1／NEW1＋EDIT1、EDIT2・入れ子拒否、対象・起点保持、禁止種別・NEW更新／保存受付／破棄／終了の拒否 | 基盤成功。S11・各業務URLへの接続は未実施 |
+| P2-C52-01 | EDIT入力をNEWと分離、取消でEDITだけ解放、起点の入力・基準・戻り先不変 | 修正成功後の基準更新・継続不可とD04・実rollbackはD以降 |
+| P2-C52-02～04 | 29:59.999／30:00.000／30:00.001、NEW・EDIT・フォーム・未受付トークン整理、長時間処理・停止中保護、EDIT終了拒否 | 基盤成功。実OperationStoreやブラウザ画面・D04の全フローは未実施 |
+| P2-C53-01～03 | 古いrevision・世代・破棄済みIDの拒否。ラッチで同時受付1件、自動実行なし | draft基盤成功。直近COMMITTED再送の結果案内はDで未実装 |
+| P2-C54-01～03 | setupId・revision・世代・許可操作／対象の照合、C/A/B・9回戦の保持、受付前の起点照合、既知失敗で改訂を戻さない | 基盤成功。人物・試合DB更新・二重試合／NEW作成の統合検証は未実施 |
+| P2-C63-01～03 | 全C状態更新・発行・失効・期限整理が同じtryLock。処理途中の入力非公開、純読取り可能、発行の競合拒否、GETによる世代／期限更新なし | 基盤成功。全個別業務入口への適用は後続 |
+| P2-C64-01～05 | HTTPの所有基盤維持、資源整理・明示終了との接続、取消保持、EDIT中終了拒否、公開失敗時停止／期限非延長 | 基盤成功。S01の操作UI・D04と両OSロックは未実施 |
+| P2-C65-01 | テスト専用HTTPでCSRF欠落／不正403、操作token欠落／不正409、別所有のowner改ざん409。別種別・対象・フォーム・改訂／世代も拒否 | 基盤成功。各実DB業務入口での受け入れは未実施 |
+| P2-C65-02～03 | 一回受付、同一／異内容再利用拒否、確認済み入力エラー／rollback通知でも消費済みを戻さず訂正用の最新フォームを準備 | 基盤成功。実DB結果分類、COMMITTED同一要求案内はD |
+| P2-C65-04 | 許可Screen型の戻り先、他所有者への入力／照会ID非公開、秘匿toString、HTTP共通エラーへトークンを出さない | 部分検証。名前のHTML表示や業務遷移・照会URLは未実装 |
+| P2-C66-01～02 | 明示失効・新世代・遅着拒否、旧要求先行／失効先行をそれぞれラッチで固定。処理中は競合拒否、解放後も旧要求を実行せず受付済みを戻さない | 基盤成功。結果案内・実業務DB更新との接続はD以降 |
+| P2-C67-01～02 | 未受付だけ保持、受付後は除去、未知／消費済み／旧bootの再登録なし。Receiptは入力本体を持たない | OperationStoreの実行中1件・直近1件、保持終了／COMMITTED照合は未実装・未合格 |
+| P2-C76-01～03 | 一体公開、旧フォームの拒否、EDIT自身の入力だけ変更しNEWへコピーしない基盤を確認 | A変更・B維持・R算出・影響に結び付く承認・S03遷移の個別処理は対象外で未実施 |
+
+同時実行はCountDownLatchで実行点を固定し、後続Futureが先行解放前に終了することを確認した。失効先行の試験は実Coordinator・FormStore・OperationTokensを組み合わせ、失効直後もロックを保持したまま旧要求を試し、解放後の遅着も再確認した。読取り公開の試験ではClockの取得点で読取り側をラッチ停止し、その間に更新を完了させても、古いメタデータと古い資源、新しいメタデータと新しい資源がそれぞれ一体で取得されることを確認した。sleepの時間差に依存しない。Clockの時刻を進めて境界・長時間処理を検証し、実時間30分の待機は行っていない。
+
+**上表の受け入れ条件全体は部分検証／未合格のまま。未実装の画面・DB結果管理を合格としていない。**
+
+### C-8. HTTP・実JAR・実データDB
+
+199件時点のJAR（PID6064）に加え、最終200件のJARも`run-web-dev.ps1`で起動（PID14528）。S00・CSSの200、業務GETの302、テスト用`/__test-input/form`・BのテストURL・未知URLの404、CSRFなし業務POSTの403を再確認した。正当CSRF付きでも本番業務URLは既存テストで503を維持。最終JARのBOOT-INF/classesにTest／Probeクラスがないことも確認した。
+
+待受けは**127.0.0.1:8080のみ**。この検証セッションへCtrl+Cを送り、Graceful shutdown completeと8080解放を確認した。PowerShellのCtrl+C終了コードは1で、アプリの異常終了とは区別してログを記録する。他のプロセスは停止していない。
+
+最終版の証拠：[http-results-final.json](build/phase2-verification/step05-2-C/http-results-final.json)、[listening-final.txt](build/phase2-verification/step05-2-C/listening-final.txt)、[jar-classes-final.txt](build/phase2-verification/step05-2-C/jar-classes-final.txt)、[development-server-final.log](build/phase2-verification/step05-2-C/development-server-final.log)、[final-check.txt](build/phase2-verification/step05-2-C/final-check.txt)。199件時点の同名接尾辞なしログも保持する。今回はHTTP・生成HTMLによる確認。実ブラウザの撮影・viewport再確認は未実施で、既存のSTEP05-1証拠を維持する。
+
+| 実データDB項目 | 作業前 | 作業後 |
+|---|---|---|
+| db/hanafuda_cards.db SHA-256 | A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE | A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE |
+| サイズ | 102400 bytes | 102400 bytes |
+| 更新UTC | 2026-11-26T07:29:41.1323964Z | 同一 |
+| journal / wal / shm | 全て不存在 | 全て不存在 |
+
+共有読取りFileStreamによるSHA計算と関連ファイル確認を行い、[db-before.json](build/phase2-verification/step05-2-C/db-before.json)と[db-after.json](build/phase2-verification/step05-2-C/db-after.json)は一致した。提示済み記録値とも一致し、実DB・8テーブル・user_version=1・48枚マスタに変更なし。書込み検証は専用テストDB／メモリ内だけで実施した。
+
+### C-9. 問題点・未実施事項・作業Dへの接続
+
+1. 初期の新規テストのコンパイル不備・前提不備は修正済み。最終レビューで、入力と運用状態を別々に読んだ場合に異なる時点の値を組み合わせ得る点を見つけ、同じPublishedから取得する構成へ補強して回帰テストを追加した。現在の実施範囲に未解決の不合格や、実装方針の保留を要する新たな設計矛盾はない。
+2. **OperationStoreは未実装。** 作業Dで受付時Receiptを実行中記録へ接続し、直近COMMITTEDの同一要求はdraftの存在・現在revision判定より前に照合する。完了記録の上限・押出し・結果ID／戻り先・異内容照合・照会の正式状態を接続する。
+3. 実DBのcommit／rollback・接続終了の確認、結果不明判定、コミット後記録／メモリ反映失敗はDへ残す。現在は既知のCompletion通知とrequireRecoveryによる保護の接続契約だけで、実DB結果を判定していない。
+4. 具体的な業務サービスは現在フォームの対象・起点を受付前に検証し、サーバーで検証済みのDraftSeedを準備する。`replaceNew`はDB成功や操作記録確定を検出しないため、必要な成功確認の前に呼ばない。失敗時の旧NEW保持を実トランザクションで統合検証する。
+5. 基準指紋の正規化・取得は、後続サービスで設計9.2の同一トランザクションへ接続する。基準やreturnContextをクライアントからそのまま採用しない。修正・削除成功後の起点継続可否とnextBaseSnapshot反映は未実装。
+6. D04の個別画面・影響内容・A変更時の新A／旧B／解除Rとの結び付き、実月別入力・段階判定、保存・修正・削除・代打・人物・試合開始等の業務機能は未実装。現在の破棄承認引数は、現フォーム・世代・対象・必要な起点参照を検証した共通処理の契約であり、各ダイアログの業務判定を代替しない。
+7. SQLite初回準備、Lifecycle、OSロック、利用管理記録、復旧・バックアップ、正式Wrapper・Playwright・配布／CIの本整備は対象外。未準備保護を解除していない。実ブラウザ・新規クローン・他PC・GitHub Actions実行も今回は未実施。
+8. 前章の用途不明生成物・削除済みPNGの経緯不明・標準一時領域の許容に関する申し送りを維持した。今回は整理や復元・追加削除を行っていない。
+
+作業Cの完了条件（枠数・取消／失敗時保護・EDIT凍結と分離・旧フォーム／draft拒否・トークン発行／検証／失効・二重受付／異内容再利用／遅着拒否・共通制御／操作セッション接続・既存回帰・実DB非更新）は基盤範囲で確認した。**作業Cを完了し、この範囲で終了する。作業Dには着手していない。**

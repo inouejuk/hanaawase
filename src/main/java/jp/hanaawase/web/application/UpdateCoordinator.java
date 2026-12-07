@@ -29,6 +29,7 @@ public final class UpdateCoordinator {
     private OperationSession session;
     private long generation;
     private boolean recoveryRequired;
+    private boolean renewOnExit;
 
     /** Trusted identity adapter: never construct an owner from request parameters. */
     public static final class Caller {
@@ -80,6 +81,13 @@ public final class UpdateCoordinator {
             }
         }
 
+        final void checkCoordinator(UpdateCoordinator expected) {
+            checkActive();
+            if (UpdateCoordinator.this != expected) throw new IllegalStateException("Wrong coordinator");
+        }
+
+        final UUID leaseId() { checkActive(); return session.id; }
+
         public final Revision newRevision() {
             checkActive();
             return new Revision(UpdateCoordinator.this, session.id);
@@ -93,7 +101,31 @@ public final class UpdateCoordinator {
     }
 
     public final class AcceptedUpdate extends Preparation {
-        private AcceptedUpdate() { }
+        private final Revision target;
+        private final Version original;
+
+        private AcceptedUpdate(Revision target, Version original) {
+            this.target = target;
+            this.original = original;
+        }
+
+        final void checkTarget(Revision revision) {
+            checkActive();
+            if (target != revision) reject(STALE);
+        }
+
+        final Version previousOrCurrent(Revision revision) {
+            checkActive();
+            return target == revision ? original : version(revision);
+        }
+
+        /** Atomic business end after the caller has explicitly disposed of approved input. */
+        final void endSession() {
+            checkActive();
+            resources.checkEndAllowed();
+            clearResources(SessionResources.EndReason.EXPLICIT);
+            session = null;
+        }
 
         /** Work D reports uncertainty here; no automatic recovery or DB inference. */
         public void requireRecovery() {
@@ -104,7 +136,9 @@ public final class UpdateCoordinator {
     }
 
     private record Published(OperationSession session, long generation,
-            boolean inProgress, boolean recoveryRequired) { }
+            boolean inProgress, boolean recoveryRequired, SessionResources.ReadSnapshot resources) { }
+
+    record ReadState(UpdateView operation, UUID ownerLease, SessionResources.ReadSnapshot resources) { }
 
     public UpdateCoordinator(Clock clock) { this(clock, SessionResources.NONE); }
 
@@ -116,6 +150,10 @@ public final class UpdateCoordinator {
 
     /** Pure read: no lock, expiry cleanup, lease renewal, or mutable business data. */
     public UpdateView view(Caller caller) {
+        return readState(caller).operation();
+    }
+
+    final ReadState readState(Caller caller) {
         Objects.requireNonNull(caller);
         Published state = published.get();
         OperationSession lease = state.session();
@@ -124,8 +162,9 @@ public final class UpdateCoordinator {
                 : !state.inProgress() && !state.recoveryRequired() && expired(lease, clock.instant())
                         ? UpdateView.Ownership.EXPIRED
                         : owner ? UpdateView.Ownership.OWNER : UpdateView.Ownership.OTHER;
-        return new UpdateView(bootId, state.generation(), ownership, state.inProgress(),
+        var operation = new UpdateView(bootId, state.generation(), ownership, state.inProgress(),
                 state.recoveryRequired(), owner ? lease.acquiredAt : null, owner ? lease.lastUsedAt : null);
+        return new ReadState(operation, owner ? lease.id : null, state.resources());
     }
 
     public SessionVersion start(Caller caller) {
@@ -176,10 +215,18 @@ public final class UpdateCoordinator {
     /** CSRF is validated by Spring Security before reaching this entrance. */
     public <T> Completion<T> post(Caller caller, Revision revision, Version expected,
             AdmissionCheck admission, Function<AcceptedUpdate, Completion<T>> action) {
+        return post(caller, () -> revision, expected, admission, action);
+    }
+
+    /** Resolve server-held form/draft identity inside the same admission lock. */
+    public <T> Completion<T> post(Caller caller, Supplier<Revision> resolver, Version expected,
+            AdmissionCheck admission, Function<AcceptedUpdate, Completion<T>> action) {
+        Objects.requireNonNull(resolver);
         Objects.requireNonNull(admission);
         Objects.requireNonNull(action);
         return locked(() -> {
             ensureOwner(caller, true);
+            Revision revision = resolver.get();
             checkRevision(revision);
             if (expected == null || !bootId.equals(expected.bootId())
                     || generation != expected.generation() || revision.value != expected.revision()) reject(STALE);
@@ -189,11 +236,11 @@ public final class UpdateCoordinator {
             generation = nextGeneration;
             revision.value = nextRevision;
             publish(true);
-            var context = new AcceptedUpdate();
+            var context = new AcceptedUpdate(revision, expected);
             try {
                 Completion<T> result = Objects.requireNonNull(action.apply(context));
                 if (recoveryRequired) reject(RECOVERY_REQUIRED);
-                session = session.usedAt(clock.instant());
+                renewOnExit = session != null;
                 return result;
             } catch (RuntimeException | Error failure) {
                 // A thrown exception is not evidence of rollback. Never transfer ownership.
@@ -209,14 +256,45 @@ public final class UpdateCoordinator {
             throw new UpdateRejectedException(BUSY);
         }
         try {
+            renewOnExit = false;
             publish(true);
             return action.get();
         }
         finally {
-            publish(false);
-            lock.unlock();
+            try {
+                if (!recoveryRequired) {
+                    resources.publish();
+                    if (renewOnExit) session = session.usedAt(clock.instant());
+                }
+            } catch (RuntimeException | Error failure) {
+                recoveryRequired = true;
+                throw failure;
+            } finally {
+                renewOnExit = false;
+                try { publish(false); }
+                finally { lock.unlock(); }
+            }
         }
     }
+
+    final void checkLocked() {
+        if (!lock.isHeldByCurrentThread()) throw new IllegalStateException("Coordinator lock required");
+    }
+
+    final Version versionOf(Revision revision) {
+        checkLocked();
+        checkRevision(revision);
+        return new Version(bootId, generation, revision.value);
+    }
+
+    final boolean isCurrent(Revision revision, Version version) {
+        checkLocked();
+        return session != null && revision.coordinator == this && revision.leaseId.equals(session.id)
+                && bootId.equals(version.bootId()) && generation == version.generation()
+                && revision.value == version.revision();
+    }
+
+    final UUID leaseUnderLock() { checkLocked(); return session == null ? null : session.id; }
 
     private void ensureRunning() {
         if (recoveryRequired) reject(RECOVERY_REQUIRED);
@@ -258,7 +336,7 @@ public final class UpdateCoordinator {
     }
 
     private void publish(boolean inProgress) {
-        published.set(new Published(session, generation, inProgress, recoveryRequired));
+        published.set(new Published(session, generation, inProgress, recoveryRequired, resources.snapshot()));
     }
 
     private static void reject(UpdateRejectedException.Reason reason) {

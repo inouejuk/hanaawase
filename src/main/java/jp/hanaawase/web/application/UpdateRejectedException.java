@@ -13,6 +13,10 @@ public final class UpdateRejectedException extends ResponseStatusException {
         EXPIRED("操作セッションの有効期限が切れました。未保存の入力は失われました。保存済みの試合から再開してください。"),
         STALE("古い画面からの操作です。最新の画面を開いてください"),
         END_BLOCKED("現在の操作を完了または取り消してから終了してください"),
+        EDIT_BLOCKED("修正を完了または取り消してから操作してください"),
+        SLOT_OCCUPIED("入力枠は既に使用中です"),
+        APPROVAL_REQUIRED("未保存入力の破棄を確認してください"),
+        INVALID_TOKEN("操作を受け付けられません。最新の画面を確認してください"),
         RECOVERY_REQUIRED("更新を停止しています。サーバーを再起動してください");
 
         private final String message;

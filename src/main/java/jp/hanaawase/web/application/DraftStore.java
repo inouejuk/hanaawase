@@ -1,0 +1,175 @@
+package jp.hanaawase.web.application;
+
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Supplier;
+import jp.hanaawase.web.application.UpdateCoordinator.AcceptedUpdate;
+import jp.hanaawase.web.application.UpdateCoordinator.Revision;
+
+import static jp.hanaawase.web.application.InputModels.*;
+import static jp.hanaawase.web.application.UpdateRejectedException.Reason.*;
+
+/** Application-wide NEW/EDIT slots. All writes require a live coordinator capability. */
+public final class DraftStore {
+    private final UpdateCoordinator control;
+    private Entry fresh;
+    private Entry edit;
+
+    static final class Entry {
+        final UUID id = UUID.randomUUID();
+        final Mode mode;
+        final Revision revision;
+        final Origin origin;
+        DraftSeed data;
+        long publishedRevision;
+        boolean contentChanged;
+
+        Entry(Mode mode, Revision revision, DraftSeed data, Origin origin) {
+            this.mode = mode;
+            this.revision = revision;
+            this.data = data;
+            this.origin = origin;
+        }
+    }
+
+    DraftStore(UpdateCoordinator control) { this.control = control; }
+
+    public UUID createNew(AcceptedUpdate update, Supplier<DraftSeed> preparation) {
+        update.checkCoordinator(control);
+        requireNoEdit();
+        if (fresh != null) reject(SLOT_OCCUPIED);
+        DraftSeed prepared = Objects.requireNonNull(preparation.get());
+        fresh = new Entry(Mode.NEW, update.newRevision(), prepared, null);
+        return fresh.id;
+    }
+
+    /** Caller connects confirmed preparation/DB success here; no reservation or prior discard. */
+    public UUID replaceNew(AcceptedUpdate update, DraftRef expected, Target target,
+            boolean discardApproved, Supplier<DraftSeed> preparation) {
+        update.checkCoordinator(control);
+        requireNoEdit();
+        checkExpectedNew(update, expected);
+        if (fresh != null && fresh.data.target().equals(target)) return fresh.id;
+        if (fresh != null && !discardApproved) return fresh.id;
+        DraftSeed prepared = Objects.requireNonNull(preparation.get());
+        if (!prepared.target().equals(target)) reject(STALE);
+        // Only this assignment replaces the slot, after every preparation step has succeeded.
+        fresh = new Entry(Mode.NEW, update.newRevision(), prepared, null);
+        return fresh.id;
+    }
+
+    public UUID createEdit(AcceptedUpdate update, DraftRef expectedOrigin, Supplier<DraftSeed> preparation) {
+        update.checkCoordinator(control);
+        requireNoEdit();
+        checkExpectedNew(update, expectedOrigin);
+        DraftSeed prepared = Objects.requireNonNull(preparation.get());
+        Origin origin = fresh == null ? null : new Origin(reference(update, fresh), fresh.data.baseSnapshot());
+        edit = new Entry(Mode.EDIT, update.newRevision(), prepared, origin);
+        return edit.id;
+    }
+
+    /** Selection retention only; monthly rules, A/B adjustment, and stage transitions are later work. */
+    public void retainInput(AcceptedUpdate update, UUID id, Input input) {
+        update.checkCoordinator(control);
+        Entry entry = entry(id);
+        update.checkTarget(entry.revision);
+        if (entry.mode == Mode.NEW) requireNoEdit();
+        DraftSeed old = entry.data;
+        entry.contentChanged |= !old.input().equals(input);
+        entry.data = new DraftSeed(old.gameId(), old.roundNo(), old.totalRounds(), input,
+                old.baseSnapshot(), old.returnContext());
+    }
+
+    public boolean discardNew(AcceptedUpdate update, UUID id, boolean approved) {
+        update.checkCoordinator(control);
+        requireNoEdit();
+        Entry entry = entry(id);
+        if (entry != fresh) reject(STALE);
+        update.checkTarget(entry.revision);
+        if (!approved) return false;
+        fresh = null;
+        return true;
+    }
+
+    public void cancelEdit(AcceptedUpdate update, UUID id) {
+        update.checkCoordinator(control);
+        Entry entry = entry(id);
+        if (entry != edit) reject(STALE);
+        update.checkTarget(entry.revision);
+        edit = null;
+    }
+
+    void checkAction(Action action, UUID formId) {
+        control.checkLocked();
+        if (edit != null && !(edit.id.equals(formId)
+                && (action == Action.UPDATE_INPUT || action == Action.SAVE_EDIT || action == Action.CANCEL_EDIT))) {
+            reject(EDIT_BLOCKED);
+        }
+        if (action == Action.NEXT_ROUND && fresh != null) reject(SLOT_OCCUPIED);
+        if (action == Action.END_SESSION && fresh != null && !fresh.id.equals(formId)) reject(APPROVAL_REQUIRED);
+    }
+
+    /** Additional request-origin check for use in the coordinator's read-only admission phase. */
+    public void validateNewReference(DraftRef expected) {
+        control.checkLocked();
+        DraftRef current = fresh == null ? null
+                : new DraftRef(fresh.id, control.versionOf(fresh.revision).revision());
+        if (!Objects.equals(current, expected)) reject(STALE);
+    }
+
+    void checkEndAllowed() {
+        control.checkLocked();
+        if (edit != null || fresh != null) reject(END_BLOCKED);
+    }
+
+    void clearForSession() {
+        control.checkLocked();
+        fresh = null;
+        edit = null;
+    }
+
+    Entry find(UUID id) {
+        control.checkLocked();
+        if (fresh != null && fresh.id.equals(id)) return fresh;
+        if (edit != null && edit.id.equals(id)) return edit;
+        return null;
+    }
+
+    private Entry entry(UUID id) {
+        Entry result = find(id);
+        if (result == null) reject(STALE);
+        return result;
+    }
+
+    private void requireNoEdit() { if (edit != null) reject(EDIT_BLOCKED); }
+
+    private void checkExpectedNew(AcceptedUpdate update, DraftRef expected) {
+        if (fresh == null ? expected != null : !reference(update, fresh).equals(expected)) reject(STALE);
+    }
+
+    private DraftRef reference(AcceptedUpdate update, Entry entry) {
+        return new DraftRef(entry.id, update.previousOrCurrent(entry.revision).revision());
+    }
+
+    DraftView newView() { control.checkLocked(); return view(fresh); }
+    DraftView editView() { control.checkLocked(); return view(edit); }
+
+    private DraftView view(Entry entry) {
+        if (entry == null) return null;
+        long revision = control.versionOf(entry.revision).revision();
+        Input input = entry.data.input();
+        if (!entry.contentChanged && input.confirmedRevision() != null
+                && input.confirmedRevision() == entry.publishedRevision && revision != entry.publishedRevision) {
+            // An accepted cancel/known failure can advance revision without changing confirmed input.
+            Input rebound = new Input(input.playersBySeat(), input.aCardIds(), input.bCardIds(), input.pendingACardIds(),
+                    input.stage(), revision, input.participantsConfirmed());
+            DraftSeed old = entry.data;
+            entry.data = new DraftSeed(old.gameId(), old.roundNo(), old.totalRounds(), rebound, old.baseSnapshot(), old.returnContext());
+        }
+        entry.publishedRevision = revision;
+        entry.contentChanged = false;
+        return new DraftView(entry.id, entry.mode, revision, entry.data, entry.origin);
+    }
+
+    private static void reject(UpdateRejectedException.Reason reason) { throw new UpdateRejectedException(reason); }
+}

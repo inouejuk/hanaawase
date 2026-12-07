@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Clock;
 import jp.hanaawase.web.application.UpdateCoordinator;
+import jp.hanaawase.web.application.RoundDraftService;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.scoring.CardMaster;
 import jp.hanaawase.scoring.RoundCalculator;
@@ -23,8 +24,13 @@ public class WebConfig {
     }
 
     @Bean
-    UpdateCoordinator updateCoordinator(Clock operationClock) {
-        return new UpdateCoordinator(operationClock);
+    RoundDraftService roundDraftService(Clock operationClock) {
+        return new RoundDraftService(operationClock);
+    }
+
+    @Bean
+    UpdateCoordinator updateCoordinator(RoundDraftService roundDraftService) {
+        return roundDraftService.coordinator();
     }
 
     /** Caller supplies an already validated master; no startup I/O or default master. */

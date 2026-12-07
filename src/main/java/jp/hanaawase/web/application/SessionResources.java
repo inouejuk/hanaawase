@@ -1,12 +1,14 @@
 package jp.hanaawase.web.application;
 
 /**
- * Work C supplies NEW/EDIT/form/token checks and in-memory cleanup here.
+ * Input-resource checks, in-memory cleanup, and immutable publication callbacks.
  * Invoked only under the coordinator lock; must not update the database.
- * No session resources exist yet, so the default implementation has nothing to clear.
+ * Standalone coordinators without input resources can use NONE.
  */
 public interface SessionResources {
     enum EndReason { EXPLICIT, EXPIRED }
+    interface ReadSnapshot { }
+    ReadSnapshot EMPTY_SNAPSHOT = new ReadSnapshot() { };
 
     SessionResources NONE = new SessionResources() {
         @Override public void checkEndAllowed() { }
@@ -18,4 +20,10 @@ public interface SessionResources {
 
     /** Expiry bypasses explicit-end confirmation, but never runs during execution/recovery. */
     void clear(EndReason reason);
+
+    /** Publish all input resources together after a completed update; never publish working data. */
+    default void publish() { }
+
+    /** Immutable resource view captured together with coordinator metadata. Never mutates state. */
+    default ReadSnapshot snapshot() { return EMPTY_SNAPSHOT; }
 }
