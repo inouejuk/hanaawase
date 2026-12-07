@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:fragment="head(title)">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title th:text="${title} + ' | 花合わせ'">花合わせ</title>
+  <link rel="stylesheet" th:href="@{/css/common.css}">
+</head>
+<body>
+  <header th:fragment="header" class="site-header"><div class="header-inner">花合わせ <span>得点の記録</span></div></header>
+  <footer th:fragment="footer">ブラウザを閉じてもアプリ本体は終了しません。終了するときは、起動したPowerShellで Ctrl+C を押してください。</footer>
+</body>
+</html>

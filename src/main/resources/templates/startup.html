@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('起動準備')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main id="main">
+  <p class="eyebrow">S00 · 起動準備</p>
+  <h1>花合わせの記録を始める前に</h1>
+  <section class="notice" aria-labelledby="startup-heading">
+    <p class="status">DB未準備</p>
+    <h2 id="startup-heading">保存データの準備・確認は、まだ利用できません</h2>
+    <p>現在は画面表示の基盤のみを実装しています。DBが利用できるかどうかの判定は行っていません。</p>
+    <p>この画面を開いたり再読み込みしたりしても、保存データの作成・初期化・更新は行いません。</p>
+  </section>
+  <section aria-labelledby="availability-heading">
+    <h2 id="availability-heading">現在の利用範囲</h2>
+    <p>プレイヤー管理、試合開始、取り札入力、得点計算・保存、履歴表示は、Web画面ではまだ利用できません。</p>
+    <p>既存のコンソール版は、従来の手順で利用できます。</p>
+  </section>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+</body>
+</html>

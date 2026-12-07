@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('操作を完了できません')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main id="main">
+  <p class="eyebrow">エラー <span th:text="${errorStatus}">500</span></p>
+  <h1>操作を完了できません</h1>
+  <div class="notice error" role="alert"><p th:text="${errorMessage}">処理を完了できませんでした。</p></div>
+  <a class="button" th:href="@{/startup}">起動画面へ戻る</a>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+</body>
+</html>

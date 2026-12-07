@@ -7,7 +7,8 @@ $dependencyPath = (Get-HanaDependencies) -join [System.IO.Path]::PathSeparator
 $mainOutput = Join-Path $projectRoot 'build/classes'
 $testOutput = Join-Path $projectRoot 'build/test-classes'
 New-Item -ItemType Directory -Force -Path $mainOutput | Out-Null
-$sources = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src/main/java') -Recurse -Filter '*.java' | ForEach-Object FullName)
+# This entry point builds the Phase1 CLI only. Maven builds/tests the Web application.
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src/main/java') -Recurse -Filter '*.java' | Where-Object { $_.FullName -notmatch '[\\/]jp[\\/]hanaawase[\\/]web[\\/]' } | ForEach-Object FullName)
 & javac --release 21 -encoding UTF-8 -Xlint:all -Werror -cp $dependencyPath -d $mainOutput @sources
 if ($LASTEXITCODE -ne 0) { throw 'Java compilation failed' }
 Write-Output 'Java 21 compilation passed.'
@@ -53,7 +54,7 @@ foreach ($case in $manifest.invalidRounds) {
 $fixturePath = Join-Path $projectRoot 'build/scoring-fixtures.tsv'
 [System.IO.File]::WriteAllLines($fixturePath, $lines, $utf8)
 New-Item -ItemType Directory -Force -Path $testOutput | Out-Null
-$testSources = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src/test/java') -Recurse -Filter '*.java' | ForEach-Object FullName)
+$testSources = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src/test/java') -Recurse -Filter '*.java' | Where-Object { $_.FullName -notmatch '[\\/]jp[\\/]hanaawase[\\/]web[\\/]' } | ForEach-Object FullName)
 & javac --release 21 -encoding UTF-8 -Xlint:all -Werror -cp ($mainOutput + [System.IO.Path]::PathSeparator + $dependencyPath) -d $testOutput @testSources
 if ($LASTEXITCODE -ne 0) { throw 'Verification harness compilation failed' }
 $classPath = $mainOutput + [System.IO.Path]::PathSeparator + $testOutput + [System.IO.Path]::PathSeparator + $dependencyPath
