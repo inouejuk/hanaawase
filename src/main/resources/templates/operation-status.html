@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('操作状況')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main id="main">
+  <h1>操作状況</h1>
+  <section class="notice" aria-labelledby="operation-heading">
+    <h2 id="operation-heading" th:text="${statusLabel}">操作記録を確認できない</h2>
+    <p th:text="${guidance}"></p>
+    <p th:if="${operation.result != null}">結果ID：<span th:text="${operation.result.id}"></span></p>
+    <p th:if="${operation.recoveryRequired}">更新を停止しています。別のタブや操作セッションでも再送・取消・更新を行わないでください。サーバーを終了し、旧プロセス・DB接続・ロックの終了を確認してから再起動してください。</p>
+    <p>この照会では入力・操作記録・期限・操作トークンを変更しません。</p>
+    <p><a th:href="@{/operations/{id}/status(id=${operation.inquiryId})}">状況を手動で再確認する</a></p>
+  </section>
+  <nav aria-label="保存済みデータの確認先">
+    <p><a th:href="@{/players(includeInactive=true)}">人物一覧（無効化済みを含む）</a> · <a th:href="@{/games}">試合一覧</a></p>
+    <p th:if="${operation.result != null and operation.result.destination.gameId != null}">
+      <a th:href="@{/games/{game}/history(game=${operation.result.destination.gameId})}">対象試合の保存済み履歴を確認する</a>
+    </p>
+    <p><a th:href="@{/startup}">起動画面</a></p>
+  </nav>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+</body>
+</html>

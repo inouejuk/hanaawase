@@ -99,6 +99,29 @@ public final class DraftStore {
         edit = null;
     }
 
+    /** Only after confirmed commit and operation finalization. Saved content is not kept as history. */
+    public void releaseSaved(AcceptedUpdate update, UUID id) {
+        update.checkCoordinator(control);
+        update.checkCommitted();
+        Entry entry = entry(id);
+        update.checkTarget(entry.revision);
+        if (entry == fresh) { requireNoEdit(); fresh = null; }
+        else edit = null;
+    }
+
+    /** Business service supplies a snapshot obtained in the same write transaction, never a later read. */
+    public void applyNextBase(AcceptedUpdate update, DraftRef expected, BaseSnapshot nextBaseSnapshot) {
+        update.checkCoordinator(control);
+        update.checkCommitted();
+        Entry entry = entry(expected.id());
+        if (!reference(update, entry).equals(expected)) reject(STALE);
+        DraftSeed old = entry.data;
+        Objects.requireNonNull(nextBaseSnapshot);
+        update.advanceRelated(entry.revision);
+        entry.data = new DraftSeed(old.gameId(), old.roundNo(), old.totalRounds(), old.input(),
+                nextBaseSnapshot, old.returnContext());
+    }
+
     void checkAction(Action action, UUID formId) {
         control.checkLocked();
         if (edit != null && !(edit.id.equals(formId)

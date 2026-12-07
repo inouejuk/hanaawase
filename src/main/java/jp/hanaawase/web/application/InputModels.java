@@ -10,7 +10,7 @@ public final class InputModels {
 
     public enum Mode { NEW, EDIT }
     public enum Stage { NEW, A_VALID, B_VALID, C_CONFIRMED }
-    public enum Screen { S01, S02, S09, S10, S11, S12, S13 }
+    public enum Screen { S01, S02, S06, S07, S08, S09, S10, S11, S12, S13 }
     public enum Subject { SETUP, GAME, ROUND, PLAYER }
 
     public record Target(Subject subject, String id) {

@@ -27,11 +27,18 @@ public final class RoundDraftService {
     private final DraftStore drafts;
     private final FormStore forms;
     private final OperationTokens tokens;
-    private record PublishedInputs(UUID lease, Inputs inputs) implements SessionResources.ReadSnapshot { }
-    private final AtomicReference<PublishedInputs> published = new AtomicReference<>(new PublishedInputs(null, EMPTY));
+    private final OperationStore operations;
+    private record PublishedInputs(UUID lease, Inputs inputs, OperationStore.Snapshot operations) implements SessionResources.ReadSnapshot { }
+    private final AtomicReference<PublishedInputs> published = new AtomicReference<>(
+            new PublishedInputs(null, EMPTY, OperationStore.Snapshot.EMPTY));
 
     public RoundDraftService(Clock clock) {
+        this(clock, OperationStore::new);
+    }
+
+    RoundDraftService(Clock clock, Function<UpdateCoordinator, OperationStore> storeFactory) {
         control = new UpdateCoordinator(clock, new SessionResources() {
+            @Override public void checkIntegrity() { operations.checkIntegrity(); }
             @Override public void checkEndAllowed() { drafts.checkEndAllowed(); }
             @Override public void clear(EndReason reason) {
                 drafts.clearForSession(); forms.clearForSession(); tokens.clearForSession();
@@ -40,18 +47,42 @@ public final class RoundDraftService {
                 forms.prune();
                 tokens.prune();
                 published.set(new PublishedInputs(control.leaseUnderLock(),
-                        new Inputs(drafts.newView(), drafts.editView(), forms.setupView(), tokens.statuses())));
+                        new Inputs(drafts.newView(), drafts.editView(), forms.setupView(), tokens.statuses()), operations.snapshot()));
             }
-            @Override public ReadSnapshot snapshot() { return published.get(); }
+            @Override public ReadSnapshot snapshot() {
+                PublishedInputs inputs = published.get();
+                return new PublishedInputs(inputs.lease(), inputs.inputs(),
+                        operations == null ? OperationStore.Snapshot.EMPTY : operations.snapshot());
+            }
         });
         drafts = new DraftStore(control);
         forms = new FormStore(control, drafts);
         tokens = new OperationTokens(control);
+        operations = Objects.requireNonNull(storeFactory.apply(control));
     }
 
     public UpdateCoordinator coordinator() { return control; }
     public DraftStore drafts() { return drafts; }
     public FormStore forms() { return forms; }
+
+    /** Pure manual inquiry: no locks, DB inference, cleanup, issuance, or lease renewal. */
+    public OperationStore.Status status(Caller caller, UUID inquiryId) {
+        Objects.requireNonNull(inquiryId);
+        var state = control.readState(caller);
+        var snapshot = (PublishedInputs) state.resources();
+        boolean recovery = state.operation().recoveryRequired();
+        if (state.operation().ownership() == UpdateView.Ownership.OWNER) {
+            var found = snapshot.operations().find(state.ownerLease(), inquiryId, recovery);
+            if (found != null) return found;
+            if (!state.operation().inProgress() && !recovery && Objects.equals(state.ownerLease(), snapshot.lease())) {
+                for (var pending : snapshot.inputs().unaccepted()) {
+                    if (pending.inquiryId().equals(inquiryId)) return new OperationStore.Status(inquiryId,
+                            OperationStore.State.UNACCEPTED, null, null, null, false);
+                }
+            }
+        }
+        return new OperationStore.Status(inquiryId, OperationStore.State.RECORD_UNKNOWN, null, null, null, recovery);
+    }
 
     /** Pure read, no issuance or expiry cleanup. Other owners receive no input or inquiry IDs. */
     public View view(Caller caller) {
@@ -98,7 +129,8 @@ public final class RoundDraftService {
 
     /**
      * Canonical bytes must be constructed server-side from the actual request by its mapper.
-     * Work D must inspect a retained COMMITTED receipt before form lookup for result-only resend.
+     * Memory-only callback. Receipt proves token consumption, never a DB outcome.
+     * DB work must use updateDatabase, which observes transactions and retains accepted outcomes.
      */
     public <T> Completion<T> submit(Caller caller, FormStore.Form form, Action action, String operationToken,
             byte[] canonicalRequest, Function<Command, Completion<T>> work) {
@@ -131,6 +163,66 @@ public final class RoundDraftService {
     public void cancelUnaccepted(Caller caller, OperationTokens.Issued issued) {
         Objects.requireNonNull(issued);
         cancelUnaccepted(caller, issued.form(), issued.action(), issued.value());
+    }
+
+    /** Shared DB entrance. CSRF has already been verified by Spring Security. */
+    public <T> OperationStore.Status updateDatabase(Caller caller, FormStore.Form form, Action action,
+            String operationToken, byte[] canonicalRequest, DatabaseUpdate<T> plan) {
+        Objects.requireNonNull(form);
+        Objects.requireNonNull(plan);
+        if (!action.tokenRequired()) throw new IllegalArgumentException("DB action required");
+        String fingerprint = OperationTokens.fingerprint(Objects.requireNonNull(canonicalRequest).clone());
+        var selected = new FormStore.Entry[1];
+        var validated = new OperationTokens.Validated[1];
+        return control.postWithReplay(caller, () -> {
+            selected[0] = forms.resolve(form.id());
+            return selected[0].revision();
+        }, form.version(), () -> {
+            if (selected[0].kind() != form.kind()) throw new UpdateRejectedException(STALE);
+            forms.checkAction(selected[0], action, form.target());
+            validated[0] = tokens.validate(selected[0], action, form.target(), form.version(), operationToken);
+            plan.admission().check();
+        }, () -> {
+            var retained = operations.replay(control.leaseUnderLock(), form, action, operationToken, fingerprint,
+                    control.recoveryUnderLock());
+            return retained == null ? null : new Completion<>(CompletionKind.SUCCESS, retained);
+        }, update -> {
+            // The receipt stores only the digest; canonical bytes and the plan live for this call only.
+            var receipt = tokens.consumeFingerprint(update, validated[0], fingerprint);
+            try {
+                operations.begin(update, receipt);
+                update.publishProgress();
+                if (!plan.validInput().getAsBoolean()) {
+                    operations.finish(update, receipt, OperationStore.State.REJECTED_BEFORE_EXECUTION, null);
+                    return new Completion<>(CompletionKind.INPUT_INVALID, terminal(receipt));
+                }
+                var outcome = plan.transaction().execute(update, plan.work());
+                switch (outcome.state()) {
+                    case NOT_STARTED -> operations.finish(update, receipt, OperationStore.State.REJECTED_BEFORE_EXECUTION, null);
+                    case ROLLED_BACK -> operations.finish(update, receipt, OperationStore.State.ROLLED_BACK, null);
+                    case UNKNOWN -> {
+                        operations.unknown(update, receipt);
+                        update.requireRecovery();
+                    }
+                    case COMMITTED -> {
+                        operations.finish(update, receipt, OperationStore.State.COMMITTED, plan.result().apply(outcome.value()));
+                        update.markCommitted();
+                        update.publishProgress();
+                        plan.reflect().accept(update, outcome.value());
+                    }
+                }
+                return new Completion<>(outcome.state() == JdbcUpdateTransaction.State.ROLLED_BACK
+                        ? CompletionKind.ROLLBACK_CONFIRMED : CompletionKind.SUCCESS, terminal(receipt));
+            } catch (RuntimeException | Error failure) {
+                operations.unknown(update, receipt);
+                update.requireRecovery();
+                throw failure;
+            }
+        }).value();
+    }
+
+    private OperationStore.Status terminal(OperationTokens.Receipt receipt) {
+        return operations.snapshot().find(control.leaseUnderLock(), receipt.token().inquiryId(), control.recoveryUnderLock());
     }
 
     public void cancelUnaccepted(Caller caller, FormStore.Form form, Action action, String token) {

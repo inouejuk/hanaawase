@@ -21,6 +21,9 @@ public interface SessionResources {
     /** Expiry bypasses explicit-end confirmation, but never runs during execution/recovery. */
     void clear(EndReason reason);
 
+    /** Required accepted records must be intact before any further mutation. */
+    default void checkIntegrity() { }
+
     /** Publish all input resources together after a completed update; never publish working data. */
     default void publish() { }
 

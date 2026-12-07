@@ -16,7 +16,7 @@ import jp.hanaawase.web.application.UpdateCoordinator.Version;
 import static jp.hanaawase.web.application.InputModels.*;
 import static jp.hanaawase.web.application.UpdateRejectedException.Reason.INVALID_TOKEN;
 
-/** Unaccepted whitelist only. Accepted receipts belong to the future OperationStore (work D). */
+/** Unaccepted whitelist only. Accepted DB receipts belong to OperationStore. */
 public final class OperationTokens {
     private record Key(UUID formId, Action action, Target target) { }
     private record Pending(Key key, FormStore.Entry form, Issued issued, UUID owner) { }
@@ -78,8 +78,12 @@ public final class OperationTokens {
     }
 
     Receipt consume(AcceptedUpdate update, Validated validated, byte[] canonicalRequest) {
+        return consumeFingerprint(update, validated, fingerprint(canonicalRequest));
+    }
+
+    Receipt consumeFingerprint(AcceptedUpdate update, Validated validated, String fingerprint) {
         Pending found = remove(update, validated);
-        return new Receipt(found.issued(), fingerprint(canonicalRequest));
+        return new Receipt(found.issued(), fingerprint);
     }
 
     void invalidate(AcceptedUpdate update, Validated validated) { remove(update, validated); }
@@ -108,7 +112,7 @@ public final class OperationTokens {
 
     void clearForSession() { control.checkLocked(); pending.clear(); }
 
-    private static String fingerprint(byte[] canonical) {
+    static String fingerprint(byte[] canonical) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical)); }
         catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException("SHA-256 unavailable"); }
     }

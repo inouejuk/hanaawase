@@ -34,9 +34,11 @@
   通常のCLI（-Developmentなし）や java -jar .\target\hanaawase-1.0.0.jar の実行設定は維持しています。
   Windows全体のPATH/TEMP/TMPは変更しません。Surefire起動用等のOS一時ファイルは標準領域を許容します。
 
-2026-12-07 STEP05-2 作業A実施記録：phase2-step05-2-results.md
-Phase1の既存計算・サービスをSpringから明示的に生成する接続と、Mavenからの既存検証実行を追加しました。
-作業Aのみ完了。作業B～Dは未実施で、Webは引き続きDB未準備・業務更新不可です。
+2026-12-07 STEP05-2 作業A～D実施記録：phase2-step05-2-results.md
+Phase1接続・回帰、共通更新制御、単一所有・期限、NEW/EDIT・フォーム・トークン、DB結果管理を基盤範囲で実装・検証しました。
+OperationStoreは実行中1件・直近終了1件。結果不明・commit後の反映失敗では全更新を停止します。
+手動照会 /operations/{照会ID}/status は読取り専用です。Webは引き続きDB未準備・業務更新不可です。
+STEP05-2の基盤完了と、76受け入れ条件・207ケースの全体合格は区別します。STEP05-3には着手していません。
 人工配分のPhase1回帰と、月別0・2・4枚を満たす計算fixtureを区別して記録しています。
 
 2026-12-07 STEP05-1実施記録：phase2-step05-1-results.md

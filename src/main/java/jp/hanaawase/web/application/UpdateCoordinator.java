@@ -30,6 +30,8 @@ public final class UpdateCoordinator {
     private long generation;
     private boolean recoveryRequired;
     private boolean renewOnExit;
+    // Once immutable publication fails, never retry the callback or partial reflection.
+    private boolean publicationFailed;
 
     /** Trusted identity adapter: never construct an owner from request parameters. */
     public static final class Caller {
@@ -103,6 +105,7 @@ public final class UpdateCoordinator {
     public final class AcceptedUpdate extends Preparation {
         private final Revision target;
         private final Version original;
+        private boolean committed;
 
         private AcceptedUpdate(Revision target, Version original) {
             this.target = target;
@@ -132,6 +135,22 @@ public final class UpdateCoordinator {
             checkActive();
             recoveryRequired = true;
             publish(true);
+        }
+
+        /** Publish IN_PROGRESS or a terminal record without exposing mutable draft data. */
+        final void publishProgress() { checkActive(); publish(true); }
+
+        final void markCommitted() { checkActive(); committed = true; }
+
+        final void checkCommitted() {
+            checkActive();
+            if (!committed) throw new IllegalStateException("Confirmed commit and operation result required");
+        }
+
+        final void advanceRelated(Revision revision) {
+            checkCommitted();
+            checkRevision(revision);
+            if (revision != target) revision.value = Math.incrementExact(revision.value);
         }
     }
 
@@ -221,10 +240,21 @@ public final class UpdateCoordinator {
     /** Resolve server-held form/draft identity inside the same admission lock. */
     public <T> Completion<T> post(Caller caller, Supplier<Revision> resolver, Version expected,
             AdmissionCheck admission, Function<AcceptedUpdate, Completion<T>> action) {
+        return postWithReplay(caller, resolver, expected, admission, null, action);
+    }
+
+    /** Result-only replay is checked after ownership and before resolving a possibly released draft. */
+    final <T> Completion<T> postWithReplay(Caller caller, Supplier<Revision> resolver, Version expected,
+            AdmissionCheck admission, Supplier<Completion<T>> replay, Function<AcceptedUpdate, Completion<T>> action) {
         Objects.requireNonNull(resolver);
         Objects.requireNonNull(admission);
         Objects.requireNonNull(action);
         return locked(() -> {
+            if (replay != null) {
+                ensureReplayOwner(caller);
+                Completion<T> retained = replay.get();
+                if (retained != null) return retained;
+            }
             ensureOwner(caller, true);
             Revision revision = resolver.get();
             checkRevision(revision);
@@ -235,7 +265,8 @@ public final class UpdateCoordinator {
             long nextRevision = Math.incrementExact(revision.value);
             generation = nextGeneration;
             revision.value = nextRevision;
-            publish(true);
+            // DB acceptance publishes the new generation together with its consumed receipt/record.
+            if (replay == null) publish(true);
             var context = new AcceptedUpdate(revision, expected);
             try {
                 Completion<T> result = Objects.requireNonNull(action.apply(context));
@@ -296,8 +327,31 @@ public final class UpdateCoordinator {
 
     final UUID leaseUnderLock() { checkLocked(); return session == null ? null : session.id; }
 
+    final boolean recoveryUnderLock() { checkLocked(); return recoveryRequired; }
+
     private void ensureRunning() {
         if (recoveryRequired) reject(RECOVERY_REQUIRED);
+        try { resources.checkIntegrity(); }
+        catch (RuntimeException | Error failure) {
+            recoveryRequired = true;
+            reject(RECOVERY_REQUIRED);
+        }
+    }
+
+    private void ensureReplayOwner(Caller caller) {
+        Objects.requireNonNull(caller);
+        // Check protection before expiry cleanup; lost required records must never release input.
+        try { resources.checkIntegrity(); }
+        catch (RuntimeException | Error failure) {
+            recoveryRequired = true;
+            reject(RECOVERY_REQUIRED);
+        }
+        if (!recoveryRequired && session != null && expired(session, clock.instant())) {
+            cleanExpired();
+            reject(EXPIRED);
+        }
+        if (session == null) reject(NO_OWNER);
+        if (!session.owns(caller)) reject(OTHER_OWNER);
     }
 
     private void ensureOwner(Caller caller, boolean cleanup) {
@@ -336,7 +390,22 @@ public final class UpdateCoordinator {
     }
 
     private void publish(boolean inProgress) {
-        published.set(new Published(session, generation, inProgress, recoveryRequired, resources.snapshot()));
+        if (publicationFailed) {
+            Published previous = published.get();
+            published.set(new Published(session, generation, inProgress, true, previous.resources()));
+            return;
+        }
+        SessionResources.ReadSnapshot snapshot;
+        try { snapshot = resources.snapshot(); }
+        catch (RuntimeException | Error failure) {
+            recoveryRequired = true;
+            publicationFailed = true;
+            Published previous = published.get();
+            published.set(new Published(session, generation, inProgress, true,
+                    previous == null ? SessionResources.EMPTY_SNAPSHOT : previous.resources()));
+            throw failure;
+        }
+        published.set(new Published(session, generation, inProgress, recoveryRequired, snapshot));
     }
 
     private static void reject(UpdateRejectedException.Reason reason) {
