@@ -12,13 +12,15 @@ import java.util.ArrayList;
 import jp.hanaawase.scoring.Card;
 import jp.hanaawase.scoring.CardMaster;
 import jp.hanaawase.scoring.CardType;
+import jp.hanaawase.lifecycle.DatabasePaths;
 
 /** Each operation owns a connection and a transaction; writes acquire the lock before validation. */
 public final class SqliteDatabase {
     private final Path path;
 
     public SqliteDatabase(Path path) {
-        this.path = path.toAbsolutePath().normalize();
+        try { this.path = DatabasePaths.database(path.toString()); }
+        catch (IOException failure) { throw new IllegalArgumentException("Unsafe database path", failure); }
         if (!Files.isRegularFile(this.path)) throw new IllegalArgumentException("Database does not exist: " + this.path);
     }
 
@@ -46,7 +48,9 @@ public final class SqliteDatabase {
     }
 
     public <T> T transaction(boolean write, Work<T> work) throws SQLException, IOException {
-        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + path)) {
+        DatabasePaths.checkExisting(path);
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + path.toUri().toASCIIString()
+                + (write ? "?mode=rw" : "?mode=ro"))) {
             try (Statement statement = connection.createStatement()) {
                 statement.execute("PRAGMA foreign_keys=ON");
                 statement.execute("PRAGMA busy_timeout=5000");

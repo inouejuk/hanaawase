@@ -6,6 +6,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Objects;
 import jp.hanaawase.persistence.SqliteDatabase;
+import jp.hanaawase.lifecycle.DatabasePaths;
 
 /** Observed synchronous write boundary; a thrown COMMIT is always UNKNOWN, even after rollback. */
 public final class JdbcUpdateTransaction {
@@ -18,8 +19,12 @@ public final class JdbcUpdateTransaction {
 
     /** Explicit existing DB only. No path selection, schema preparation, lifecycle, or OS locks. */
     public JdbcUpdateTransaction(UpdateCoordinator control, Path existingDatabase) {
-        this(control, () -> DriverManager.getConnection("jdbc:sqlite:" +
-                existingDatabase.toAbsolutePath().normalize().toUri().toASCIIString() + "?mode=rw"));
+        this(control, () -> {
+            final Path safe;
+            try { safe = DatabasePaths.database(existingDatabase.toString()); }
+            catch (java.io.IOException failure) { throw new SQLException("Unsafe database path", failure); }
+            return DriverManager.getConnection("jdbc:sqlite:" + safe.toUri().toASCIIString() + "?mode=rw");
+        });
         Objects.requireNonNull(existingDatabase);
     }
 

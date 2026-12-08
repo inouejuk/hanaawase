@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.util.List;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.SqliteDatabase;
+import jp.hanaawase.lifecycle.DatabasePaths;
+import jp.hanaawase.lifecycle.DatabaseProcessLock;
 
 /** Phase 1 console entry point. Always requires an explicit database path. */
 public final class Main {
@@ -28,7 +30,17 @@ public final class Main {
 
     public static Object execute(String[] args) throws Exception {
         if (args.length < 2) throw new IllegalArgumentException(usage());
-        Path database = Path.of(args[0]);
+        Path database = DatabasePaths.database(args[0]);
+        if (List.of("init", "player-add", "player-rename", "player-disable", "game-start",
+                "round-save", "round-replace", "round-delete", "substitute").contains(args[1])) {
+            try (var lock = DatabaseProcessLock.acquire(database)) {
+                return executeLocked(args, lock.database());
+            }
+        }
+        return executeLocked(args, database);
+    }
+
+    private static Object executeLocked(String[] args, Path database) throws Exception {
         String command = args[1];
         if (command.equals("init")) {
             arity(args, 2, 3);

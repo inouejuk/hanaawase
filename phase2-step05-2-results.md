@@ -1178,3 +1178,127 @@ STEP05-3では既存CLIシグネチャを維持して全更新のJava側入口�
 最終時点の基盤範囲に未解決の不合格なし。未実装の機能接続、正式再起動／S00検証、OSロック、配布・CI・実機／実戦は各担当工程で実施する。CSRFの文書表記位置、既存GameServiceとの同一TX接続、個別状態照会リンク等の注意点はD-10のとおり。
 
 作業AはPhase1接続、Bは共通受付・単一所有・期限、Cは枠・フォーム・改訂・トークン、DはDB結果・停止・照会・統合検証を担当した。STEP05-2で許可された**共通基盤として完了**と判定する。76受け入れ条件・207設計ケースの全体合格、業務Webの完成、STEP05全体の完了とは判定しない。STEP05-3には着手せず、この範囲で終了する。
+
+## 2026-12-08 総合レビュー・回帰検証（追記）
+
+判定：**条件付きでSTEP05-3に着手可能**。今回実行した基盤テストに不合格はなく、確認範囲でP0・P1は発見しなかった。ただし、下記の未確認・後続接続条件を保持する。今回はレビュー・既存検証・本追記のみ。ソース・設定・期待値・DDLを変更せず、STEP05-3以降は実装していない。過去記録は保持した。
+
+参照：AGENTS.md、Phase1要件・機能仕様・scoring-design・test-cases・step4/5結果、DB設計、Phase2要件・画面設計・システム設計・テストケース、STEP05-1/2結果、README、実際のweb/application・config・controller・テンプレート、GameService/SqliteDatabase、JUnit、build/run/development・pom・gitignore・既存CIを照合した。重点は設計6.1、9.2、D-3/D-10/D-11と実行時の契約。未実装業務の受け入れ合格を認定するレビューではない。
+
+### R-1. 実行と証拠
+
+生成先は `build/phase2-verification/review/`。開始時git statusは空。JavaプロセスのCIM読取りはsandbox内では拒否され、承認された読取りで確認した。起動中はVS Code Java言語サーバーPID6036のみ、対象JARの起動なし。利用者プロセスを停止していない。
+
+| 実行 | 今回の結果 | 証拠 |
+|---|---|---|
+| powershell.exe -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Verify | 基本62、詳細7,778、DB結合164、計8,004成功。既存検証の欠落・無効化は確認せず | review/phase1.log |
+| ローカル .mvn/wrapper/bin/mvn.cmd --batch-mode --no-transfer-progress -Dmaven.repo.local=build/ci-m2 clean verify | BUILD SUCCESS、258件、Failures=0、Errors=0、Skipped=0 | review/maven.log、target/surefire-reports |
+| 既存Node samples/verify-data.mjs | 48枚・正常4・不正12・役41成功 | review/node-data.log |
+| 既存Node db/verify-schema.mjs | 12項目成功。実DB読取り、更新はメモリ内 | review/node-db.log |
+| run.ps1 -Development -Database build/phase2-verification/review/cli-review.db -Action init / players | 両方exit0、playersは空配列 | review/cli-init.log、cli-players.log |
+
+Nodeは既存build/phase2-verification/step05-1/tools/node.exeを再利用。Node SQLite experimental警告、CLIの既存SLF4J NOP警告は出るが検証成功。再インストール・PC全体の環境変更なし。Mavenは既存キャッシュを使用しcleanも成功。
+
+| テストクラス（jp.hanaawase.web配下） | 担当 | Tests | Failures | Errors | Skipped |
+|---|---|---:|---:|---:|---:|
+| Phase1RegressionTest | A | 3 | 0 | 0 | 0 |
+| Phase1ConnectionTest | A | 3 | 0 | 0 | 0 |
+| Phase1CandidateExchangeTest | A | 102 | 0 | 0 | 0 |
+| application.UpdateCoordinatorTest | B | 31 | 0 | 0 | 0 |
+| OperationSessionHttpTest | B | 1 | 0 | 0 | 0 |
+| application.RoundDraftServiceTest | C | 48 | 0 | 0 | 0 |
+| InputTokenHttpTest | C | 1 | 0 | 0 | 0 |
+| application.DatabaseUpdateTest | D | 54 | 0 | 0 | 0 |
+| application.DatabaseUpdateMvcTest | D | 4 | 0 | 0 | 0 |
+| WebFoundationTest | STEP05-1 | 10 | 0 | 0 | 0 |
+| config.WebConfigTest | STEP05-1 | 1 | 0 | 0 | 0 |
+
+A108、B32、C49、D58、STEP05-1回帰11。ブリッジ3件内の8,004検証をJUnit総数へ重複加算しない。動的・パラメータ化実行もXMLの件数で照合した。
+
+### R-2. A～D完了条件・入口・状態の横断レビュー
+
+| 作業 | 基盤範囲の判定 | 根拠・限界 |
+|---|---|---|
+| A | 充足 | Springの明示prototypeでPhase1共通計算／サービスへ接続。16役・4除外、入力・集計・CLI/DBを回帰。Web保存の完成とはしない |
+| B | 充足 | tryLock単一受付、後続即時拒否、所有1件、固定Clock30分境界と処理中延長、revision/世代、読取り非更新 |
+| C | 充足 | NEW/EDIT各1枠・起点保護、未確定入力保持、旧フォーム・遅着・失効・トークン結び付き。段階/月別/D04業務詳細は後続 |
+| D | 充足 | 同一受付内のJDBC結果観測・記録・反映、COMMITTED/ROLLED_BACK/UNKNOWN、停止・再送・照会、障害位置別/並行検証成功 |
+
+本番の実装済み業務Web更新入口は**0件**。全unsafe HTTP methodはSecurityConfigでCSRF検査後503の閉鎖を維持する。GETは /startup、/startup/status、/ と /players・/games・/drafts・/session の既存案内、および /operations/{id}/status・recovery。/errorは共通エラー表示。statusはgetSession(false)で、フォーム発行・期限整理・DB更新をしない。テストController・障害注入はsrc/test内で、本番公開は確認しなかった。
+
+Java側の状態変更口はUpdateCoordinator.start/end/prepare/post、RoundDraftService.prepareSetup/prepareAction/prepareForm/issue/submit/updateDatabase/cancelUnaccepted/end。Storeの変更は同じCoordinatorの有効能力と実行スレッドを検査する。prepareは発行用の排他で期限延長なし、view/statusは不変スナップショット参照。現行本番HTTPから共通更新を迂回してDBを書ける経路は見つからなかった。ただしsubmit/postは信頼済みJavaコールバックでありDB禁止を型で強制しないため、将来の接続レビューが必要。
+
+未実装入口：人物登録/改名/無効化、操作開始/終了、試合開始/再開/次回戦、選択・確認・破棄・編集開始/取消、保存/修正/削除、代打。STEP06～09の担当工程で各URLを共通受付へ接続し、CSRF・所有・改訂・token・対象・DB差分まで検証すること。現在の閉鎖を全業務入口の接続済み証拠にしない。
+
+| 管理状態 | 所有責務と確認 |
+|---|---|
+| HTTPセッション | Servletは識別のみ。自動期限無効、アクセス時刻を業務期限へ転記しない |
+| 操作セッション・owner・lastUsedAt | Coordinator配下OperationSession。内部leaseで所有固定、正常POST終了時だけ延長 |
+| setupId・draftId・NEW・EDIT | FormStoreのsetup、DraftStoreの各1枠。別期限や別ロックなし |
+| revision・世代・bootId | Coordinatorがlease付きRevisionとプロセスbootを管理。個別revisionと全体世代は別目的 |
+| 操作トークン・OperationStore | 未受付はOperationTokens、消費済み最小Receipt/実行中1/直近終了1はOperationStore。独立した二重受付管理ではない |
+| recoveryRequired | Coordinatorのみで停止保持。期限・別所有・照会・新フォームで解除しない |
+| baseSnapshot・returnContext | immutable DraftSeed／Origin、結果は許可Screen。DB全体基準の組立・クライアント値の正規化は後続Mapper責務 |
+
+正常順序は受付→世代/revision→consume/IN_PROGRESS→同一Connection TX→commit/rollback・close→記録→commit確認能力→反映/解放→一体公開/lastUsedAt→unlock→描画。rollbackでは旧入力保持、commit後反映失敗はCOMMITTED記録保持と停止、記録確定失敗はUNKNOWN停止。COMMIT例外は後続rollbackが成功してもUNKNOWN。HTML失敗はロック外でDB失敗へ変換しない。ラッチ試験は受付後・DB中・commit後反映前の後続即時拒否、同一token・失効の両順序を検証。通常31分処理は正常終了時延長、UNKNOWNは期限整理・所有移譲・破棄を拒否する。
+
+nextBaseSnapshotはworkの同一TX内一時値、commit・記録成功後reflectで反映、取得失敗はrollback。applyNextBase単独では同一TX取得を証明できず、実業務サービスの契約・テストで保証する。既存GameService各公開メソッドは独自接続/TXなので、そのままwork内から呼ぶ接続は不可（後続9.2のConnection処理抽出が必要）。
+
+OS責務はD-11を維持：LifecycleProcessLock→DatabaseProcessLock→UpdateCoordinator→SQLite、終了後逆順。前2者は起動/プロセスとCLI共通DB排他、CoordinatorはWeb内要求の排他。正式readinessで既存recoveryRequiredを解除してはならない。OSロックは今回実装していない。
+
+### R-3. 問題点・未確認・整理案
+
+| 優先度 | 問題点・影響 | 修正/確認案・担当 |
+|---|---|---|
+| P0/P1 | 今回の確認範囲で新規発見なし | 未実装業務・OS排他の安全性まで保証する意味ではない |
+| P2 | 今回は実ブラウザ未実施。MockMvc/実HTTPとHTML描画テスト成功は見た目・200%・操作性の証明にならない | 新status画面とS00を実ブラウザで確認。正式基盤05-6、業務/性能/実機は06～10 |
+| P2 | 既存CI結果は未確認。ghが未導入、GitHub Actions APIも参照不能 | 接続できる環境で対象SHAの既存runを確認。ローカル成功からCI成功を推定しない |
+| P3 | 設計6.1.1はCSRFをロック取得後の検証に列挙、実装はSecurity前段（既存D-10項目1） | HTTP CSRFを前段必須と明記する文書修正案。設計自体は今回は変更せず |
+| P3 | READMEの古い「次の作業」にはSTEP04/05-1予定が残り、冒頭の最新版案内と読み違える可能性 | 過去記録と現行次工程を案内上区別する案。今回は変更せず |
+
+未使用と断定して削除すべきクラス・新規不要依存は確認しなかった。明示prototypeや将来用Action/Screenは今回の共通契約であり、業務完成を表さない。障害置換はpackage-private/テスト設定。独自計算・個別ストアロック・後続Lifecycle/OS実装は確認せず。低水準submitの誤用リスクはD-2の禁止契約として維持する。
+
+STEP05-1は実サーバー起動とHTTPでS00、CSRF、Cookie、共通エラー、DB未準備、Host/Origin、待受127.0.0.1を回帰。JARを手動起動/終了する独立スモークと実ブラウザは今回未実施。正常起動はJUnit実サーバーで確認、正式プロセス終了・OSロック解放は05-3以降。全業務Controller・Qの実Web保存・12回連続保存・全業務への障害注入・実2PC・実物札/手計算・配布オフライン・新規cloneは未実施。これらを成功へ更新しない。
+
+### R-4. ケース追跡・申し送り分類
+
+D-8の207ID別「今回確認範囲／後続範囲」は保持する。今回258件再実行の結果を追加し、設計ケース全体の合格件数には変換しない。ケースごとの期待はphase2-test-cases.md、要件/画面/設計の元対応はそれぞれの対応表を正とする。以下は実装と代表メソッドを結ぶ追加索引。多数のケースを1メソッドで全体合格とする対応ではない。
+
+| ケース群 | 設計上の基盤期待／実装 | テスト・メソッド例／今回結果 | 後続 |
+|---|---|---|---|
+| C17・70・71 | 全16役/除外・固定親・厳密入力／RoundCalculator・GameService | Phase1RegressionTest.fixedScoringFixtures/scoringContract/persistenceAndCli、Phase1ConnectionTest、Phase1CandidateExchangeTest：成功 | Web入力/保存・月別・実物 |
+| C02～08・20～23・25～29・59～62 | 集計/人物/所属/代打のPhase1不変／GameService | Phase1RegressionTest.persistenceAndCli：164項目成功 | 業務Mapper・Connection内ガード・画面接続 |
+| C18～19・48～54・67～69 | 再送非実行、結果分類/停止／RoundDraftService・OperationStore・JdbcUpdateTransaction | DatabaseUpdateTest.normalOrderClosesTransactionBeforeResultAndReleasesLockBeforeResponse、independentFaultPositionsPreserveOrStopAccordingToObservedOutcome、committedTokenCannotBeReusedForDifferentRequestIdentity：成功 | 実回戦/正式再起動/全業務 |
+| C23・29・68 | 同一TXの次基準、commit後反映／DraftStore | DatabaseUpdateTest.nextBaseIsSameTransactionTemporaryValueAppliedOnlyAfterCommitAndEditAloneReleased：成功 | 実試合全体snapshot/継続可否 |
+| C30・63～66・76 | 共通枠/所有/旧版拒否/失効／Coordinator・DraftStore・FormStore・Tokens | UpdateCoordinatorTest、RoundDraftServiceTest、OperationSessionHttpTest、InputTokenHttpTest全件成功。DatabaseUpdateTest.concurrentRequestsNeverWaitOrRunLaterAndReadsStayPure、cancellationAndDelayedRequestHaveExactlyOneWinner成功 | 各業務フォーム/D04/段階・A変更 |
+| C31～32・65・69 | 安全なHTTP/照会、表示失敗と保存分離／SecurityConfig・OperationStatusController | WebFoundationTest全10、WebConfigTest1、DatabaseUpdateMvcTest全4成功（failedHtmlAfterCommitOnlyReplaysSavedResult含む） | 実ブラウザ・全画面/人物名/性能 |
+
+上記群の個々のID・期待・残条件はD-8行と併読する。XMLには実行メソッド/パラメータ名を保存。新たなケース単位の厳密な1対1トレーサビリティ表は未作成であり、既存の広い群対応以上の網羅性は認定しない。
+
+| 旧申し送り（重複は同じ責務へ統合） | 分類 | 根拠・担当・解決条件 |
+|---|---|---|
+| 05-1 §12の所有/Clock/期限・revision/世代/NEW/EDIT/記録、A→B/C/Dの基盤引継ぎ | E | 今回B/C/D再実行成功。業務画面の完成は別 |
+| Phase1厳密JSON/CLI/既存8,004維持 | E | 両ビルド経路とCLI再実行成功。継続回帰 |
+| 正式readinessまで全更新閉鎖、GET発行と読取り分離 | E/C | 現在503維持を確認。正式解放は05-4/05-5完成後の責務 |
+| 両OSロック・共通パス・全CLI更新入口、起動終了順 | B | D-11。05-3で別JVM/同DB表記差・異常終了を検証しロック取得失敗時無変更 |
+| DB不存在だけで作成しない、利用管理記録・6分類・S00正式状態 | C | 05-4。両ロック後再確認、FAILED停止。05-3だけで解放しない |
+| 正式復旧/再起動・記録修復/復元・DB採用 | C | 05-5。停止状態から同一プロセス再解禁禁止、正式起動検証 |
+| 正式Playwright/固定ブラウザ/CI/JAR/新規clone/オフライン | C | 05-6基盤、最終版は10。今回のHTTP成功で代替しない |
+| CSRF位置の文書差 | C | 05-4～06接続までに記述を整合。現状は前段403を維持 |
+| 実フォームCSRF/token独立、全業務入口・Mapper正規化/指紋/結果ID/ReturnContext | D | 06～09。クライアント組立を信頼せず、各入口で直接POST/異内容再送試験 |
+| GameServiceの同一Connection処理・baseSnapshot・nextBaseSnapshot・D04/影響/継続 | D | 06～09。独自TXラップ禁止、同一TX取得失敗rollback/成功後反映を業務DBで照合 |
+| 409/503実競合接続、S01全人物・S09/S10/S13照会先、Q保存/修正/削除/代打・12連続 | D | 06～09。担当実装後のMVC/DB差分、停止中に発行へ誘導しない |
+| 新画面viewport・200%・通常ウィンドウ・実2PC・性能・実物/実戦・最終受け入れ | D | 06～10。05-1画像の流用不可。実物候補を自動同等認定しない |
+| OS製品名のCIM/registry差・winver目視 | D | 10実機環境確定時に照合、対応OS合格は保留 |
+| 用途不明PNG削除差分（A-3記録） | F | 今回開始時はclean、既存コミットに削除済み。今回の削除ではない。履歴から利用者意図は断定せず復元/削除しない |
+| STEP05-3着手前に必須の新規修正 | A該当なし | 今回P0/P1なし。下記条件を引き継ぐ |
+
+### R-5. DB保護・配置・Git/CI・終了判定
+
+実DBは前後ともSHA-256 `A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE`、102400 bytes、UTC更新 `2026-11-26T07:29:41.1323964Z`。journal/WAL/SHMなし。開始時のハッシュ/サイズ/時刻はツール出力とreview/db-before.json、終了時も再確認。実利用 `.hanaawase` と `.hanaawase-lifecycle.lock` は終了時不存在。ただし今回この2項目の開始時スナップショットを独立保存していないため、厳密な前後比較は未実施（過去D-9の証拠と区別）。専用DB以外へ更新試験は行っていない。
+
+生成先はbuild（専用DB/fixture/ログ/user.home/temp）とtarget（JAR/classes/Surefire）。Git除外は両ディレクトリ、ローカルMaven本体、SQLite副ファイル。実ソース/固定fixture/文書は追跡対象を確認。実装に特定PCの絶対パス追加なし、過去実施記録の絶対パスは履歴。Mavenを再移動せず、Windows全体の環境設定を変更せず、プロジェクト外へ新しいアプリ固有ファイルは作成していない。OS/標準ツール一時物の全アクセス監査は未実施。
+
+Gitは開始時clean。b98fd57..HEADの39ファイル差分を確認（既存PNG削除1件は上記既知）。今回の追跡対象変更はこの結果文書への追記だけ。git diff --checkは追記後にも確認。commit/push/reset/cleanなし。既存GitHub ActionsはUbuntu/Java21のMaven verify＋PowerShell build -Verify、実DBコピーをrunnerから除外する構成で、本番DBに依存しないテストと整合。Node・実ブラウザ検証を含まない点はCI範囲の制限。既存CI結果は取得できず未確認、05-6のCI基盤変更はしていない。
+
+STEP05-3着手条件：現在の本番503を維持すること、D-11の取得順/CLI共通排他を担当範囲で実装検証すること、recoveryRequiredの同一プロセス解除を追加しないこと、未実装業務/実ブラウザ/CI/実機の未確認を全体合格に変えないこと。現状の基盤は回帰成功しており05-3の設計作業を妨げる発見はないが、未確認範囲を含む無条件の全体合格とはしない。問題・制約を報告して本レビューを終了する。
