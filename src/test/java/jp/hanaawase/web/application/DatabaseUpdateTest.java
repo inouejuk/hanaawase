@@ -616,6 +616,19 @@ class DatabaseUpdateTest {
         assertThat(reflected).hasValue(0); assertThat(calls).hasValue(1);
     }
 
+    @Test void connectionFactoryCleanupUnconfirmedStopsBeforeAnyWork() throws Exception {
+        var token = token(); var normal = plan();
+        var transaction = new JdbcUpdateTransaction(control, () -> {
+            throw new SQLException("cleanup unconfirmed", "CONNECTION_CLEANUP_UNCONFIRMED");
+        });
+        var failed = new DatabaseUpdate<>(normal.admission(), normal.validInput(), transaction,
+                normal.work(), normal.result(), normal.reflect());
+        assertThatThrownBy(() -> run(token, failed)).isInstanceOf(RuntimeException.class);
+        assertThat(service.status(owner, token.inquiryId()).state()).isEqualTo(UNKNOWN);
+        assertThat(control.view(owner).recoveryRequired()).isTrue();
+        assertThat(calls).hasValue(0);
+    }
+
     @Test void committedOnlyDraftOperationsCannotRunInAnInputCallback() {
         var form = service.prepareForm(owner, draft);
         assertThatThrownBy(() -> service.submit(owner, form, Action.UPDATE_INPUT, null, BODY, command -> {

@@ -80,27 +80,44 @@ public final class DatabasePaths {
                 throw new IOException("Cannot safely determine hard-link count: " + path, failure);
             }
         }
+        String listing = fsutil("hardlink", "list", path.toString());
+        long count = 0;
+        for (String line : listing.split("\\r?\\n")) {
+            if (line.isBlank()) continue;
+            if (!line.startsWith("\\")) throw new IOException("Unrecognized hard-link listing: " + path);
+            count++;
+        }
+        if (count < 1) throw new IOException("No hard-link count: " + path);
+        return count;
+    }
+
+    /** Stable file identity where Java's basic fileKey is unavailable (notably Windows). */
+    public static String fileIdentity(Path path) throws IOException {
+        Object key = Files.readAttributes(path, BasicFileAttributes.class).fileKey();
+        if (key != null) return key.toString();
+        if (!windows()) throw new IOException("File identity is unavailable");
+        var matcher = java.util.regex.Pattern.compile("0x(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{16})(?![0-9a-fA-F])")
+                .matcher(fsutil("file", "queryfileid", path.toString()));
+        if (!matcher.find()) throw new IOException("Unrecognized file identity");
+        String id = matcher.group().toLowerCase(java.util.Locale.ROOT);
+        if (matcher.find()) throw new IOException("Ambiguous file identity");
+        return Files.getFileStore(path).name() + ":" + id;
+    }
+
+    private static String fsutil(String... arguments) throws IOException {
         String root = System.getenv("SystemRoot");
         if (root == null) throw new IOException("SystemRoot unavailable for hard-link inspection");
-        Process process = new ProcessBuilder(Path.of(root, "System32", "fsutil.exe").toString(),
-                "hardlink", "list", path.toString()).redirectErrorStream(true).start();
+        var command = new java.util.ArrayList<String>();
+        command.add(Path.of(root, "System32", "fsutil.exe").toString());
+        command.addAll(java.util.List.of(arguments));
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
         var output = new FutureTask<byte[]>(() -> process.getInputStream().readNBytes(1024 * 1024 + 1));
         Thread reader = Thread.startVirtualThread(output);
         try {
-            if (!process.waitFor(5, TimeUnit.SECONDS)) throw new IOException("Hard-link inspection timed out: " + path);
+            if (!process.waitFor(5, TimeUnit.SECONDS)) throw new IOException("File inspection timed out");
             byte[] bytes = output.get(5, TimeUnit.SECONDS);
-            if (process.exitValue() != 0 || bytes.length > 1024 * 1024) throw new IOException("Hard-link inspection failed: " + path);
-            // Only the ASCII line prefix matters; localized path text is not decoded for identity.
-            String listing = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
-            long count = 0;
-            // Split only OS CR/LF bytes, never Unicode separators arising inside encoded names.
-            for (String line : listing.split("\\r?\\n")) {
-                if (line.isBlank()) continue;
-                if (!line.startsWith("\\")) throw new IOException("Unrecognized hard-link listing: " + path);
-                count++;
-            }
-            if (count < 1) throw new IOException("No hard-link count: " + path);
-            return count;
+            if (process.exitValue() != 0 || bytes.length > 1024 * 1024) throw new IOException("File inspection failed");
+            return new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IOException("Hard-link inspection interrupted", interrupted);

@@ -47,4 +47,6 @@ final class ProcessFileLock implements AutoCloseable {
         finally { if (!channel.isOpen()) synchronized (HELD) { HELD.remove(key); } }
         if (failure != null) throw failure;
     }
+
+    synchronized boolean isHeld() { return channel.isOpen() && lock.isValid(); }
 }

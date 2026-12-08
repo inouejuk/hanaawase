@@ -5,8 +5,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import jp.hanaawase.scoring.Card;
@@ -17,11 +17,18 @@ import jp.hanaawase.lifecycle.DatabasePaths;
 /** Each operation owns a connection and a transaction; writes acquire the lock before validation. */
 public final class SqliteDatabase {
     private final Path path;
+    private final ValidatedDatabase validated;
 
     public SqliteDatabase(Path path) {
+        validated = null;
         try { this.path = DatabasePaths.database(path.toString()); }
         catch (IOException failure) { throw new IllegalArgumentException("Unsafe database path", failure); }
         if (!Files.isRegularFile(this.path)) throw new IllegalArgumentException("Database does not exist: " + this.path);
+    }
+
+    public SqliteDatabase(ValidatedDatabase validated) throws IOException {
+        this.validated = java.util.Objects.requireNonNull(validated);
+        this.path = validated.path();
     }
 
     public static SqliteDatabase initialize(Path target, Path projectRoot) throws IOException, SQLException {
@@ -49,11 +56,8 @@ public final class SqliteDatabase {
 
     public <T> T transaction(boolean write, Work<T> work) throws SQLException, IOException {
         DatabasePaths.checkExisting(path);
-        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + path.toUri().toASCIIString()
-                + (write ? "?mode=rw" : "?mode=ro"))) {
+        try (Connection connection = validated == null ? ExistingDatabaseConnections.open(path, write) : validated.open(write)) {
             try (Statement statement = connection.createStatement()) {
-                statement.execute("PRAGMA foreign_keys=ON");
-                statement.execute("PRAGMA busy_timeout=5000");
                 statement.execute(write ? "BEGIN IMMEDIATE" : "BEGIN");
             }
             try {
@@ -74,10 +78,22 @@ public final class SqliteDatabase {
         }
         var cards = new ArrayList<Card>();
         try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT * FROM cards ORDER BY card_id")) {
-            while (rows.next()) cards.add(new Card(rows.getInt("card_id"), rows.getInt("month"), rows.getString("name"),
-                    CardType.fromLabel(rows.getString("card_type")), rows.getInt("points"), rows.getString("image_path")));
+            while (rows.next()) cards.add(new Card(masterInteger(rows, "card_id"), masterInteger(rows, "month"), rows.getString("name"),
+                    CardType.fromLabel(rows.getString("card_type")), masterInteger(rows, "points"), rows.getString("image_path")));
         }
         return new CardMaster(cards);
+    }
+
+    private static int masterInteger(ResultSet rows, String column) throws SQLException {
+        Object value = rows.getObject(column);
+        if (value instanceof Number number) {
+            // Every in-range Java int is exactly representable as double. Avoid SQLite's
+            // textual REAL formatting, which can hide a small fractional difference.
+            double exact = number.doubleValue();
+            if (Double.isFinite(exact) && exact == Math.rint(exact)
+                    && exact >= Integer.MIN_VALUE && exact <= Integer.MAX_VALUE) return (int) exact;
+        }
+        throw new IllegalArgumentException("Master integer attribute is fractional or out of range");
     }
 
     @FunctionalInterface

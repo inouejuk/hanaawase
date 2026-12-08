@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.util.Objects;
 import jp.hanaawase.persistence.SqliteDatabase;
 import jp.hanaawase.lifecycle.DatabasePaths;
+import jp.hanaawase.persistence.ValidatedDatabase;
 
 /** Observed synchronous write boundary; a thrown COMMIT is always UNKNOWN, even after rollback. */
 public final class JdbcUpdateTransaction {
@@ -34,6 +35,13 @@ public final class JdbcUpdateTransaction {
         this.connections = Objects.requireNonNull(connections);
     }
 
+    public JdbcUpdateTransaction(UpdateCoordinator control, ValidatedDatabase validated) {
+        this(control, () -> {
+            try { return validated.open(true); }
+            catch (java.io.IOException failure) { throw new SQLException("Validated database unavailable", failure); }
+        });
+    }
+
     <T> Outcome<T> execute(UpdateCoordinator.AcceptedUpdate update, SqliteDatabase.Work<T> work) {
         update.checkCoordinator(control);
         Connection connection = null;
@@ -52,6 +60,11 @@ public final class JdbcUpdateTransaction {
             sql(connection, "COMMIT");
             state = State.COMMITTED;
         } catch (Exception | LinkageError failure) {
+            if (!beginAttempted) {
+                for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof SQLException sql && "CONNECTION_CLEANUP_UNCONFIRMED".equals(sql.getSQLState())) state = State.UNKNOWN;
+                }
+            }
             if (beginAttempted) {
                 state = State.UNKNOWN;
                 try {

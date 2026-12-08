@@ -864,6 +864,18 @@ Windows方式の資料： [Microsoft fsutil hardlink](https://learn.microsoft.co
 
 OSファイルロックは本アプリの協調排他であり、A5:SQL Mk-2等の外部ツールの直接更新を完全には禁止しない。Web起動中は外部ツールで直接DBを更新せず、復旧前にはすべての関連アプリ・接続を終了する。SQLiteのトランザクション・rollback・BEGIN IMMEDIATE・busy_timeoutと第9章のbaseSnapshot検証を維持する。
 
+#### 12.1.2 既存DB検証と接続の共通契約（STEP05-3-B）
+
+既存DB検証は両OSロックを保持して呼び、正規化した固定DBをmode=roで読み取る。存在・通常ファイル・SQLiteヘッダー・対応版・構造・FK・固定48枚マスタ・integrity_check・全保存試合/回戦の論理検算を一つの読取りトランザクションで確認し、接続終了まで成功判定しない。失敗はINVALID、接続/一時障害/検証条件不足はUNVERIFIABLEとしてVALIDと区別する。内部原因分類は正式S00状態や永続FAILEDではない。通常更新はmode=rw、初期化は別の専用経路とし、不在ファイルを通常接続で作成しない。各接続でforeign_keys=ON・busy_timeout=5000を確認し、journal_modeを変更しない。
+
+スキーマの基準は既存SQL2件からメモリ内へ構築して抽出し、対象DBへDDLや試験INSERTを実行しない。8テーブル/列数・table_xinfo（型/NULL/PK/default/hidden）・foreign_key_list・index_list/index_xinfo（UNIQUE/列順/降順/照合順序/部分索引）・sqlite_schemaの対象構造を比較する。CHECK等の定義はSQLトークンで照合し、空白/改行/コメント、識別子の引用、キーワード大小文字の表記差は許容する。文字列リテラルの内容は保持する。式の並替え等、同等性を確認できない定義差は「検証不能」として拒否する。必須構造の欠落を合格にせず、追加のテーブル/索引/トリガー/ビューも基準外構造として受入れない。この範囲は利用者確認に基づき明確化したもので、任意の等価SQLを判定する機能は作らない。
+
+固定マスタは既存CsvCardMasterReader/CardMasterを利用して全6属性を比較し、件数/総点だけで受入れない。保存済みデータはFK検査・integrity_checkに加え、信頼済みDDLから抽出したCHECK/NOT NULLを読取りSQLでも走査する（CHECKはNULLを許すSQLiteの意味を維持）。全試合と全保存回戦をGameServiceの既存検算で走査し、試合状態/所属3枠/予定数/回戦範囲、48枚/3結果、個人別得点・全成立役/加算役を確認する。累計・順位・親等は保存列がなく既存処理から算出する。Webの月別偶数規則は既存Phase1データの受入れに追加しない。
+
+SQLiteは読取り専用でもWAL/SHMへ影響し得るため、WALヘッダーおよび非空journal/WAL/SHM等の保全が必要な状態は接続前にJOURNAL_STATE（検証不能）で停止する。正常と推定せず、immutable指定でWALを無視したり、書込み接続・チェックポイント・モード変更で復旧しない。空の残存副ファイルと非空状態は区別し、非更新性はテストで本体と関連ファイルを比較する。これは利用者確認済みの保守的な作業B受入れ範囲で、WAL状態をDB破損と断定するものではない。資料：[SQLite Read-Only Databases](https://www.sqlite.org/wal.html#read_only_databases)。
+
+成功時のValidatedDatabaseは検証対象の固定パス・ファイル識別子と元のLifecycle/Databaseロックに結び付く。識別子はJavaのfileKeyを使い、Windowsで取得できない場合は既存OS標準fsutilのfile queryfileidを使う。識別子取得不能も検証不能として拒否し、新規ライブラリを追加しない。元ロック解放後やファイル置換/消失後は利用不可で、同パスのロック再取得だけで旧証明を有効化しない。証明からGameService/JdbcUpdateTransactionへ接続できるがREADY/業務許可を意味しない。各接続/処理を終えてから呼出側がOSロックを解放する。外部ツールによる稼働中変更は12.1.1のサポート対象外条件を維持し、悪意ある外部置換との競争を完全防止する機構へ拡張しない。参照定義は信頼済みSQL文字列と固定マスタを渡し、HTTP要求や対象DB自身から期待定義を構築しない。JAR資源の供給とLifecycle接続は後続工程で行う。
+
 ### 12.2 起動状態と利用開始の制御
 
 工程上はSTEP05-1でS00の表示基盤、STEP05-3で両OSロック・共通パス解決とDB作成・検証処理、STEP05-4で安全な初回判定・利用管理記録・6分類・ReadinessGuardを接続する。STEP05-4では初期化再試行・記録修復・復元が必要なら検出して停止し、STEP05-5で第12.2.2・12.4章を完成させる。STEP05-3では通常起動時のDB不存在だけによる自動作成を行わない。

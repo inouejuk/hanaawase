@@ -122,3 +122,178 @@ C：Lifecycle取得→作成前状態記憶/DB選択→必要な親準備→Data
 **作業Aの実装・Windowsでの基盤検証は完了。** DBパス解決/正規化、両OSロック、Java CLI全更新の接続、真の読取り専用、別JVM/正常・例外・強制終了、取得失敗時のDB非更新、従来回帰、実DB/実利用領域保護、本番503維持を確認した。ハードリンク方針の未定義事項は利用者合意に基づく設計/ケース/実装の更新で解消した。
 
 残存不合格はない。ただし上記未実施項目を合格へ置き換えず、Windowsでの確認をUbuntu/全OSの確認へ拡張しない。P2-C55～58全体の正式受け入れ、STEP05-3全体の完了、業務Web解禁は判定対象外。B・Cには着手せず、以上で作業Aを終了する。
+
+## 作業B：既存DB検証・安全な接続基盤（2026-12-08）
+
+### B-1. 参照・開始状態・基準
+
+AGENTS.md、開発方針と採用ルール、Phase1要件/機能仕様/scoring-design/利用ガイド、Phase2要件/画面/設計/ケース、DB設計、DDL2件とCSV、STEP05-1/2結果（D-10/D-11/R-3～5）、上記作業A、README、既存Java接続・計算・テストを照合した。特に設計12.1.1/12.3、DB設計9章、P2-C41/45/46を参照。
+
+開始時HEADはe862d5df9f6a15b0fece1fc5d5a60bc223b0bc98、main。作業A等の既存差分を保持した。調査中にHEADが5e7c284003a0d7ed313b5978f32205446d931bf5（phase2_Step05-3A）になったことを観測した。本作業からcommit等を実行しておらず、巻戻していない。作業A本文は追記前のバイト長/hashを記録し、最後に元部分の一致を確認する。
+
+生成先の基準は `build/phase2-verification/step05-3-B/`（以下B証拠領域）。開始前の実DB・副ファイル・DDL・CSV・実利用管理領域/固定Lifecycleロックはprotected-before.jsonへ保存。起動中Javaは既存VS Code言語サーバーのみ、利用者プロセスを停止していない。
+
+基準のoffline Maven clean verifyは**268件、Failures/Errors/Skipped各0、BUILD SUCCESS**（baseline-maven.log）。build.ps1 -Verifyは**62＋7,778＋164＝8,004成功、exit0**（baseline-phase1.log）。作業Aから件数差なし。
+
+### B-2. 構成と検証順序
+
+DatabaseVerifierは信頼済みの既存SQL文字列2件とCsvCardMasterReaderが読み込んだ固定CardMasterから構築する。参照スキーマはメモリ内だけに構築し、対象DBへDDL/試験INSERTを行わない。対象DB自身を期待値に使わない。実行時の作業ディレクトリから自動で参照を選ぶAPIや本番起動接続は追加しない。
+
+検証順：両OSロック健全性→共通パス再確認→存在/ファイル属性/SQLiteヘッダー→journal保全条件→固定ファイル識別→mode=ro接続・実接続先照合→BEGIN→user_version→スキーマ→foreign_key_check→固定48枚→integrity_check→DDL由来CHECK/NOT NULL走査→全試合/全回戦の既存検算→識別再確認→COMMIT→接続close→再確認→成功証明。途中拒否/失敗は読取りTXをROLLBACKし、接続終了前に成功を返さない。
+
+### B-3. 判定と保全方針
+
+ResultはVALID/INVALID/UNVERIFIABLEを分ける。CauseはNONE、LOCK_REQUIRED、INVALID_PATH、MISSING、INVALID_FORMAT、ACCESS_UNAVAILABLE、VERSION_MISMATCH、SCHEMA_MISMATCH、CORRUPTION、FOREIGN_KEY_VIOLATION、MASTER_MISMATCH、LOGICAL_INCONSISTENCY、TEMPORARY_ACCESS、JOURNAL_STATE、UNVERIFIABLE。失敗結果に検証証明を付けず、SQL例外・SQL文・スタックを結果へ含めない。正式S00状態/永続FAILEDとは別の内部原因である。不正パス/ディレクトリ等は作業Aの取得前段でも拒否する。
+
+非対応版0/2等は書換え・変換しない。DB不存在で空DBを作らず、異常時に新規DB・別DBへ切り替えない。VACUUM/REINDEX/レコード削除等の自動修復なし。FK有効化と既存FK違反検査は独立して実施する。
+
+利用者の確認を得て、等価DDLはPRAGMA照合＋SQLトークン照合とした。空白/改行/コメント、識別子引用、キーワード大小文字は許容し、リテラルは保持。式並替え等、確認不能な差はUNVERIFIABLE/SCHEMA_MISMATCHで保全停止する。任意の意味等価SQLを判定する機能は追加しない。
+
+同じく利用者確認により、WALヘッダー/非空journal等の非更新性を保証できない状態は接続前にUNVERIFIABLE/JOURNAL_STATEで止める。mode=roでもWAL/SHMへ影響する可能性を前提とし、immutableでWALを無視したり、rw接続・チェックポイント・モード変更で復旧しない。[SQLiteの読取り専用WAL](https://www.sqlite.org/wal.html#read_only_databases)を参照。WAL状態を破損と断定しない。
+
+### B-4. DB設計・DDLとの対応一覧
+
+| テーブル・列数 | 既存DDLから照合する主な条件（独自制約追加なし） |
+|---|---|
+| cards・6 | 固定ID PK/明示NOT NULL、ID1～48、月1～12、名前非空、4種、種別と点数対応、image_path |
+| players・4 | INTEGER PK、名前trim長1～255、created_at NOT NULL/strftime既定値、is_active既定1・0/1 |
+| games・4 | INTEGER PK、total_rounds既定12・3/6/9/12、status既定IN_PROGRESS・2分類、started_at既定UTC |
+| game_players・4 | 複合PK(game,player)、UNIQUE(game,player,seat)、seat1/2/3、固定名長、game/player FK・RESTRICT |
+| rounds・2 | 複合PK(game,round)、round整数1～12、game FK・RESTRICT |
+| round_results・7 | 複合PK、回戦内seat UNIQUE、seat1/2/3、札点整数0～264、役点整数非負、得点整数、round CASCADE FK・所属3列RESTRICT FK |
+| captured_cards・4 | 複合PK(game,round,card)、cards RESTRICT FK、結果CASCADE FK |
+| round_yaku_results・7 | 複合PK(game,round,player,code)、code/name trim非空、役点20/30/40/60/200、適用0/1、結果CASCADE FK |
+
+合計8テーブル/38列、FK8組、明示索引7本。索引はidx_game_players_player、idx_games_started（DESC順含む）、idx_round_results_player、idx_round_results_membership、idx_captured_cards_result、idx_captured_cards_card、idx_round_yaku_results_player。自動PK/UNIQUE索引もindex_list/index_xinfoで比較する。
+
+table_xinfoは列数/型/NULL/PK/default/hidden、foreign_key_listは複合列/更新削除規則、index_xinfoは列順/DESC/照合順序等を確認。sqlite_schemaのアプリ構造を列挙し、未知のテーブル/索引/トリガー/ビューを受け入れない。SQLite内部構造とアプリ8テーブルは区別する。CHECK/NOT NULLのデータ走査も基準DDLから導出し、同じ制約を手書きで重複定義しない。
+
+### B-5. マスタと保存済みデータ
+
+CardMasterの固定ID・月・種・点・画像パス・48枚/各月4枚/種別枚数5・9・10・24/総点264を再利用し、CSV由来の全Card比較で名前を含む全6属性も照合する。総点/件数が同じでもID対応・名前等が違えば拒否。札の正規化・同等IDへの置換なし。
+
+GameService.verifyStoredDataは既存summary/roundのConnection内処理を読み取り用に再利用して全試合/全保存回戦を走査する。FK/DDL由来データ検査と組み合わせ、全所属枠・予定回戦数・範囲/欠番/状態、3人/48枚、個人別札点/役点/得点、全成立役/名称/点/適用を確認する。0合計だけの検算ではなく、総和0を維持した得点改ざんも拒否する。保存得点は64bitのまま比較し、マスタ整数は数値のまま整数性と範囲を確認してからJava intへ渡す。桁あふれ/小数を切り捨てて正常値へ見せない。累計・順位・平均・親は保存列を増やさず、既存の算出責務を維持。月別奇数を含むPhase1の正当な配分を拒否しない。
+
+### B-6. 接続・ロック・検証証明
+
+ExistingDatabaseConnectionsは正規化した既存ファイルへのmode=ro/rwを分け、foreign_keys=ON確認・busy_timeout=5000を共通化。PRAGMA database_listのmain実体と指定した固定パスの一致も確認する。初期化権限は追加せず、既存CLI initの明示CREATE_NEW後の利用は維持する。検証時は両OSロックを保持し、処理/接続を終了してから呼出側が逆順に解放する。
+
+ValidatedDatabaseは固定パス・ファイル識別子・元の両OSロックに結び付く。元ロックの解放後、再取得後、ファイル置換後も旧証明を無条件再利用できない。Java fileKeyが取れないWindowsでは既存OS標準fsutilのfile queryfileidとFileStoreを使用し、取得不能は拒否する。新規依存なし。非昇格トークン（admin-token.txt=False）で取得できたが、別PC/FSでの可否は別途確認する。資料：[Microsoft fsutil file](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/fsutil-file)。LinuxはJava fileKeyを使い、今回実行は未確認。
+
+GameService(ValidatedDatabase)、SqliteDatabase(ValidatedDatabase)、JdbcUpdateTransaction(control,ValidatedDatabase)へ渡せる。証明はREADYや更新許可を意味せず、HTTP値で接続先を上書きする引数はない。既存PathコンストラクタはCLI/低水準/既存テスト用の互換経路として維持し、Web Lifecycleは後続で証明付き経路を利用する。業務更新のConnection処理抽出はSTEP06～09へ残す。
+
+接続準備の失敗後にcloseも確認できない場合は専用SQLExceptionを伝播し、JdbcUpdateTransactionはBEGIN前でもUNKNOWNとして共通停止へ接続する。既存Dの「例外だけでrollback推定しない」契約を維持した。
+
+### B-7. 追加・変更ファイル
+
+| ファイル | 区分・用途 |
+|---|---|
+| persistence/DatabaseVerifier.java | 新規・全体検証/原因分類/成功証明発行 |
+| persistence/DatabaseSchema.java | 新規・基準SQLからの構造/定義/データ条件導出 |
+| persistence/ExistingDatabaseConnections.java | 新規・既存限定接続/設定/実接続先検査/終了不明の伝播 |
+| persistence/ValidatedDatabase.java | 新規・固定DB/元ロックスコープの証明 |
+| lifecycle/DatabasePaths.java | ファイル識別子と既存fsutil実行基盤の共用 |
+| lifecycle/ProcessFileLock.java・両公開Lock | 元のOSロック保持確認。排他方式自体は維持 |
+| persistence/GameService.java | Connection内の既存参照検算を共用・証明付きコンストラクタ・保存点の64bit照合。業務TXの大規模再構成なし |
+| persistence/SqliteDatabase.java | 接続設定共通化・証明付き経路・マスタ整数の小数/範囲検査。既存TXとCLI init維持 |
+| web/application/JdbcUpdateTransaction.java | 証明付き経路・接続終了不明時のUNKNOWN保護 |
+| web/lifecycle/DatabaseVerifierTest.java・ExistingDatabaseConnectionsTest.java | 新規・独立変異/非更新/接続保護 |
+| web/application/ValidatedDatabaseUpdateTest.java | 新規・既存更新制御への実接続/再送/ロック終了後拒否 |
+| web/application/DatabaseUpdateTest.java | 既存テストを残して接続準備close不明の1件を追加 |
+| phase2-design.md・phase2-test-cases.md・README.txt・本記録 | 確認済み方針・ケース境界・案内/結果 |
+
+Javaパスはsrc/main/java/jp/hanaawase/、テストはsrc/test/java/jp/hanaawase/配下。削除なし。DDL/CSV/採用ルール/依存版/pom/CIは変更なし。A本文は変更せず本章のみ追記。
+
+### B-8. ケース・メソッド対応と結果
+
+| ケース/基盤 | 主なクラス・メソッド | 検証内容 |
+|---|---|---|
+| P2-C41-01/02 | DatabaseVerifierTest.emptyPlayersProgressCompleteEditedDeletedSubstitutedReturnedAndOddMonthlyAreValid | 空DB/人物/進行中/完了/修正/削除/代打/復帰、月別奇数、検証前後の全表論理内容/本体・副ファイル比較 |
+| P2-C45-01・46-01 | fileAndVersionFailuresNeverRepairOrCreate | 不在/0バイト/形式不正/ページ破損/版0・2を独立拒否、元状態保全 |
+| P2-C46-01/02 | eachSchemaMutationIsIndependentlyRejected | 表/列/型/NULL/PK/FK/UNIQUE/CHECK/default/index/未知triggerの各独立変異 |
+| 同 | harmlessDdlSpellingAllowedUnprovedEquivalentCheckStops | 無関係な表記差許容、式並替えは検証不能 |
+| 同 | everyMasterAttributeAndSameTotalContentMismatchIsRejected | 47/49枚・ID対応/月/種/点/名/画像、同件数同点の差 |
+| 同 | eachLogicalMutationIsIndependentlyRejected | 個人得点/0総和改ざん/札点/役点/役名/適用/不足役・札・結果/再割当/状態/範囲/枠/CHECK/NULLの独立変異 |
+| 同 | fkEnforcementDiffersFromPersistedFkViolations | FK有効化と保存済みFK違反の区別 |
+| 保全境界 | walAndJournalStopBeforeOpeningAndPreserveSidecars | WALヘッダー、実WAL/SHM、journalの保全停止 |
+| 接続境界 | transientSqliteLockIsNotCorruptionAndReleasesReadResources | 実SQLite排他は一時障害、解放後に新規検証成功 |
+| 証明境界 | evidenceBoundToOriginalLockAndFileNotReadyOrAnotherPath | 元ロック終了/再取得/置換後の旧証明拒否、読取りSQL更新拒否 |
+| 接続境界 | ExistingDatabaseConnectionsTest全2件 | ro/rw不在非生成、FK/timeout、空白/日本語/#/%の実接続、SQL書込み拒否・rollback・close |
+| 既存D接続 | ValidatedDatabaseUpdateTest | 証明付き実更新COMMITTED、同一再送で実行1回、ロック解放後は実行前拒否 |
+| 既存D停止 | DatabaseUpdateTest.connectionFactoryCleanupUnconfirmedStopsBeforeAnyWork | 接続準備close不明をUNKNOWN/全更新停止、work0回 |
+
+P2-C41/45/46のS00正式状態、既存利用登録、create指定拒否UI、repair-registryの正式登録/復旧までの全手順は後続工程。上記の基盤成功を受け入れ条件全体の成功と数えない。
+
+### B-9. 非更新・環境・生成物
+
+正常fixtureは全表の論理内容とファイル本体を比較し、不正fixtureは検証直前/直後の本体・journal/WAL/SHMの存在/サイズ/更新日時/SHA-256を比較する。OSロック取得自体が作るsidecar .lockと、検証によるDB副ファイル変更は区別する。WALは実writerを静止して比較し、検証後にwriterを閉じる際の正規のSQLite処理と混同しない。
+
+新規fixture/変異SQL/ログはB証拠領域、既存回帰は従来build配下、Surefire/JVM/SQLite一時領域は従来build/tmp設定。新規子JVM/本番HTTPテスト口なし。既存Aの子JVMも従来の隔離home/tmpを維持。実利用user.homeを試験用に使わず、Windows全体の環境変更なし。失敗fixture・用途不明ファイルを削除していない。
+
+### B-10. 開発中に検出・解消した点
+
+初期の接続試験でWindowsに使えない`?`をfixture名へ入れた誤りと、検証クラス追加途中の構文誤りを修正した。期待値を緩和せず、失敗ログも保持。Windows fileKey取得不能で正常DBを検証不能にしていた点はOS file ID取得で対応した（取得不能なら引き続き拒否）。
+
+UNIQUE削除をsqlite_schema編集だけで作ると古い自動索引が残り、構造変異に物理破損が混在した。テスト専用SQLから当該UNIQUEだけを除いた新規fixtureへ修正して、独立したスキーマ不一致を検証した。
+
+is_active=2を含む専用DBで、read-only integrity_checkがokを返す実測があった（check-inspect.mjs）。そのため物理検査だけに依存せず、既存DDLから導いたCHECK/NOT NULLの読取り走査を追加した。実DB/本番設定は緩和せず、テスト期待値を変更して不正データを正常扱いしていない。native close障害そのものではなく終了不明の分類注入で共通停止を検証した。
+
+追加境界レビューで、getIntによる読取りでは正常値＋2^32の保存得点が同じint値に見えること、およびマスタ数値を整数へ切り捨てる余地を確認した。保存点の読取りをlongへ補強し、マスタはJDBCの数値を直接検査して整数性/範囲を確認する。SQLiteのREALの文字列化で小数差を隠さないようにし、月1.5・1.0000000000000002、マスタ点/役点/回戦得点＋2^32を独立fixtureで拒否する。新たな得点式/DB制約は追加せず、既存の値の照合を正確にした。これら追加5件を含む最終証拠をfinal4-*へ保存する。
+
+### B-11. 回帰・保護対象の最終集計
+
+| 検証 | 最終結果・B証拠領域のファイル |
+|---|---|
+| ローカルMaven offline clean verify | **323件、Failures0、Errors0、Skipped0、BUILD SUCCESS**。final4-maven.log、final-tests.json、target/surefire-reports |
+| build.ps1 -Verify | **62＋7,778＋164＝8,004成功、exit0**。final4-phase1.log |
+| Nodeデータ | 48枚/264点、正常4、不正12、役41成功、exit0。final-node-data.log、node-exits.txt |
+| Nodeスキーマ | 12項目成功、exit0。final-node-schema.log。実DBは読取り、更新はメモリ内 |
+| CLI起動スクリプト | run.ps1 -Developmentで専用cli-wrapper-final.dbをinit/players、両exit0・空配列。final-cli-init.log/final-cli-players.log/final-cli-exits.txt |
+| STEP05-1 | WebFoundationTest10＋WebConfigTest1成功。S00未準備、正当CSRFでも本番更新503、HTTPセッション/CSRF/共通エラー/loopbackを維持。実ブラウザ確認とは区別 |
+| STEP05-2・作業A | 旧258件＋作業Aの10件を維持。UNKNOWN/recoveryRequired停止、パス/両ロック/CLI競合を含め成功 |
+| Git | diff --check成功。既存LF→CRLF予告のみ。commit/push/reset等は行っていない |
+
+基準268件からの増分は**55件**（DatabaseVerifierTest51、ExistingDatabaseConnectionsTest2、ValidatedDatabaseUpdateTest1、既存DatabaseUpdateTestへの終了不明1）。既存テストの削除・無効化なし。ブリッジ3件の内部8,004項目をJUnit総数へ二重加算しない。
+
+クラス別（全てFailures/Errors/Skipped=0）：DatabaseUpdateMvcTest4、DatabaseUpdateTest55、RoundDraftServiceTest48、UpdateCoordinatorTest31、ValidatedDatabaseUpdateTest1、WebConfigTest1、InputTokenHttpTest1、DatabaseVerifierTest51、ExistingDatabaseConnectionsTest2、ProcessLocksTest10、OperationSessionHttpTest1、Phase1CandidateExchangeTest102、Phase1ConnectionTest3、Phase1RegressionTest3、WebFoundationTest10。
+
+CLIラッパーのJVMにもB証拠領域のcli-homeを渡すため、起動したPowerShellプロセス内だけJAVA_TOOL_OPTIONSへuser.homeを追加し、finallyで元に戻した。PC全体の設定は変更していない。Nodeのexperimental警告とCLIの既存SLF4J NOP警告は残るが終了コード/検証は成功。途中のfinal/final2-*は318件、final3-*は322件成功の記録として保持し、最終ソースは小数/桁あふれの追加5件を含むfinal4-*で検証した。
+
+protected-before.json/after.jsonは完全一致、protection-comparison.txtはMATCH。実DB SHA-256は前後とも `A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE`、102400 bytes、更新UTC `2026-11-26T07:29:41.1323964Z`。journal/WAL/SHMは不存在。hanafuda_cards.sql・001_add_game_tables.sql・hanafuda_cards.csvもhash/サイズ/更新日時不変。実利用user.homeの管理領域`.hanaawase`と固定Lifecycleロックは前後不存在。実データDBへの更新・異常注入・ロック取得試験は行っていない。
+
+作業Aの追記前バイト列（保存した長さの接頭部分）のSHA-256も完全一致（results-A-comparison.txt）。作業A記録は保持した。
+
+### B-12. 未実施・実施不能・担当範囲
+
+Windows上で実施。Ubuntu/Linux実行・既存CI実行結果、ACL読取り拒否の実機再現、任意のFS/provider、native closeの実障害、実ブラウザ表示/性能、配布JAR/新規clone/オフライン配布は未実施。Windowsのfsutil利用可否は今回のPCでの実測と配布先の保証を区別する。物理/論理破損の全バイト変異を網羅したとはしない。
+
+正式S00/READY/永続FAILED・利用管理記録・初回作成・一時DB公開・復旧/移行・業務画面は対象外。本番Webの起動/更新入口へ検証機能を接続していない。
+
+### B-13. 作業Cへの申し送り
+
+Lifecycle→DBロックを保持してDatabaseVerifierを呼び、VALIDだけからValidatedDatabaseを受け取る。信頼済みSQL/CSV参照資源は後続でJARから供給する。検証成功と利用管理記録/正式READYを別判定にし、Cだけで503を解除しない。JOURNAL_STATE/UNVERIFIABLEは保全停止し、rw/immutable等で回避しない。各接続/処理終了後にOSロックを逆順解放する。
+
+Web用GameService/JdbcUpdateTransactionは証明付き経路を使い、HTTP値や別パスで証明を流用しない。元ロック解放後は新しい検証が必要。UNKNOWN/recoveryRequiredの同一プロセス内解除を追加しない。業務更新を既存GameServiceの独自TXで外側からラップせず、STEP06～09の同一Connection抽出契約を維持する。
+
+### B-14. 完了判定
+
+**作業Bの実装とWindowsでの検証は完了。** 最終の残存不合格なし。
+
+| 完了条件 | 判定 |
+|---|---|
+| 正常version 1の検証 | 完了、空/人物/進行中/完了/履歴fixture成功 |
+| 不在・形式不正・未対応版拒否 | 完了、DB非生成/非変換 |
+| 必要な8テーブル・構造/制約 | 完了、PRAGMA/定義/独立変異で確認 |
+| 物理・参照整合性 | 完了、integrity_check/FK検査と補完走査 |
+| 固定48枚マスタ | 完了、全6属性・同総点の差を確認 |
+| 必要な保存データ論理整合性 | 完了、全試合/回戦・DDL由来検査・個人別検算 |
+| Phase1正常データ受入れ | 完了、人工配分/履歴を受入れ、既存8,004維持 |
+| 異常DBの非更新拒否 | 完了、本体/関連ファイル比較 |
+| 通常接続で空DBを作らない | 完了、ro/rw不在試験 |
+| 作業Aの共通ロック接続 | 完了、元ロック確認/終了後拒否 |
+| 後続への証明契約 | 完了、固定パス/識別子/元スコープ・証明付き両サービス |
+| 全既存回帰 | 完了、JUnit323/Phase1/Node/CLI成功 |
+| 実DB・実利用領域保護 | 完了、前後比較一致 |
+| 本番503維持 | 完了、Web基盤回帰成功 |
+
+Ubuntu/実CI・配布・実ブラウザ等の未実施を合格へ置き換えず、B-12の範囲と申し送りを維持する。P2-C41/45/46全体、S00/利用管理記録/正式復旧の合格、STEP05-3全体の完了とは判定しない。作業C以降には着手せず、本作業Bの範囲で終了する。

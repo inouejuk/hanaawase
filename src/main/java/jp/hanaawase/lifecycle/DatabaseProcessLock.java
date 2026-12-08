@@ -22,5 +22,8 @@ public final class DatabaseProcessLock implements AutoCloseable {
         }
     }
     public Path database() { return database; }
+    public void checkHeld() throws IOException {
+        if (!handle.isHeld()) throw new IOException("Database process lock is no longer held");
+    }
     @Override public void close() throws IOException { handle.close(); }
 }

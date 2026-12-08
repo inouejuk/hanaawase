@@ -26,6 +26,18 @@ public final class GameService {
         database.transaction(false, SqliteDatabase::loadMaster);
     }
 
+    public GameService(ValidatedDatabase validated) throws SQLException, IOException {
+        database = new SqliteDatabase(validated);
+        database.transaction(false, SqliteDatabase::loadMaster);
+    }
+
+    /** Whole-store traversal for startup validation, on the validator's read transaction. */
+    public static void verifyStoredData(Connection connection) throws SQLException {
+        for (long id : query(connection, "SELECT game_id FROM games ORDER BY game_id", row -> row.getLong(1))) {
+            summary(connection, id, null);
+        }
+    }
+
     public Player registerPlayer(String name) throws SQLException, IOException {
         String normalized = validName(name);
         return database.transaction(true, c -> player(c, insert(c, "INSERT INTO players(player_name) VALUES(?)", normalized)));
@@ -216,7 +228,7 @@ public final class GameService {
 
     private record Aggregate(long count, long total, Double average) { }
 
-    private Summary summary(Connection c, long gameId, Integer throughRound) throws SQLException {
+    private static Summary summary(Connection c, long gameId, Integer throughRound) throws SQLException {
         Game game = game(c, gameId);
         int through = throughRound == null ? game.totalRounds() : throughRound;
         if (through < 1 || through > game.totalRounds()) throw new IllegalArgumentException("Invalid summary range");
@@ -248,13 +260,13 @@ public final class GameService {
         return new Summary(game, through, rounds, standings, changes, winners);
     }
 
-    private record StoredScore(long playerId, int seatNo, int cardPoints, int yakuPoints, int roundScore) { }
+    private record StoredScore(long playerId, int seatNo, long cardPoints, long yakuPoints, long roundScore) { }
 
-    private RoundView round(Connection c, Game game, int roundNo) throws SQLException {
+    private static RoundView round(Connection c, Game game, int roundNo) throws SQLException {
         if (!roundNumbers(c, game.gameId()).contains(roundNo)) throw new IllegalArgumentException("Round does not exist");
         List<StoredScore> saved = query(c, "SELECT * FROM round_results WHERE game_id=? AND round_no=? ORDER BY seat_no",
-                r -> new StoredScore(r.getLong("player_id"), r.getInt("seat_no"), r.getInt("card_points"),
-                        r.getInt("yaku_points"), r.getInt("round_score")), game.gameId(), roundNo);
+                r -> new StoredScore(r.getLong("player_id"), r.getInt("seat_no"), r.getLong("card_points"),
+                        r.getLong("yaku_points"), r.getLong("round_score")), game.gameId(), roundNo);
         var input = new ArrayList<PlayerCards>();
         for (StoredScore row : saved) {
             input.add(new PlayerCards(row.playerId(), query(c, "SELECT card_id FROM captured_cards "

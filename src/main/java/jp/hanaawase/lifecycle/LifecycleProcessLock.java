@@ -12,4 +12,7 @@ public final class LifecycleProcessLock implements AutoCloseable {
         return new LifecycleProcessLock(ProcessFileLock.acquire(home.toRealPath().resolve(".hanaawase-lifecycle.lock")));
     }
     @Override public void close() throws IOException { handle.close(); }
+    public void checkHeld() throws IOException {
+        if (!handle.isHeld()) throw new IOException("Lifecycle process lock is no longer held");
+    }
 }
