@@ -15,9 +15,18 @@ import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Scope;
+import org.springframework.core.env.Environment;
+import jp.hanaawase.web.lifecycle.ApplicationLifecycle;
+import jp.hanaawase.web.lifecycle.DatabasePreparation;
+import org.springframework.beans.factory.ObjectProvider;
 
 @Configuration(proxyBeanMethods = false)
 public class WebConfig {
+    @Bean(initMethod = "start", destroyMethod = "close")
+    ApplicationLifecycle applicationLifecycle(Environment environment, ObjectProvider<DatabasePreparation.CreationAuthority> authority) {
+        return new ApplicationLifecycle(Path.of(System.getProperty("user.home")), environment.getProperty("hanaawase.database-path"), authority.getIfAvailable());
+    }
+
     @Bean
     Clock operationClock() {
         return Clock.systemUTC();

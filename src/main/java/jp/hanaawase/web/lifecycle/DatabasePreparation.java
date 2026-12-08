@@ -1,0 +1,130 @@
+package jp.hanaawase.web.lifecycle;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.sql.*;
+import java.util.UUID;
+import jp.hanaawase.lifecycle.*;
+import jp.hanaawase.persistence.*;
+
+/** Preparation only: no registry, READY, repair, retry, deletion, or business authorization. */
+public final class DatabasePreparation {
+    public enum Stage { PRECONDITIONS, AUTHORIZATION, TEMPORARY_FILE, INITIALIZATION, VALIDATION, PUBLICATION, PUBLISHED_VALIDATION, COMPLETE }
+    public enum Outcome { PREPARED, REFUSED, FAILED, PUBLICATION_UNCONFIRMED }
+    public record Request(UUID operationId, Path target, Path temporary, ApplicationLifecycle.BeforeCreation beforeCreation) { }
+    public record Result(Outcome outcome, Stage stage, Request request, boolean published,
+                         boolean connectionsClosed, DatabaseVerifier.Cause cause, ValidatedDatabase database) { }
+
+    /**
+     * Trusted STEP05-4 adapter, called under both locks before any temporary DB is created.
+     * Must recheck registry/path/request conditions and durably record INITIALIZING, or throw.
+     * beforeCreation is the lifecycle's pre-directory snapshot; null cannot prove a first use.
+     * No production implementation or configuration switch grants this authority in STEP05-3.
+     */
+    @FunctionalInterface public interface CreationAuthority { void authorizeAndRecordStart(Request request) throws Exception; }
+
+    // Narrow I/O seam for resource ownership and tests. Fault behavior exists only in test sources.
+    interface IO {
+        default void create(Path path) throws IOException { Files.createFile(path); }
+        default Connection connect(Path path) throws Exception { return ExistingDatabaseConnections.open(path, true); }
+        default void publish(Path source, Path target) throws IOException { DatabasePublisher.publish(source, target); }
+    }
+    private final DatabaseResources resources;
+    private final DatabaseVerifier verifier;
+    private final IO io;
+    public DatabasePreparation(DatabaseResources resources) throws SQLException { this(resources, new IO() { }); }
+    DatabasePreparation(DatabaseResources resources, IO io) throws SQLException {
+        this.resources = resources; this.verifier = resources.verifier(); this.io = io;
+    }
+
+    public Result create(LifecycleProcessLock lifecycle, DatabaseProcessLock lock, CreationAuthority authority) {
+        return create(lifecycle, lock, authority, UUID.randomUUID(), null);
+    }
+
+    Result create(LifecycleProcessLock lifecycle, DatabaseProcessLock lock, CreationAuthority authority, UUID operationId,
+                  ApplicationLifecycle.BeforeCreation beforeCreation) {
+        Path target = lock.database();
+        Request request = new Request(operationId, target,
+                target.resolveSibling("." + target.getFileName() + "." + operationId + ".initializing.db"), beforeCreation);
+        Stage stage = Stage.PRECONDITIONS;
+        boolean published = false, closed = true;
+        DatabaseProcessLock temporaryLock = null;
+        try {
+            lifecycle.checkHeld(); lock.checkHeld();
+            absent(target);
+            canonical(target);
+            if (authority == null) return result(Outcome.REFUSED, Stage.AUTHORIZATION, request, false, true, null);
+            stage = Stage.AUTHORIZATION;
+            authority.authorizeAndRecordStart(request);
+            lifecycle.checkHeld(); lock.checkHeld(); canonical(target); absent(target);
+            stage = Stage.TEMPORARY_FILE;
+            // CREATE_NEW, never reopen a previous failed preparation.
+            io.create(request.temporary());
+            temporaryLock = DatabaseProcessLock.acquire(request.temporary());
+            stage = Stage.INITIALIZATION;
+            Connection connection = null;
+            try {
+                connection = io.connect(request.temporary());
+                closed = false;
+                execute(connection, "BEGIN IMMEDIATE");
+                try {
+                    SqliteDatabase.executeProjectScript(connection, resources.masterSql());
+                    SqliteDatabase.executeProjectScript(connection, resources.gameSql());
+                    SqliteDatabase.loadMaster(connection);
+                    execute(connection, "COMMIT");
+                } catch (Exception | Error failure) {
+                    try { execute(connection, "ROLLBACK"); } catch (Exception rollback) { failure.addSuppressed(rollback); }
+                    throw failure;
+                }
+            } finally {
+                if (connection != null) { connection.close(); closed = true; }
+            }
+            stage = Stage.VALIDATION;
+            var verified = verifier.verify(lifecycle, temporaryLock);
+            if (verified.cause() == DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED) closed = false;
+            if (verified.verdict() != DatabaseVerifier.Verdict.VALID) {
+                return new Result(Outcome.FAILED, stage, request, false, closed, verified.cause(), null);
+            }
+            verified.database().close();
+            temporaryLock.close(); temporaryLock = null;
+            stage = Stage.PUBLICATION;
+            lifecycle.checkHeld(); lock.checkHeld(); canonical(target); absent(target);
+            io.publish(request.temporary(), target);
+            published = true;
+            stage = Stage.PUBLISHED_VALIDATION;
+            var fixed = verifier.verify(lifecycle, lock);
+            if (fixed.cause() == DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED) closed = false;
+            if (fixed.verdict() != DatabaseVerifier.Verdict.VALID) {
+                return new Result(Outcome.FAILED, stage, request, true, closed, fixed.cause(), null);
+            }
+            return new Result(Outcome.PREPARED, Stage.COMPLETE, request, true, true, DatabaseVerifier.Cause.NONE, fixed.database());
+        } catch (Exception failure) {
+            if (failure instanceof SQLException sql && "CONNECTION_CLEANUP_UNCONFIRMED".equals(sql.getSQLState())) closed = false;
+            return result(stage == Stage.PUBLICATION ? Outcome.PUBLICATION_UNCONFIRMED
+                    : stage == Stage.PRECONDITIONS || stage == Stage.AUTHORIZATION ? Outcome.REFUSED : Outcome.FAILED,
+                    stage, request, published, closed, null);
+        } finally {
+            // An unconfirmed connection close must never be followed by OS unlock.
+            if (temporaryLock != null && closed) {
+                try { temporaryLock.close(); } catch (IOException failure) { retain(temporaryLock); }
+            } else if (temporaryLock != null) retain(temporaryLock);
+        }
+    }
+
+    private static final java.util.Set<Object> RETAINED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static void retain(Object resource) { RETAINED.add(resource); }
+    private static Result result(Outcome outcome, Stage stage, Request request, boolean published, boolean closed, ValidatedDatabase database) {
+        return new Result(outcome, stage, request, published, closed, DatabaseVerifier.Cause.UNVERIFIABLE, database);
+    }
+    private static void canonical(Path target) throws IOException {
+        if (!DatabasePaths.database(target.toString()).equals(target)) throw new IOException("Database path changed");
+    }
+    private static void absent(Path target) throws IOException {
+        try { Files.readAttributes(target, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS); }
+        catch (NoSuchFileException absent) { return; }
+        throw new FileAlreadyExistsException("Database target already exists");
+    }
+    private static void execute(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement()) { statement.execute(sql); }
+    }
+}

@@ -11,3 +11,6 @@
 *.db-journal
 *.db-wal
 *.db-shm
+# Application runtime locks and unpublished initialization artifacts.
+*.db.lock
+*.initializing.db

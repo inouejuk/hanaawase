@@ -14,7 +14,8 @@ const tableNames = db => db.prepare(
 ).all().map(row => row.name);
 const rows = db => db.prepare('SELECT * FROM cards ORDER BY card_id').all();
 const equalData = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
-const migration = readFileSync(new URL('./migrations/001_add_game_tables.sql', import.meta.url), 'utf8');
+// The historical filename contains "migrations"; it is only used to build a fresh version 1 fixture.
+const gameSchemaSql = readFileSync(new URL('./migrations/001_add_game_tables.sql', import.meta.url), 'utf8');
 const masterSql = readFileSync(new URL('../hanafuda_cards.sql', import.meta.url), 'utf8');
 const testNames = [];
 
@@ -33,8 +34,8 @@ const actual = new DatabaseSync(fileURLToPath(new URL('./hanafuda_cards.db', imp
 try {
   db.exec(masterSql);
   const before = rows(db);
-  db.exec(migration);
-  check('migration preserves all 48 master rows', () => {
+  db.exec(gameSchemaSql);
+  check('fresh version 1 initialization preserves all 48 master rows', () => {
     equalData(rows(db), before);
     assert.equal(before.length, 48);
     assert.equal(before.reduce((sum, row) => sum + row.points, 0), 264);
@@ -48,9 +49,9 @@ try {
     assert.equal(fkCount, 8);
   });
 
-  check('reapplying migration is rejected and rolls back safely', () => {
+  check('reapplying initialization is rejected and rolls back safely', () => {
     try {
-      assert.throws(() => db.exec(migration), /CHECK constraint/);
+      assert.throws(() => db.exec(gameSchemaSql), /CHECK constraint/);
     } finally {
       db.exec('ROLLBACK');
     }

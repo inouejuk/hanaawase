@@ -297,3 +297,234 @@ Web用GameService/JdbcUpdateTransactionは証明付き経路を使い、HTTP値�
 | 本番503維持 | 完了、Web基盤回帰成功 |
 
 Ubuntu/実CI・配布・実ブラウザ等の未実施を合格へ置き換えず、B-12の範囲と申し送りを維持する。P2-C41/45/46全体、S00/利用管理記録/正式復旧の合格、STEP05-3全体の完了とは判定しない。作業C以降には着手せず、本作業Bの範囲で終了する。
+
+## 作業C：DB初回準備・Lifecycle接続・統合検証（2026-12-08）
+
+### C-1. 目的・範囲・参照
+
+作業Aの共通パス・両OSロック、作業Bの既存DB全検証・固定DB接続を再利用し、新規一時DBの準備・非置換公開と実Webの起動・終了へ接続した。本番の正式作成許可・利用管理記録・READY/永続FAILED・復旧は実装しない。本番WebはDB未準備・業務更新503を維持する。STEP05-4以降へ着手していない。
+
+参照：AGENTS.md、開発方針と採用ルール、phase1-requirements/functional-spec/guide、scoring-design、既存Phase1検証、phase2-requirements/screen-design/design/test-cases、db/DB設計.md、hanafuda_cards.sql、001_add_game_tables.sql、hanafuda_cards.csv、STEP05-1/2結果（D-10/D-11、R-3～5）、本書A/B、README、pom、build/run/development、既存CI、Main/GameService/SqliteDatabase/DatabaseVerifier/ValidatedDatabase、WebApplication/WebConfig/SecurityConfig/StartupController、JdbcUpdateTransaction/UpdateCoordinator等を照合した。
+
+### C-2. 開始状態・基準検証・環境
+
+main、HEAD `3e5045d9e3944ce5777f85cc83f7e4531384b92b`、開始時の作業ツリーはclean。利用者の変更破棄・プロセス停止なし。Windowsで実施（OSVersion表示はMicrosoft Windows NT 10.0.26300.0）、Temurin OpenJDK21.0.12.1、Spring Boot4.0.10、SQLite JDBC3.50.3.0、既存ローカルMaven、Node22.13.0、NTFS。新規依存・バージョン変更・Maven移設・PC全体の環境変更なし。
+
+作業前のoffline clean verify：323件、Failures0、Errors0、Skipped0、BUILD SUCCESS。build.ps1 -Verify：62＋7,778＋164＝8,004成功。前回B最終値との差異なし。証拠領域は `build/phase2-verification/step05-3-C/`（以下「C証拠領域」）、baseline-maven.log、baseline-phase1.log、protected-before.json。本書A/Bの追記前長さ39322 bytes・SHA-256 `7FD4AA5FB9BF240E4D2EEB367D473475EB879C5EEB55BD42647D237977E34906`を保存した。
+
+### C-3. 新規DB準備の契約・順序
+
+1. ApplicationLifecycleがLifecycleProcessLockを取得してから共通DatabasePathsで選択する。リポジトリDBを既定採用しない。
+2. user領域・対象DBの作成前存在状態を記憶し、必要な親ディレクトリ準備とDatabaseProcessLock取得後に対象・パスを再確認する。許可なしで未存在親を作る必要がない拒否経路はLifecycleだけ保持して停止する。
+3. 信頼できるCreationAuthorityにRequest（処理UUID・正式対象・一時パス・作成前snapshot）を渡す。正式判定・INITIALIZINGの永続保存成功後だけ正常復帰する契約。snapshot欠落を本当の初回と推定しない。正式アダプタはSTEP05-4の担当で、今回の本番には存在しない。作成フラグだけの許可・設定/HTTPの試験スイッチはない。
+4. 同一ディレクトリの `.<DB名>.<UUID>.initializing.db` をCREATE_NEWで作る。衝突したファイルを再利用しない。正式対象のロックに加え、今回の内部一時DBにもDB別ロックを取得する。
+5. mode=rwで存在する一時ファイルへ接続し、FK有効・timeout5000、BEGIN IMMEDIATE、既存2本のSQL、固定48枚・最終user_version=1、COMMIT、接続closeを実行する。SQL内のBEGIN/COMMITを共有パーサーで外側TXへまとめる。通常接続にrwcを導入していない。
+6. 作業BのDatabaseVerifierで一時DB全体を検証する。8表/全制約/版/物理/FK/固定全属性/保存論理の共通検査で、初期化が例外なく終わったことだけを合格にしない。
+7. 一時側の証明・接続・ロックを終了し、正式対象の両ロックを保持したまま対象不存在と正規化を再確認して非置換公開する。
+8. 正式対象を再検証し、固定ValidatedDatabaseと準備結果を返す。正式配置成功は利用許可成功を意味しない。成功記録とREADYはSTEP05-4へ残す。
+
+一時DB・副ファイル・ロックファイルを失敗時に自動削除しない。公開後の失敗でも正式DBを削除しない。自動再試行・別DB切替え・修復・version0変換なし。ResultはOutcome（PREPARED/REFUSED/FAILED/PUBLICATION_UNCONFIRMED）、Stage、処理ID/対象/一時、公開成功を観測したか、接続終了確認、検証原因を返す。PUBLICATION_UNCONFIRMEDのpublished=falseは対象不存在の証明ではない。
+
+### C-4. 公開APIの調査・利用者合意
+
+Java21 Files.moveのATOMIC_MOVEは既存対象の扱いが実装依存で、OpenJDK21 WindowsFileCopyのatomic分岐はMOVEFILE_REPLACE_EXISTINGを使う。ハードリンクDB非対応を維持し、利用者承認によりWindows既定JDK21 provider・同一ディレクトリ・NTFSだけ、オプションなしmove（MoveFileExのflags=0）を使用する。最終アプリ側確認後に対象が出現する専用fixtureで既存内容の保持と移動拒否を確認した。事前確認だけに依存しない。
+
+実機JDKにもjavap -c -pでWindowsFileCopyを確認し、atomicはiconst_1、通常同一volume分岐はiconst_0でMoveFileExを呼ぶことを照合した（jdk-publisher-bytecode.txt）。OpenJDKには異volumeのcopy分岐もあるため、今回の対応を実体が同一ディレクトリのNTFSへ限定してその分岐へ進む構成を許可しない。
+
+JavaDocの汎用move契約だけで全providerへ保証を広げず、対応条件外・UNCでは拒否する。ATOMIC_MOVE、REPLACE_EXISTING、上書きコピー、ハードリンクへのフォールバックなし。Linuxでの安全な公開は今回未対応。Linuxの既存DB検証/ロック用コードと区別する。電源断時の永続性・配布先全FSの保証まで実証したとはしない。
+
+調査資料：[Java21 Files.move](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...))、[OpenJDK21 WindowsFileCopy](https://github.com/openjdk/jdk21u/blob/master/src/java.base/windows/classes/sun/nio/fs/WindowsFileCopy.java)、[Microsoft MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)。新規Java/DLL依存・配布時ネットワーク取得は追加しない。STEP05-6で採用JDK/provider契約と配布実行環境を再確認する。
+
+### C-5. 既存DB・固定接続・終了
+
+既存DBは両ロック取得後、Bの読取り検証だけを行う。正常/破損/版0/将来版のいずれにも初回SQLを再実行しない。正常なら固定証明を保持するが、ApplicationLifecycleの状態はPREPARED_AWAITING_PERMISSIONであり正式READYではない。設定由来の1対象を固定し、HTTPにパス選択引数は設けない。
+
+withPreparedDatabaseは将来の正式ReadinessGuard通過後に使用するJava側の資源範囲である。中にUpdateCoordinator受付→SQLite TX→結果確定→draft反映→接続終了までを含める。GameService(ValidatedDatabase)・JdbcUpdateTransaction(control,ValidatedDatabase)が共通証明を使う。既存PathコンストラクタはCLI/既存テスト向け互換経路を維持し、本番Webの業務生成には接続していない。既存GameServiceの業務work抽出/同一TXのnextBaseSnapshotはSTEP06～09。
+
+終了通知で受付を止め、開始済み範囲の終了を待つ。受付カウンター内でDB/ファイルI/Oをせず、後続は既存UpdateCoordinatorのtryLockへ到達して即時拒否できる。ValidatedDatabaseが残存接続を追跡し、停止後は新規接続を拒否、全close確認後にDBロック→Lifecycleを解放する。処理が残る間のタイムアウト解放を設けない。close未確認ならCLOSE_UNCONFIRMEDで保持・停止し、プロセス終了時のOS解放に委ねる。Bの検証close未確認も専用原因を返してこの契約へ接続した。
+
+通常終了・例外終了・強制終了を区別し、残存ロックの存在を所有/正常/初回の証拠としない。再起動は新bootId・空draft/操作記録で、旧要求は拒否する。操作セッション終了とWeb終了を混同せず、recoveryRequiredの解除機能を追加していない。
+
+### C-6. S00と本番の利用範囲
+
+S00はローカルな準備結果を安全な日本語で示す。準備失敗を成功扱いせず、SQL/内部パス/スタックを画面へ渡さない。正式な6状態/永続FAILED/管理記録との照合/ReadinessGuard解禁条件は未実装。純粋GETはメモリ照会だけで初期化を再実行しない。通常業務GETはS00へ戻り、CSRF不正403・正当CSRF付き業務更新も503。既存のセッション・共通エラー・127.0.0.1制限は維持した。実Web HTTP試験を実ブラウザ目視確認とは扱わない。
+
+現段階のDB準備はBean初期化中に同期実行し、待受け開始後にS00を表示する。作成中のHTTP応答を今回の成功範囲へ含めない。正式INITIALIZING/VALIDATING中のS00照会・503応答（P2-C40-02）はSTEP05-4で起動順/非同期実行・終了連携と共に接続・検証する。
+
+### C-7. 変更ファイル・配置
+
+| ファイル | 追加/変更と理由 |
+|---|---|
+| web/lifecycle/ApplicationLifecycle.java | 新規。プロセス資源、初期状態snapshot、準備、固定DB利用範囲、終了待機 |
+| web/lifecycle/DatabasePreparation.java | 新規。信頼できる許可接続点、一時初期化/全検証/公開/結果。package-private I/O境界を使用し、障害を起こす実装はtestのみ |
+| web/lifecycle/DatabasePublisher.java | 新規。承認済みWindows範囲の非置換公開、未対応拒否 |
+| web/lifecycle/DatabaseResources.java | 新規。既存SQL/CSVのclasspath読込み、共通Verifier生成 |
+| persistence/ValidatedDatabase.java | 接続追跡・終了受付停止・close確認。元ロック/固定実体検査は維持 |
+| persistence/DatabaseVerifier.java | 検証時の接続終了未確認を区別して保全停止 |
+| persistence/SqliteDatabase.java | 既存SQL実行パーサーを初期化から共用可能にした。CLI initのCREATE_NEW/TX維持 |
+| io/CsvCardMasterReader.java | InputStream経路を同じCSVパーサーへ追加。別マスタ定義なし |
+| web/config/WebConfig.java | 起動/終了Bean接続。正式許可アダプタは未登録 |
+| web/controller/StartupController.java・templates/startup.html | 安全な準備結果表示。GET再実行なし、業務未解禁 |
+| pom.xml | 既存2SQL/CSVだけをdb-bootstrapへ無加工同梱。依存の追加/版変更なし |
+| .gitignore | DB隣のruntime lock・未公開initializing.dbを生成物として除外。既存ファイルの削除なし |
+| db/verify-schema.mjs | 設計14.6に従い旧migrationという検証名/変数を新規初期化へ整理。SQL・12期待値を維持 |
+| DatabasePreparationTest.java・WebLifecycleProcessTest.java・LifecycleUpdateTest.java | 新規。初期化/障害/実Web別JVM/更新共通制御との結合 |
+| phase2-design.md・phase2-test-cases.md・README.txt・本書 | 合意した公開範囲・接続契約・検証境界・記録/利用案内 |
+
+削除ファイルなし。DDL・固定CSV・Phase1計算・Main・Aのパス/両ロック・UpdateCoordinator/OperationStore/SecurityConfig・既存テスト期待値は変更していない。生成物はC証拠領域と従来のbuild/tmp・build/classes・build/step5等、Mavenはtarget。子JVM全てに専用home/tmp/sqlite.tmpdirを明示し、未知ファイルの削除・プロジェクト外の新規アプリ固有ファイル・環境全体の変更なし。
+
+### C-8. ケースと自動テストの追跡
+
+| 設計ケースID | 今回の基盤・主なクラス/メソッド | 今回の結果と後続境界 |
+|---|---|---|
+| P2-C40-01 | DatabasePreparationTest.authorizedCreationVerifiesAndPublishesOnlyOneDatabase / bundledResourcesAreIdenticalToAuthoritativeFiles / lifecyclePassesPreDirectorySnapshotToTrustedAuthorityAfterBothLocks | 初期化/全検証/非置換配置成功。正式初回判定・開始/成功記録・READYは05-4、配布オフラインは05-6 |
+| P2-C40-02 | independentFailuresPreserveFilesAndDoNotAutomaticallyRetry（12独立障害）、WebLifecycleProcessTest.actualWebS00AndValidCsrfStillRejectUpdatesAndDoNotExposeInternals | 不完全物の未公開、停止・503成功。正式INITIALIZING中の各HTTPは05-4 |
+| P2-C40-03 | WebLifecycleProcessTest.concurrentFirstPreparationIsRefusedBeforeTemporaryCreation | 許可接続点の同期中に別JVMが拒否、作成は先行だけ。正式管理記録付き競合は05-4 |
+| P2-C41-01/02 | lifecyclePreservesSavedDataAndDrainsBeforeUnlockAndInvalidatesEvidence、terminationReleasesLocksWithoutDeletingLockFilesAndRestartChangesBootId、BのDatabaseVerifierTest | 保存済み人物/試合/回戦/札/役/点保持・再検証成功。既存利用登録/READYは05-4、実画面は06～09 |
+| P2-C43-01/02 | productionDoesNotCreateMissingDatabaseOrUserAreaAndNeverGrantsReady、productionFlagsDoNotAuthorizeCreationButTrustedTestConfigurationExercisesRealLifecycle | 不在の無条件作成/別DB切替えなし。利用済み履歴の正式判定は05-4 |
+| P2-C44-01/02 | noAuthorityAndDeniedStartRecordNeverCreateTemporaryDatabase、anyExistingTargetIsNeverInitialized（正常/不正/0/2）、invalidPathAndPartialLockFailureHaveNoDatabaseEffects | 許可なし/既存/不正パス/ロック拒否を保全停止。設定と履歴の正式組合せは05-4 |
+| P2-C44-03 | lateTargetAndTemporaryNameCollisionPreserveUnknownFiles、publisherDoesNotReplaceTargetCreatedInsideFinalMoveWindow、independentFailures...beforePublish | 未知一時ファイル・遅着正式対象の非上書き成功。native API内部の競合時点はAPI/実装契約も照合 |
+| P2-C45-01・P2-C46-01 | anyExistingTargetIsNeverInitialized、B DatabaseVerifierTest全51件を維持 | 非対応/構造/物理/マスタ/保存不正を変更せず拒否。正式S00分類/記録は05-4 |
+| P2-C45-02/03・P2-C46-02 | Bの読取り全検証の拒否基盤を維持 | 復元/正式登録コマンドは未実装、受け入れ未合格。05-5で結合 |
+| P2-C47-01 | 作成許可未確認停止と初期snapshot契約 | 管理記録自体の欠落/破損/不明状態判定は05-4、全体未合格 |
+| P2-C47-02 | independentFailures...afterPublish | 公開後の再検証失敗でもDB保全。成功記録失敗と記録修復は05-4/05-5 |
+| P2-C47-03/04 | UUID・CREATE_NEW・失敗物保持の基盤 | 再試行/由来/ユーザーデータ不在/保全資料照合は05-5、未実施 |
+| P2-C47-05～08 | 共通ロック・固定DB全検証の基盤 | 復旧ID/履歴/原子的記録/冪等性の正式コマンドは05-5、未実施 |
+| P2-C47-09 | 保存DBの非再初期化・再検証 | 復旧通常起動/業務画面の全履歴照合は05-5・06～09・10、未実施 |
+| P2-C55-01 | actualWebBlocksEveryCliUpdateButAllowsReadonlyAndOtherDatabase | 実Web対9更新入口でDB接続前拒否、bytes/mtime/副ファイル不変、終了後新規要求成功 |
+| P2-C55-02 | cliFirstAndPathAliasRefuseActualWebWithoutDatabaseChanges、invalidPathAndPartialLockFailureHaveNoDatabaseEffects | CLI先行→実Web拒否・部分資源終了成功。復旧コマンドは05-5 |
+| P2-C55-03 | actualWebBlocksEveryCliUpdateButAllowsReadonlyAndOtherDatabase、concurrentFirstPreparationIsRefusedBeforeTemporaryCreation | 同home/異DBも実Web拒否。専用コマンド同士/両先行順は05-5 |
+| P2-C55-04 | LifecycleUpdateTest全5件、A ProcessLocksTest | Lifecycle→DB→Coordinator→SQLite。コミット再送/rollback/UNKNOWN/反映失敗停止成功。業務別workは06～09 |
+| P2-C56-01/02 | actualShutdownDrainsActiveConnectionBeforeAllowingOtherProcesses / failedConnectionCloseRetainsProcessLocksUntilProcessTermination / termination...（正常/例外/強制） | 終了順・close未確認保持・残存ファイル再取得成功。配布起動元は05-6 |
+| P2-C57-01 | cliFirstAndPathAliasRefuseActualWebWithoutDatabaseChanges、Aパス/実hardlink検証 | 表記差の迂回拒否を維持。実行OSはWindows、Linux実行未確認 |
+| P2-C57-02/03 | actualWebBlocksEveryCliUpdateButAllowsReadonlyAndOtherDatabase、A readonlyMissing... | 別DB更新/真の読取り許可、不在読取りでDB/lock生成なし |
+| P2-C58-01～03 | noAuthorityAndDeniedStartRecordNeverCreateTemporaryDatabase / invalidPathAndPartialLockFailureHaveNoDatabaseEffects / startupExceptionAndNonloopbackConfigurationReleaseAcquiredResources、Aロック失敗検証 | 失敗時DB非更新・部分取得解放成功。正式管理記録/永続FAILEDの非変更は05-4/05-5で再確認 |
+
+実装対応はAのDatabasePaths/LifecycleProcessLock/DatabaseProcessLock/Main、BのDatabaseVerifier/DatabaseSchema/ExistingDatabaseConnections/ValidatedDatabase/GameService、CのApplicationLifecycle/DatabasePreparation/DatabasePublisher/DatabaseResourcesと各Web接続。関連ケース本文への追加境界はID/既存期待値を維持して追記した。207設計ケース・76受け入れ条件の全体合格ではない。
+
+### C-9. 障害・別JVMの観測結果
+
+一時create、DDL途中、マスタ10枚目、user_version、commit前、commit適用後応答不明、rollback失敗、close応答不明、初期化後version不正、最終確認後の対象出現、公開I/O例外、公開後version不正を独立fixtureで注入した。正式/一時の存在・内容、公開済み/接続終了フラグ、接続/公開回数、rollback通過、delegate close、保持ロックを確認した。commit結果を推定して公開せず、一時DB/旧対象を保全する。
+
+実WebはSpringApplicationで起動し、起動完了後のstdout通知で親と同期。初回準備は開始接続点で停止し、終了中接続はCountDownLatch＋stdinで解放した。sleepの時間差だけに依存しない。正常・例外・強制終了、起動途中例外、loopback設定拒否、close失敗後のOSロック保持を検証した。強制終了はテスト自身の子Processだけに限定した。再起動時のbootId変更・空draftに加え、LifecycleUpdateTestで旧フォーム/トークン/操作照会の非復元を確認した。
+
+障害を起こすクラス、作成許可のテストBean、CSRF取得用試験Controller、Worker mainはsrc/testだけ。本番構成で試験URL404、配布JARに試験クラスを含まないことを確認した。I/O依存境界の存在を、本番障害スイッチ公開と混同しない。
+
+### C-10. 回帰の最終結果
+
+| 検証 | 結果・証拠 |
+|---|---|
+| 最終offline Maven clean verify | **Tests run 365、Failures0、Errors0、Skipped0、BUILD SUCCESS**。final2-maven.log、final-tests.json、target/surefire-reports |
+| Phase1 build.ps1 -Verify | **62＋7,778＋164＝8,004成功、exit0**。final-phase1.log。JUnitブリッジ3件の内部項目をJUnit件数へ二重加算しない |
+| Nodeデータ | 48枚/12月/種別/264点・CSV/SQL/SQLite一致、正常4、不正12、役41成功。final-node-data.log、node-exits.txt |
+| Node DB構造 | 12成功、exit0。名称整理後final2-node-schema.log。実DBは読取り、変異はメモリDBのみ |
+| Phase1 CLI | run.ps1 -Developmentで専用wrapper.db init/players両exit0・空配列。final-cli-*.log/exits.txt。Java直接入口の9更新拒否は実Web子JVMでも成功 |
+| STEP05-1 | WebFoundationTest10/WebConfigTest1成功。実HTTPのCSRF/セッション/S00/503/共通エラー、loopback制限を維持 |
+| STEP05-2 A～D | 従来258件を維持。所有・期限・NEW/EDIT・token/revision/世代・OperationStore・UNKNOWN/recoveryRequired・結果/反映・照会成功 |
+| STEP05-3 A/B/C | A10とB55増分を維持。C追加42（準備26＋実Web11＋更新結合5）。本番未準備保護も成功 |
+
+| テストクラス | Tests | Failures | Errors | Skipped |
+|---|---:|---:|---:|---:|
+| jp.hanaawase.web.application.DatabaseUpdateMvcTest | 4 | 0 | 0 | 0 |
+| jp.hanaawase.web.application.DatabaseUpdateTest | 55 | 0 | 0 | 0 |
+| jp.hanaawase.web.application.LifecycleUpdateTest | 5 | 0 | 0 | 0 |
+| jp.hanaawase.web.application.RoundDraftServiceTest | 48 | 0 | 0 | 0 |
+| jp.hanaawase.web.application.UpdateCoordinatorTest | 31 | 0 | 0 | 0 |
+| jp.hanaawase.web.application.ValidatedDatabaseUpdateTest | 1 | 0 | 0 | 0 |
+| jp.hanaawase.web.config.WebConfigTest | 1 | 0 | 0 | 0 |
+| jp.hanaawase.web.InputTokenHttpTest | 1 | 0 | 0 | 0 |
+| jp.hanaawase.web.lifecycle.DatabasePreparationTest | 26 | 0 | 0 | 0 |
+| jp.hanaawase.web.lifecycle.DatabaseVerifierTest | 51 | 0 | 0 | 0 |
+| jp.hanaawase.web.lifecycle.ExistingDatabaseConnectionsTest | 2 | 0 | 0 | 0 |
+| jp.hanaawase.web.lifecycle.ProcessLocksTest | 10 | 0 | 0 | 0 |
+| jp.hanaawase.web.lifecycle.WebLifecycleProcessTest | 11 | 0 | 0 | 0 |
+| jp.hanaawase.web.OperationSessionHttpTest | 1 | 0 | 0 | 0 |
+| jp.hanaawase.web.Phase1CandidateExchangeTest | 102 | 0 | 0 | 0 |
+| jp.hanaawase.web.Phase1ConnectionTest | 3 | 0 | 0 | 0 |
+| jp.hanaawase.web.Phase1RegressionTest | 3 | 0 | 0 | 0 |
+| jp.hanaawase.web.WebFoundationTest | 10 | 0 | 0 | 0 |
+
+途中記録：compile1成功、preparation1は25件成功、process1は10件成功。update1の新規テストでConnectionsのIOExceptionをラップし忘れたコンパイル失敗、update2で既存のUNKNOWN/反映失敗が「例外＋手動照会」の契約である点を誤ったErrors2を記録した。新規テストを既存契約どおりに修正し、update3は5件成功。旧テストや本番期待値の緩和はない。final-mavenは追加snapshot/初回同期/保存済みfixture補強前の363件成功として残し、最終は全ソースを再コンパイルしたfinal2-mavenを採用する。Nodeのexperimental警告・既存CLIのSLF4J警告は終了コードの失敗と区別する。
+
+結果追記用の生成PowerShellヘルパーで、UTF-8 BOMなしの日本語をWindows PowerShellが誤解釈して構文エラーとなった。本文追記前に停止しており、生成ヘルパーをUTF-8 BOM付きへ変更して再実行した（finish1-error.txt）。アプリコードやテスト結果の不合格ではない。
+
+### C-11. 実データ・関連領域の保護
+
+protected-before/after.jsonは完全一致、protection-comparison.txtはMATCH。
+
+実DB SHA-256は前後とも `A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE`、102400 bytes、更新UTC `2026-11-26T07:29:41.1323964Z`。journal/WAL/SHM/実DB.lockは前後不存在。2SQL・固定CSVのSHA/サイズ/更新日時も不変。実利用 `C:\Users\academia\.hanaawase` と `.hanaawase-lifecycle.lock` は前後不存在で、新規作成なし。不存在をhash未取得と混同していない。保護対象はprotected-before/after.json、比較はprotection-comparison.txt。本書A/Bの先頭39322 bytesもSHA一致（results-AB-comparison.txt）。実DBの更新・hardlink作成・初期化・復元試験なし。
+
+### C-12. 横断ソースレビュー・Git/CI・問題点
+
+パス選択/リンク同一性はAの共通関数、検証はBの共通Verifier、DDL/CSVは既存固定資源を共用。CLI9更新はJava入口でDBロック、7読取りはmode=ro、WebはLifecycle→DBを起動から終了まで保持する。初期化は正式対象の両ロック下、通常更新はさらにCoordinator→SQLite。HTTPからの任意パス/新規作成入口はなく、現行本番業務POSTは全て503。起動に不要なCoordinatorを取得しない。既存DB上書き・失敗物削除・自動修復/移行/フォールバック・recoveryRequired解除・仮READYは見つからない。
+
+未実装の業務入口は06～09で固定証明＋正式利用許可＋withPreparedDatabase＋既存Coordinatorへ接続する。GameServiceの自己TXを外側でラップして観測済みと見なすことは引き続き禁止。既存Pathコンストラクタを新Web更新へ無条件採用しない。起動管理の準備結果だけでは業務サービス生成・更新許可を成立させない。
+
+git diff --check成功、既存のLF→CRLF予告のみ。生成物/ローカルMaven/cacheの除外を維持し、DB隣のlockと未公開initializing.dbも除外した。新規7ソース/テストは除外されず未追跡の作業ツリーへ残した。commit/push/reset/clean等は行っていない（Maven cleanのみ利用者指定で実施）。GitHub Actionsは既存Ubuntu Java21/Maven verify/Phase1の設定を読み、変更していない。CI実行結果・Ubuntu実行は未確認。ネットワークCI基盤を先行変更していない。
+
+| 優先度 | 残件・対応 |
+|---|---|
+| P0/P1 | 実施したWindows基盤範囲に残存不合格なし |
+| P2 | Ubuntu/Linux実行・配布先JDK/OSコマンド・任意FSは未確認。Linux新規公開は承認済み未対応で拒否。正式な対応拡張は別途設計・承認して行い、今回の範囲を越えて対応済みにしない |
+| P2 | native close/OS資源解放失敗、ACL拒否、電源断の実障害は未実測。専用proxy/I/O障害と実子JVM強制終了の範囲を区別。配布/実機で05-6・10が再確認 |
+| P3 | 既存CSRF文書位置、GameService業務TX抽出・baseSnapshot、画面導線等の旧D-10/R-4残件は各担当工程を維持。今回のDB起動で解決済みにしない |
+
+実ブラウザ目視/モバイル実機/実戦、正式管理記録・復旧コマンド・READY・配布オフライン/新規cloneは未実施。native API内の正確な競合位置への介入や全故障/全ファイルシステムの網羅はしていない。
+
+### C-13. 後続工程への引継ぎ・解決条件
+
+| 担当 | 今回の接続点と残る責務 | 解決条件 |
+|---|---|---|
+| STEP05-4 | Lifecycle後の領域作成前snapshot＋共通パス選択へ管理記録を供給。両ロック後に履歴・対象・設定を最終照合 | 初回/利用済み/消失/不正/不明を区別し、ロック用作成領域を初回喪失と誤認しない |
+| STEP05-4 | CreationAuthorityとRequest（opId/target/temp/snapshot） | 正式許可＋INITIALIZING保存成功後だけ戻る。snapshot未供給や記録不明を許可しない。開始記録失敗ならDB作成0 |
+| STEP05-4 | Preparation.Result（工程/公開観測/close確認/原因/固定証明） | 成功記録後だけ正式利用許可。公開後記録失敗はDBを保持し停止。失敗記録/記録自体の保存失敗も安全停止 |
+| STEP05-4 | S00/ReadinessGuard、異常終了・FAILED永続化 | 準備成功とREADYを区別し、通常業務の読取り/表示準備/更新へ正式ガードを接続。ロック取得失敗時に永続FAILEDを勝手に書かない |
+| STEP05-5 | 保全した一時/正式/副ファイル/処理ID、共通両ロック・B全検証 | バックアップ/別未使用先への復元/正式再試行/記録修復/専用コマンドを実装検証し、履歴・元DBを保持。異常一時DBを通常起動で削除/再利用しない |
+| STEP05-5 | 公開成否不明/公開後失敗/未確認close | プロセス・接続終了後に実ファイルと記録を照合して明示的に復旧。ロック再取得だけで正常認定しない。version0移行は追加しない |
+| STEP05-6 | 同梱3資源・Windows限定publisher・fsutil・既存CI・起動終了 | 正式Wrapper/JAR/依存資源/オフライン/CI/配布JDK/OSコマンド/終了手順を確認。Linux公開を既に対応済みとしない |
+| STEP06～09 | 固定ValidatedDatabase、GameService/Transaction生成契約、withPreparedDatabase | 正式許可後、全業務更新をCoordinatorへ接続。同一Connectionで業務比較/SQL/nextBaseSnapshot、commit後の結果/draft反映と受付終了まで保護 |
+| STEP10 | 207ケース・実機/実戦・復旧後履歴 | 76条件の全体受け入れを完成。今回の基盤試験と別に判定 |
+
+旧STEP05-1の未準備保護、STEP05-2 D-11の両ロック・CLI・取得/解放契約とR-4の05-3担当は今回のWindows基盤で接続した。旧D-10の業務TX/Mapper/入力/結果ID/照会先・実機/CIは後続へ残る。A/Bの申し送りのうち初回準備・実Lifecycle・固定接続・close順は今回解決、正式許可/記録/READY/復旧/配布は上表に担当・解決条件を維持した。
+
+### C-14. 利用者が確認する安全な手順
+
+プロジェクトルートのPowerShellで実行する。以下はbuild配下の専用home/tmp/DBだけを使う。起動中の自分の検証サーバーは起動元でCtrl+Cにより終了し、終了ログとプロセス終了を確認してからMaven cleanを行う。他の利用者プロセスを停止しない。
+
+```powershell
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' clean verify
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
+```
+
+専用起動例（実行のたびに新しい領域）。DB不存在による無条件作成がないことを確認できる。保存データを持つ専用fixtureと実Webの全競合は上記Mavenテストが自動で行う。
+
+```powershell
+$verificationRoot = Join-Path (Get-Location).Path ('build/phase2-verification/manual-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path "$verificationRoot/home","$verificationRoot/tmp","$verificationRoot/tomcat" | Out-Null
+& java "-Duser.home=$verificationRoot/home" "-Djava.io.tmpdir=$verificationRoot/tmp" "-Dorg.sqlite.tmpdir=$verificationRoot/tmp" `
+  -jar .\target\hanaawase-1.0.0.jar "--hanaawase.database-path=$verificationRoot/not-created.db" `
+  "--server.tomcat.basedir=$verificationRoot/tomcat" --server.address=127.0.0.1 --server.port=18080
+# 起動元でCtrl+C。ブラウザを閉じるだけでは停止しない。
+```
+
+ブラウザまたは別PowerShellの `Invoke-WebRequest http://127.0.0.1:18080/startup` でS00を確認する。正常な利用許可は未実装の案内が期待結果。DBは作らず、専用homeのLifecycleロックと専用DB隣のlockは生成/残存し得る。残存lockを削除して競合を回避しない。標準ポート8080や上記18080が利用中なら、先行プロセスを無断停止せず自分の検証用ポートを変更する。
+
+`-Duser.home`なしの通常java -jarや従来run-web-dev.ps1は実利用homeの固定ロック等を作成する可能性がある。上記の隔離起動を検証用に使い、実DB/実homeで初期化や異常注入を行わない。専用fixtureの作成・更新を試す場合も、Mavenのtest専用Authority/Workerに任せ、本番の作成許可スイッチを探したり追加したりしない。
+
+### C-15. 作業Cの判定
+
+承認されたWindows JDK21/NTFSの基盤範囲で完了。初回準備・非置換公開・既存DB保持・実Web Lifecycle・終了/異常停止・共通更新制御との統合・回帰・保護対象非変更を確認した。Linux公開、正式利用管理記録・READY・復旧・配布/実機受け入れは完了範囲に含めない。
+
+## STEP05-3総合判定
+
+| 完了条件のまとまり | 判定 |
+|---|---|
+| A：パス/リンク同一性・Lifecycle/DBロック・全CLI更新・別JVM排他 | Windowsで完了、既存テスト維持 |
+| B：version1/8表/全制約/物理/FK/固定48枚/保存論理・非更新拒否・安全な固定接続 | 完了、A/B全回帰維持 |
+| C：作成許可接続契約・一時初期化/全検証・非置換公開・既存DB非再初期化 | 承認済みWindows範囲で完了。正式許可は05-4 |
+| C：実Web起動/終了・処理/接続終了後の解放・正常/例外/強制・共通更新基盤 | 基盤完了。正式異常終了判定は05-4 |
+| 回帰・実DB/実利用領域保護・本番503 | 完了、上記証拠参照 |
+| 05-4/05-5以降の責務と接続点 | 明示済み、先行実装なし |
+| Ubuntu実行・Linux新規公開・配布/実機/207ケース全体 | 未確認または未対応。全体合格とはしない |
+
+**STEP05-3は承認済みWindows対応範囲の基盤として完了。STEP05-4へ着手可能。** 次工程ではC-13の正式管理記録・許可・FAILED/S00/ReadinessGuardを完成させること。本番業務更新は今回解禁していない。STEP05-4には着手せず、本記録と検証結果の報告でSTEP05-3を終了する。

@@ -1029,6 +1029,18 @@ java -jar target/hanaawase-1.0.0.jar --hanaawase.recovery-action=repair-registry
 
 本節は第12.2章の作成前確認と両OSロック取得後の再確認により12.2.1の作成許可を最終判定した場合、または第12.2.2章でデータ不在を検証した明示的初期化再試行の場合だけ実行する。両OSロックを保持し、DB不存在だけで呼び出さない。初期化直前や公開直前に対象DBが見つかれば上書きせず停止する。
 
+STEP05-3-Cの接続契約：`ApplicationLifecycle`はLifecycle取得後にパスを選び、領域作成前の存在状態を記憶する。DB別ロック後に再確認し、既存DBは`DatabaseVerifier`だけで検証する。正式な利用管理記録・READYはSTEP05-4とし、作成許可を確認できない本番経路では作成しない。未存在の親を作る必要すらない拒否経路では、固定Lifecycleロックだけを保持して停止できる。`create-database=true`だけでは許可を成立させない。
+
+`DatabasePreparation.CreationAuthority.authorizeAndRecordStart`は信頼できるJava側の接続点とし、両ロック下で対象・設定・履歴を再照合し、処理ID・一時パスを含むINITIALIZINGの永続保存に成功した場合だけ正常復帰する。Requestには領域作成前の存在状態も渡す。snapshot未供給の直接呼出しを本当の初回の証拠とせず、STEP05-4の正式アダプタで拒否する。STEP05-3には本番の許可実装・仮READY・HTTP/設定による試験許可を設けない。処理結果の工程・公開済みフラグ・close確認・原因をSTEP05-4へ返し、成功記録後の正式許可と、失敗記録・記録自体の失敗時停止を同工程で接続する。
+
+一時DB名は正式対象と同じディレクトリの`.<DB名>.<UUID>.initializing.db`とする。CREATE_NEWで衝突を拒否し、対象DBロックを保持したまま内部一時DBにもDB別ロックを取得する。両SQLの同一トランザクションを終了し、接続close確認後に作業Bの全検証を実行する。一時DBのロックは公開前に解放するが、正式対象の両OSロックは保持する。失敗物・一時DB用ロックの残存は自動削除しない。
+
+**上書きしない公開の対応範囲（2026-12-08利用者承認）**：Javaの`Files.move(..., ATOMIC_MOVE)`は既存対象の扱いが実装依存であり、OpenJDK 21 Windows providerでは置換を使用するため採用しない。Windows既定JDK 21 provider・同一ディレクトリ・NTFSで、オプションなしの`Files.move`が`MoveFileEx(flags=0)`へ接続する契約を使用する。事前確認後の対象出現も移動側で拒否し、REPLACE_EXISTING・COPY_ALLOWED・上書きコピー等へのフォールバックをしない。ハードリンク公開も使用しない。保証できないOS/provider/FSでは公開を拒否する。Linuxの安全な公開方法は今回未対応とし、既存DB検証・ロックのLinux経路とは区別する。公開例外時は配置成否不明として保全し、対象が存在しても削除して巻き戻さない。電源断に対するディレクトリエントリの永続性保証とは区別する。
+
+資料：[Java 21 Files.move](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...))、[OpenJDK 21 WindowsFileCopy](https://github.com/openjdk/jdk21u/blob/master/src/java.base/windows/classes/sun/nio/fs/WindowsFileCopy.java)、[Microsoft MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)。対応JDK/providerの変更時には実装契約を再確認する。
+
+終了契約：Springの終了通知で新規の準備済みDB利用受付を止め、Webのgraceful shutdownと共に処理を終了する。将来の業務入口は正式利用許可を別途検証し、`withPreparedDatabase`の中にUpdateCoordinator受付から結果確定・draft反映までを含める。処理数が0になるまで待ち、`ValidatedDatabase`が管理する残存接続をcloseしてからDB別ロック→Lifecycleロックの順に解放する。close未確認ならロックを保持し、プロセス終了時のOS解放に委ねる。準備成功・操作セッション終了・プロセス終了を混同せず、recoveryRequiredを解除しない。
+
 1. 利用管理記録へ作成先と処理ID・`INITIALIZING`を記録できたことを確認する。対象ディレクトリの書込み可能性と正式DBパスの不存在を再確認し、同じディレクトリに今回の処理専用の一時DBを`CREATE_NEW`相当で作成する。既存ファイルを切り詰めたり、正式DBを先に空ファイルで置き換えたりしない。
 2. JAR内に同梱した`hanafuda_cards.sql`相当の札マスタSQLと`db/migrations/001_add_game_tables.sql`を、既存の初期化処理と同じく1つのトランザクションで適用する。スクリプト内のBEGIN／COMMITを重ねて実行せず、外側の処理で一括管理する。
 

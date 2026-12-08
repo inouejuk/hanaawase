@@ -15,7 +15,17 @@ public final class CsvCardMasterReader {
     private CsvCardMasterReader() { }
 
     public static CardMaster read(Path path) throws IOException {
-        List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+        return readLines(Files.readAllLines(path, StandardCharsets.UTF_8));
+    }
+
+    /** Classpath input for packaged initialization, using the same master parser. */
+    public static CardMaster read(java.io.InputStream input) throws IOException {
+        try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(input, StandardCharsets.UTF_8))) {
+            return readLines(reader.lines().toList());
+        }
+    }
+
+    private static CardMaster readLines(List<String> lines) {
         if (lines.isEmpty() || !lines.getFirst().replaceFirst("^\uFEFF", "")
                 .equals("card_id,month,name,card_type,points,image_path")) {
             throw new IllegalArgumentException("Unexpected card master CSV header");

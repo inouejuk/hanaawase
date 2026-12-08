@@ -15,7 +15,7 @@ public final class DatabaseVerifier {
     public enum Cause {
         NONE, LOCK_REQUIRED, INVALID_PATH, MISSING, INVALID_FORMAT, ACCESS_UNAVAILABLE,
         VERSION_MISMATCH, SCHEMA_MISMATCH, CORRUPTION, FOREIGN_KEY_VIOLATION,
-        MASTER_MISMATCH, LOGICAL_INCONSISTENCY, TEMPORARY_ACCESS, JOURNAL_STATE, UNVERIFIABLE
+        MASTER_MISMATCH, LOGICAL_INCONSISTENCY, TEMPORARY_ACCESS, JOURNAL_STATE, CONNECTION_CLEANUP_UNCONFIRMED, UNVERIFIABLE
     }
     public record Result(Verdict verdict, Cause cause, ValidatedDatabase database) { }
     private final DatabaseSchema schema;
@@ -28,6 +28,7 @@ public final class DatabaseVerifier {
 
     public Result verify(LifecycleProcessLock lifecycle, DatabaseProcessLock database) {
         Cause stage = Cause.LOCK_REQUIRED;
+        ValidatedDatabase evidence = null;
         try {
             Objects.requireNonNull(lifecycle).checkHeld(); Objects.requireNonNull(database).checkHeld();
             stage = Cause.INVALID_PATH;
@@ -53,7 +54,7 @@ public final class DatabaseVerifier {
                 } catch (NoSuchFileException absent) { /* Absence differs from inaccessible state. */ }
             }
             stage = Cause.ACCESS_UNAVAILABLE;
-            var evidence = new ValidatedDatabase(lifecycle, database, DatabasePaths.fileIdentity(path));
+            evidence = new ValidatedDatabase(lifecycle, database, DatabasePaths.fileIdentity(path));
             // Connection is closed before evidence is returned; all checks share one read snapshot.
             try (var connection = evidence.open(false)) {
                 execute(connection, "BEGIN");
@@ -92,6 +93,11 @@ public final class DatabaseVerifier {
         } catch (AccessDeniedException denied) {
             return bad(Verdict.UNVERIFIABLE, Cause.ACCESS_UNAVAILABLE);
         } catch (SQLException sql) {
+            if ((evidence != null && evidence.hasOpenConnections())
+                    || "CONNECTION_CLEANUP_UNCONFIRMED".equals(sql.getSQLState())) {
+                if (evidence != null) RETAINED.add(evidence);
+                return bad(Verdict.UNVERIFIABLE, Cause.CONNECTION_CLEANUP_UNCONFIRMED);
+            }
             if ("SCHEMA_UNVERIFIABLE".equals(sql.getSQLState())) return bad(Verdict.UNVERIFIABLE, Cause.SCHEMA_MISMATCH);
             int code = sql.getErrorCode() & 255;
             return bad(code == 11 || code == 26 ? Verdict.INVALID : Verdict.UNVERIFIABLE,
@@ -103,6 +109,8 @@ public final class DatabaseVerifier {
             return bad(Verdict.UNVERIFIABLE, stage);
         }
     }
+
+    private static final java.util.Set<ValidatedDatabase> RETAINED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private static Result bad(Verdict verdict, Cause cause) { return new Result(verdict, cause, null); }
     static void execute(Connection connection, String sql) throws SQLException {

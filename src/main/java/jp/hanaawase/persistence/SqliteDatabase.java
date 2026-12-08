@@ -44,7 +44,8 @@ public final class SqliteDatabase {
         return database;
     }
 
-    private static void executeProjectScript(Connection connection, String script) throws SQLException {
+    /** Trusted bundled initialization scripts only; the caller owns the transaction. */
+    public static void executeProjectScript(Connection connection, String script) throws SQLException {
         // The two repository DDL scripts have no quoted semicolons. Not a general SQL script parser.
         for (String part : script.replaceAll("(?m)^\\s*--[^\\r\\n]*", "").split(";")) {
             String sql = part.strip();

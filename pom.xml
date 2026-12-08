@@ -21,7 +21,14 @@
     <dependency><groupId>org.xerial</groupId><artifactId>sqlite-jdbc</artifactId><version>3.50.3.0</version></dependency>
     <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.21.4</version></dependency>
   </dependencies>
-  <build><plugins>
+  <build>
+    <resources>
+      <resource><directory>src/main/resources</directory></resource>
+      <resource><directory>${project.basedir}</directory><targetPath>db-bootstrap</targetPath><filtering>false</filtering>
+        <includes><include>hanafuda_cards.sql</include><include>hanafuda_cards.csv</include><include>db/migrations/001_add_game_tables.sql</include></includes>
+      </resource>
+    </resources>
+    <plugins>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-resources-plugin</artifactId>
       <executions><execution><id>prepare-test-temporary-directory</id><phase>generate-test-resources</phase><goals><goal>copy-resources</goal></goals>
