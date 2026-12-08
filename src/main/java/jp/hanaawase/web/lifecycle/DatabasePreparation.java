@@ -13,7 +13,12 @@ public final class DatabasePreparation {
     public enum Outcome { PREPARED, REFUSED, FAILED, PUBLICATION_UNCONFIRMED }
     public record Request(UUID operationId, Path target, Path temporary, ApplicationLifecycle.BeforeCreation beforeCreation) { }
     public record Result(Outcome outcome, Stage stage, Request request, boolean published,
-                         boolean connectionsClosed, DatabaseVerifier.Cause cause, ValidatedDatabase database) { }
+                         boolean connectionsClosed, DatabaseVerifier.Cause cause, ValidatedDatabase database, Throwable failure) {
+        public Result(Outcome outcome, Stage stage, Request request, boolean published, boolean connectionsClosed,
+                      DatabaseVerifier.Cause cause, ValidatedDatabase database) {
+            this(outcome, stage, request, published, connectionsClosed, cause, database, null);
+        }
+    }
 
     /**
      * Trusted STEP05-4 adapter, called under both locks before any temporary DB is created.
@@ -63,6 +68,7 @@ public final class DatabasePreparation {
             temporaryLock = DatabaseProcessLock.acquire(request.temporary());
             stage = Stage.INITIALIZATION;
             Connection connection = null;
+            Throwable primary = null;
             try {
                 connection = io.connect(request.temporary());
                 closed = false;
@@ -73,17 +79,25 @@ public final class DatabasePreparation {
                     SqliteDatabase.loadMaster(connection);
                     execute(connection, "COMMIT");
                 } catch (Exception | Error failure) {
-                    try { execute(connection, "ROLLBACK"); } catch (Exception rollback) { failure.addSuppressed(rollback); }
+                    try { execute(connection, "ROLLBACK"); } catch (Exception | Error rollback) { failure.addSuppressed(rollback); }
                     throw failure;
                 }
-            } finally {
-                if (connection != null) { connection.close(); closed = true; }
+            } catch (Exception | Error failure) { primary = failure; throw failure; }
+            finally {
+                if (connection != null) {
+                    try { ExistingDatabaseConnections.closeConfirmed(connection); closed = true; }
+                    catch (SQLException close) {
+                        retain(connection); retain(close);
+                        if (primary != null) primary.addSuppressed(close); else throw close;
+                    }
+                }
             }
             stage = Stage.VALIDATION;
             var verified = verifier.verify(lifecycle, temporaryLock);
             if (verified.cause() == DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED) closed = false;
             if (verified.verdict() != DatabaseVerifier.Verdict.VALID) {
-                return new Result(Outcome.FAILED, stage, request, false, closed, verified.cause(), null);
+                if (!closed) retain(verified);
+                return new Result(Outcome.FAILED, stage, request, false, closed, verified.cause(), null, verified.failure());
             }
             verified.database().close();
             temporaryLock.close(); temporaryLock = null;
@@ -95,14 +109,16 @@ public final class DatabasePreparation {
             var fixed = verifier.verify(lifecycle, lock);
             if (fixed.cause() == DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED) closed = false;
             if (fixed.verdict() != DatabaseVerifier.Verdict.VALID) {
-                return new Result(Outcome.FAILED, stage, request, true, closed, fixed.cause(), null);
+                if (!closed) retain(fixed);
+                return new Result(Outcome.FAILED, stage, request, true, closed, fixed.cause(), null, fixed.failure());
             }
             return new Result(Outcome.PREPARED, Stage.COMPLETE, request, true, true, DatabaseVerifier.Cause.NONE, fixed.database());
-        } catch (Exception failure) {
-            if (failure instanceof SQLException sql && "CONNECTION_CLEANUP_UNCONFIRMED".equals(sql.getSQLState())) closed = false;
-            return result(stage == Stage.PUBLICATION ? Outcome.PUBLICATION_UNCONFIRMED
+        } catch (Exception | Error failure) {
+            if (ExistingDatabaseConnections.cleanupUnconfirmed(failure)) closed = false;
+            if (!closed) retain(failure);
+            return new Result(stage == Stage.PUBLICATION ? Outcome.PUBLICATION_UNCONFIRMED
                     : stage == Stage.PRECONDITIONS || stage == Stage.AUTHORIZATION ? Outcome.REFUSED : Outcome.FAILED,
-                    stage, request, published, closed, null);
+                    stage, request, published, closed, closed ? DatabaseVerifier.Cause.UNVERIFIABLE : DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED, null, failure);
         } finally {
             // An unconfirmed connection close must never be followed by OS unlock.
             if (temporaryLock != null && closed) {

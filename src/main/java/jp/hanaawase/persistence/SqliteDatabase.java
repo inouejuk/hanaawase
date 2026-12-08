@@ -67,7 +67,7 @@ public final class SqliteDatabase {
                 return result;
             } catch (SQLException | IOException | RuntimeException | Error failure) {
                 try (Statement statement = connection.createStatement()) { statement.execute("ROLLBACK"); }
-                catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                catch (SQLException | RuntimeException | Error rollback) { failure.addSuppressed(rollback); }
                 throw failure;
             }
         }

@@ -182,6 +182,54 @@ class DatabaseVerifierTest {
         rejected(path,Cause.SCHEMA_MISMATCH);
     }
 
+    @ParameterizedTest @ValueSource(strings={"quotedNumber","stringNumber","operator","literalCase","literalSpace","defaultString","defaultQuoted","identifierLiteral","quotedFunction","parentheses","foreignKey"})
+    void s53r02TokenMeaningMustBePreserved(String mutation) throws Exception {
+        Path path=Files.copy(empty,root.resolve("token-meaning.db"));
+        switch (mutation) {
+            case "quotedNumber" -> definition(path,"players",s->s.replace("BETWEEN 1 AND 255","BETWEEN \"1\" AND 255"));
+            case "stringNumber" -> definition(path,"players",s->s.replace("BETWEEN 1 AND 255","BETWEEN '1' AND 255"));
+            case "operator" -> definition(path,"players",s->s.replace("BETWEEN 1 AND 255","BETWEEN 2 AND 255"));
+            case "literalCase" -> definition(path,"games",s->s.replace("'IN_PROGRESS'","'in_progress'"));
+            case "literalSpace" -> definition(path,"games",s->s.replace("'IN_PROGRESS'","'IN_PROGRESS '"));
+            case "defaultString" -> definition(path,"games",s->s.replace("DEFAULT 12","DEFAULT '12'"));
+            case "defaultQuoted" -> definition(path,"games",s->s.replace("DEFAULT 12","DEFAULT \"12\""));
+            case "identifierLiteral" -> definition(path,"players",s->s.replace("trim(player_name)","trim('player_name')"));
+            case "quotedFunction" -> definition(path,"players",s->s.replace("trim(player_name)","\"trim\"(player_name)"));
+            case "parentheses" -> definition(path,"players",s->s.replace("length(trim(player_name))","length('trim(player_name)')"));
+            case "foreignKey" -> definition(path,"rounds",s->s.replace("ON DELETE RESTRICT","ON DELETE CASCADE"));
+        }
+        rejected(path,Cause.SCHEMA_MISMATCH);
+    }
+
+    @ParameterizedTest @ValueSource(strings={"\"players\"","`players`","[players]"})
+    void s53r02ProvenObjectIdentifiersCanBeQuoted(String identifier) throws Exception {
+        Path path=Files.copy(empty,root.resolve("quoted-identifiers.db"));
+        definition(path,"players",s->s.replace("CREATE TABLE players","create /* safe */ table "+identifier));
+        definition(path,"rounds",s->s.replace("REFERENCES games","REFERENCES \"games\""));
+        accepted(path);
+    }
+
+    @Test void s53r02ReviewDatabasesAndActualPlayerAddAgree() throws Exception {
+        // Retain the actual review artifacts, and perform writes only against new copies.
+        Path review=Path.of("build/phase2-verification/step05-3-final-review/probe-run2");
+        Path bad=root.resolve("review-bad.db"), good=root.resolve("review-good.db");
+        if (Files.exists(review.resolve("quoted-constraint.db"))) {
+            Files.copy(review.resolve("quoted-constraint.db"),bad);
+            Files.copy(review.resolve("normal-control.db"),good);
+        } else {
+            Files.copy(empty,bad); Files.copy(empty,good);
+            definition(bad,"players",s->s.replace("BETWEEN 1 AND 255","BETWEEN \"1\" AND 255"));
+        }
+        accepted(good);
+        // Check SQL behavior even when the subsequent regression assertion fails before the fix.
+        Path writeBad=Files.copy(bad,root.resolve("write-bad.db"));
+        Path writeGood=Files.copy(good,root.resolve("write-good.db"));
+        assertThatThrownBy(()->jp.hanaawase.Main.execute(new String[]{writeBad.toString(),"player-add","R control"}))
+                .isInstanceOf(SQLException.class).hasMessageContaining("CHECK");
+        jp.hanaawase.Main.execute(new String[]{writeGood.toString(),"player-add","R control"});
+        rejected(bad,Cause.SCHEMA_MISMATCH);
+    }
+
     @ParameterizedTest @ValueSource(strings={"47","49","id","month","fractionMonth","tinyFractionMonth","type","points","overflowPoints","name","image"})
     void everyMasterAttributeAndSameTotalContentMismatchIsRejected(String mutation) throws Exception {
         Path path=Files.copy(empty,root.resolve("master.db"));

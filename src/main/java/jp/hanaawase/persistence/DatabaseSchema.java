@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 /** Trusted SQL is executed in memory only. Target structure is inspected, never probed by writes. */
 final class DatabaseSchema {
     private static final Pattern TOKEN = Pattern.compile(
-            "--[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`|\\[[^]]*]|[\\p{L}_][\\p{L}\\p{N}_]*|[0-9]+|>=|<=|<>|!=|==|\\|\\||[^\\s]"
+            "--[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`|\\[[^]]*]|[\\p{L}_][\\p{L}\\p{N}_]*|0[xX][0-9a-fA-F]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?|>=|<=|<>|!=|==|\\|\\||[^\\s]"
     );
     private final Map<String, List<List<String>>> metadata;
     private final Map<String, List<String>> definitions;
@@ -111,6 +111,7 @@ final class DatabaseSchema {
 
     private static List<String> canonicalTokens(String sql) {
             var tokens = new ArrayList<String>();
+            String previous = "";
             for (String token : rawTokens(sql)) {
                 if (token.equals(";")) continue;
                 char first = token.charAt(0);
@@ -118,10 +119,21 @@ final class DatabaseSchema {
                 else if (first == '\"' || first == '`' || first == '[') {
                     String unquoted = token.substring(1, token.length() - 1);
                     if (first != '[') unquoted = unquoted.replace("" + first + first, "" + first);
-                    tokens.add(unquoted.toLowerCase(Locale.ROOT));
-                } else tokens.add(token.toLowerCase(Locale.ROOT));
+                    // Only these DDL positions prove an object identifier. In expressions and
+                    // DEFAULT, double quotes can denote SQLite fallback string literals.
+                    boolean objectName = previous.equals("table") || previous.equals("index") || previous.equals("references");
+                    if (objectName && unquoted.matches("[A-Za-z_][A-Za-z_0-9]*")) tokens.add(asciiLower(unquoted));
+                    else tokens.add(token);
+                } else tokens.add(asciiLower(token));
+                previous = asciiLower(token);
             }
             return List.copyOf(tokens);
+    }
+
+    private static String asciiLower(String token) {
+        var result = new StringBuilder(token.length());
+        for (char c : token.toCharArray()) result.append(c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c);
+        return result.toString();
     }
 
     private static List<String> rawTokens(String sql) {

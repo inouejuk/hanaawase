@@ -13,7 +13,8 @@ public final class ValidatedDatabase implements AutoCloseable {
     private final DatabaseProcessLock database;
     private final String identity;
     private final java.util.Set<Connection> connections = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-    private boolean closing;
+    private volatile boolean closing;
+    private SQLException cleanupFailure;
 
     ValidatedDatabase(LifecycleProcessLock lifecycle, DatabaseProcessLock database, String identity) {
         this.lifecycle = lifecycle; this.database = database; this.identity = identity;
@@ -31,35 +32,66 @@ public final class ValidatedDatabase implements AutoCloseable {
 
     public synchronized Connection open(boolean write) throws IOException, SQLException {
         check();
-        Connection connection = ExistingDatabaseConnections.open(database.database(), write);
+        Connection connection;
+        try { connection = ExistingDatabaseConnections.open(database.database(), write); }
+        catch (ExistingDatabaseConnections.UnconfirmedCloseException failure) {
+            closing = true;
+            cleanupFailure = failure;
+            connections.add(failure.connection());
+            throw failure;
+        }
+        connections.add(connection);
         try {
             check();
-            connections.add(connection);
             return (Connection) java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
                     new Class<?>[]{Connection.class}, (proxy, method, args) -> {
                         try {
+                            if (method.getName().equals("close")) {
+                                synchronized (this) {
+                                    try { ExistingDatabaseConnections.closeConfirmed(connection); connections.remove(connection); }
+                                    catch (SQLException failure) { closing = true; remember(failure); throw failure; }
+                                }
+                                return null;
+                            }
+                            synchronized (this) {
+                                if (closing && !method.getName().equals("isClosed") && method.getDeclaringClass() != Object.class)
+                                    throw new SQLException("Validated database scope is closing");
+                            }
                             Object result = method.invoke(connection, args);
-                            if (method.getName().equals("close")) synchronized (this) { connections.remove(connection); }
                             return result;
                         } catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
                     });
         }
         catch (IOException | RuntimeException | Error failure) {
-            try { connection.close(); } catch (SQLException close) { throw new ExistingDatabaseConnections.UnconfirmedCloseException(failure, close); }
+            try { ExistingDatabaseConnections.closeConfirmed(connection); connections.remove(connection); }
+            catch (SQLException close) {
+                closing = true;
+                var unconfirmed = new ExistingDatabaseConnections.UnconfirmedCloseException(failure, close, connection);
+                remember(unconfirmed); throw unconfirmed;
+            }
             throw failure;
         }
     }
 
     public synchronized boolean hasOpenConnections() { return !connections.isEmpty(); }
+    public boolean isClosing() { return closing; }
+
+    private void remember(SQLException failure) {
+        if (cleanupFailure == null) cleanupFailure = failure;
+        else if (cleanupFailure != failure) cleanupFailure.addSuppressed(failure);
+    }
 
     /** Stop further connections, then confirm all outstanding connections have closed before OS unlock. */
     @Override public synchronized void close() throws SQLException {
         closing = true;
         SQLException failure = null;
         for (Connection connection : java.util.List.copyOf(connections)) {
-            try { connection.close(); connections.remove(connection); }
+            try { ExistingDatabaseConnections.closeConfirmed(connection); connections.remove(connection); }
             catch (SQLException close) { if (failure == null) failure = close; else failure.addSuppressed(close); }
         }
-        if (failure != null) throw failure;
+        if (failure != null) {
+            if (cleanupFailure != null && cleanupFailure != failure) failure.addSuppressed(cleanupFailure);
+            throw failure;
+        }
     }
 }

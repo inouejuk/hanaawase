@@ -528,3 +528,137 @@ New-Item -ItemType Directory -Force -Path "$verificationRoot/home","$verificatio
 | Ubuntu実行・Linux新規公開・配布/実機/207ケース全体 | 未確認または未対応。全体合格とはしない |
 
 **STEP05-3は承認済みWindows対応範囲の基盤として完了。STEP05-4へ着手可能。** 次工程ではC-13の正式管理記録・許可・FAILED/S00/ReadinessGuardを完成させること。本番業務更新は今回解禁していない。STEP05-4には着手せず、本記録と検証結果の報告でSTEP05-3を終了する。
+
+## STEP05-3-R：重大不具合の補修・回帰検証（2026-12-08）
+
+### R-1. 範囲・基準・配置
+
+レビューのP1 S53-R01/R02をSTEP05-4開始前に補修する。AGENTS.md、開発方針と採用ルール、Phase2要件/画面/設計/ケース、STEP05-1/2/3結果、DB設計、現行ソース/テスト、レビューのfindings.json/ReviewProbe.java/専用DBを照合した。開始HEADは`8da93f70519e33a43722969b5072634e7db0d5e4`、作業ツリーclean。先行成果物・レビュー証拠は削除/改変しない。
+
+Windows、Temurin JDK21.0.12.1、プロジェクト所在CドライブNTFS。依存・pom・CI・PC全体の環境設定は変更せず、Mavenは既存build/ci-m2からoffline実行。追加fixture/home/tmp/ログ/旧ソース参照ビルドは`build/phase2-verification/step05-3-R/`（以下R証拠領域）。既存テスト固有のbuild配下home/DBとtargetも使用する。実利用DB・home・バックアップへの更新なし。STEP05-4、管理記録、READY、自動DB作成・本番業務更新、version0移行は追加しない。
+
+### R-2. 修正前の再現
+
+ソース補修前に追加JUnitを実行した`before-reproduction.log`では20実行、Failures8、Errors0、Skipped0。内訳はR01のruntime-close/runtime-close-runtime/isClosed/force-runtime-closeの4失敗、R02の引用数値CHECK・引用DEFAULT・レビュー異常DBの3失敗、および追加テストの変異対象文字列が存在しなかったfixture不備1失敗。このfixtureは実在する引用関数変異へ訂正した。既存テストは変更して合格させていない。主要不具合の再現条件・期待値は修正後も同じ。
+
+さらにHEADの元Javaソースをgit archiveでR証拠領域へ展開・隔離コンパイルし、レビューと同一の未変更ReviewProbeを実行した。`baseline-source.zip`、`baseline-classes/`、`baseline-compile.log`、`original-probe-before.log`が証拠。作業ツリーの巻戻し/置換は行っていない。修正後は同一Probeを修正後クラスに対して実行した（`original-probe-after.log`）。
+
+| 条件 | 元HEADの結果 | 修正後の同一Probe |
+|---|---|---|
+| month=1.5によるIllegalArgumentException＋接続close前SQLException | MASTER_MISMATCH、close後CLOSED、実接続open、両ロック取得可 | CONNECTION_CLEANUP_UNCONFIRMED、CLOSE_UNCONFIRMED、実接続open、両ロック取得不可 |
+| 主SQLException＋接続close前SQLException | CLOSE_UNCONFIRMED、両ロック保持 | 同じ安全停止を維持 |
+| CHECKのBETWEEN 1 AND 255→BETWEEN "1" AND 255 | VALID/NONE | UNVERIFIABLE/SCHEMA_MISMATCH |
+| 同じ入力の実SQL比較 | 正常式1/異常式0、異常DB複製のplayer-addはCHECK違反、正常対照は成功 | 同じSQL動作を確認。検証の受入れ判定を修正 |
+| DB非変更 | SQL/非SQL/引用CHECKの検証前後hash不変 | すべて不変 |
+
+### R-3. S53-R01の原因・補修・終了契約
+
+根本原因はVerifierのcatch分岐ごとに終了未確認の判定が分散し、主例外が非SQLのとき接続集合とclose失敗を確認しなかったこと。さらに終了失敗時の接続参照や主例外の保持が取得途中/準備処理で不足していた。
+
+Verifierは単一の例外処理入口で接続管理状態と型付き終了未確認情報を先に確認する。原因・抑制例外を循環防止付きで走査し、主例外の型を終了判定に使わない。rollback失敗は主例外の抑制情報として保存する。Result.failureとLifecycle.failureに内部診断を保持し、close未確認時は証明/接続/例外を強参照で保持する。失敗結果に利用可能なdatabaseは返さない。
+
+ExistingDatabaseConnections.closeConfirmedはclose正常復帰とisClosed正常trueを必要とする。close例外、isClosed例外、falseは型付き未確認例外とし、対象Connection参照を保持する。既存テストが要求する「物理close後でもclose例外なら未確認」を維持した。Statement等のclose例外があるだけでは接続未確認とせず、接続自身の終了確認が成功すれば通常解放する。
+
+固定ValidatedDatabaseは接続構成途中の失敗も登録し、後続の同一性検査前から所有を記録する。未確認closeでは登録を外さずclosingとし、新規接続/通常操作を拒否する。Preparationも初期化失敗とclose失敗を別々に保存し、一時DB接続参照・一時ロックを保持、connectionsClosed=falseをLifecycleへ返す。Lifecycleは未確認時CLOSEDにせずCLOSE_UNCONFIRMEDとなり、両OSロックを保持して通常利用を再開しない。安全に終了できたときだけ既存のDB→Lifecycle順で解放する。
+
+利用中の固定接続のclose/構成が失敗した場合も、isClosingのメモリ状態をLifecycleの受付で確認し、次のコールバック自体を拒否する。DBパス検査等のI/Oを受付内へ追加しない。取得途中の主例外と終了失敗を証明側にも保存し、終了時に再びcloseが失敗した場合にも元原因を診断へ残す。
+
+横断調査で通常CLI更新にもtry-with-resourcesが接続未確認のままDBロックを解放する同種経路を確認した。既存接続にも終了確認proxyを適用し、Main.executeは主例外/原因/抑制情報に終了未確認がある場合にDBロックを保持する。同一JVMの再更新は共通ロックで拒否される。通常CLIのmainは失敗時に終了する。CLIにはLifecycleロックを追加しない。JdbcUpdateTransactionの接続取得前失敗も同じ原因/抑制情報の判定へ統一し、UNKNOWNの安全停止を維持する。
+
+追加の例外情報調査では、SqliteDatabase.transactionのrollbackが非SQL例外を返すと元の主例外を隠すことも確認した。rollbackのSQL/非SQL/Errorを抑制情報へ付け、PreparationでもErrorを含めて主例外を保存するよう整合した。Verifier/CLI/Preparationの非SQL主例外＋非SQL rollback失敗＋接続close失敗の三重条件を追加し、主例外・rollback・closeのすべてが診断に残ることを確認する。
+
+### R-4. S53-R02の原因・補修・比較範囲
+
+根本原因はcanonicalTokensが位置を問わず引用を除去し、数値1と二重引用符の"1"を同一文字列へ変換したこと。CHECK以外にもDEFAULT値の正規化で同じ欠陥があり、DEFAULT 12→DEFAULT "12"を見逃した。
+
+引用を外せる範囲をTABLE/INDEX/REFERENCES直後の単純ASCIIオブジェクト識別子に限定した。式中の引用、数値/文字列/引用トークンの種別、単引用内部の大小文字/空白、演算子/括弧を保持する。数値の小数・指数・16進表現は一つのトークンとして読む。無引用部分の大文字小文字はASCIIだけを正規化する。式中の引用関数等、限定照合で証明できない差は拒否する。SQL全体の意味判定器・制約別の個別例外は追加しない。
+
+table_xinfoのDEFAULT、全sqlite_schema定義、CHECK、FK、索引/照合順序の利用箇所を確認した。FK/索引は既存メタデータの比較と定義比較を維持する。正常のversion1/8表、保存済み試合、TABLEの3種類の引用とREFERENCESの引用、コメント/改行/キーワード大小文字差を受入れる。CHECKの引用数値/文字列/範囲/式、文字列の大小/空白、DEFAULTのリテラル種別、FK動作の変異は拒否する。
+
+レビューの`probe-run2/quoted-constraint.db`と`normal-control.db`の両方を新しいテスト領域へコピーし、検証と実player-addを比較した。検証対象自身への試験書込みは行わず、実更新はさらに別のコピーだけに実施する。レビュー成果物がないcloneでも同じ変異を生成して回帰できる。検証前後で本体/副ファイルのhash・サイズ・mtimeを照合する。
+
+### R-5. 変更ファイル・テスト対応
+
+| ファイル | 変更 |
+|---|---|
+| src/main/java/jp/hanaawase/persistence/DatabaseVerifier.java | 全例外共通の終了判定、原因保持、rollback抑制 |
+| 同ExistingDatabaseConnections.java | 終了確認、接続参照付き例外、原因/抑制走査、既存接続proxy |
+| 同ValidatedDatabase.java | 取得途中/close失敗時の接続所有、受付停止、終了確認 |
+| 同DatabaseSchema.java | 引用/文脈/数値トークンを保持する限定正規化 |
+| 同SqliteDatabase.java | 非SQL rollback失敗でも主例外を保持 |
+| src/main/java/jp/hanaawase/web/lifecycle/DatabasePreparation.java | 主例外・close例外・未確認接続/一時ロック保持、診断結果 |
+| 同ApplicationLifecycle.java | 診断保持、未確認終了の原因伝達、両ロック保持 |
+| src/main/java/jp/hanaawase/Main.java | CLI接続未確認時のDBロック保持 |
+| src/main/java/jp/hanaawase/web/application/JdbcUpdateTransaction.java | 取得失敗の終了未確認を原因/抑制から判定 |
+| src/test/java/jp/hanaawase/web/lifecycle/ConnectionCleanupRegressionTest.java（新規） | 隔離子JVMで複合例外、close/status失敗、固定接続/初期化/CLI、別JVM排他、終了後取得/データ保持 |
+| 同DatabaseVerifierTest.java | リテラル/DEFAULT/FK等の変異、引用識別子正常対照、実レビューDBとplayer-add比較を追記 |
+| phase2-design.md / phase2-test-cases.md / 本書 | 安全契約・追加回帰と実施結果 |
+
+削除なし。既存テストの削除・無効化・期待値緩和なし。8テーブル・DDL・札マスタ・得点計算・固定fixture・依存関係は変更していない。新規テストはPhase1単独javacから除外される既存webテスト配下に置いた。追加ケースIDと既存P2-C41/45/46/55～58との対応はphase2-test-cases.mdのR追加表、既存全クラスの実行数はR証拠領域の最終集計を参照する。
+
+### R-6. 検証結果・コマンド・証拠
+
+最初の補修後個別回帰は97件（接続10、準備26、検証61）、Failures/Errors/Skippedすべて0（after-individual.log）。その後、横断補修を含む追加回帰33件（接続18、スキーマ15）もすべて成功（after-reproduction.log）。最終版では実マスタのfractional month複合例外、close正常復帰でも未終了、Statement終了例外の安全解放を追加した。
+
+最初の全統合回帰は401件すべて成功（final-maven.log、integrated-first-reports/）。その後、上記rollbackの非SQL例外による主例外隠蔽への補修と3ケースを追加したため、最終ソースで全統合回帰を再実行する。最初の成功を最終ソースの成功へ読み替えない。
+
+rollback追加版の個別R01は24件、R02は15件、すべて成功（final-r01.log、final-r02.log）。その後の全回帰final2-mavenは、利用中の固定接続未確認時の即時受付拒否を追加するため、自分が起動したSurefire JVM PID11272（同ログのPIDと起動日時を照合）を意図的に終了して中断した。final2のBUILD FAILUREはこの中断によるもので、成功証拠に含めない。既存失敗ログは保持する。
+
+即時受付拒否を含む個別R01は25件すべて成功（final-r01-admission.log）。追加したConnection保持フィールドは、Phase1相当の`javac -Xlint:all -Werror`による事前検査でserial警告となった（connection-lint.log）。非直列化のtransient参照として修正し、稼働中の自分のSurefire JVM PID13568を停止した（final3-interruption.txt）。final3-mavenもこの意図的中断による失敗ログとして保持する。最終ソースはPhase1単独の厳格コンパイルと全8,004項目が成功、exit0（final-phase1.log、final-phase1-exit.txt）。最終全回帰はfinal4-maven.logで判定し、final2/3を成功証拠に含めない。
+
+最終統合検証の件数・ログ・保護対象比較はR-8の確定結果を参照する。Maven/Phase1を同時に走らせず、全テストを削除/skipせず実行した。
+
+```powershell
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' '-Dtest=ConnectionCleanupRegressionTest,DatabaseVerifierTest#s53r02*' test
+& .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress -o '-Dmaven.repo.local=build/ci-m2' clean verify
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
+& ./build/phase2-verification/step05-1/tools/node.exe build/phase2-verification/step05-3-R/prepare-node.mjs
+& ./build/phase2-verification/step05-1/tools/node.exe build/phase2-verification/step05-3-R/node-fixture/samples/verify-data.mjs
+& ./build/phase2-verification/step05-1/tools/node.exe build/phase2-verification/step05-3-R/node-fixture/db/verify-schema.mjs
+git diff --check
+```
+
+元Probe再検証はR証拠領域のbaseline-source.zipを隔離コンパイルし、同じReviewProbeクラスを旧/新のクラスパスに対して実行。user.home/java.io.tmpdir/org.sqlite.tmpdirはすべてR証拠領域へ指定した。baseline-compile.logとoriginal-probe-before/after.logを保存。実利用homeでのアプリ起動、実DBへの初期化/業務更新は行っていない。
+
+NodeはPATH上には存在せず、過去工程の検証専用node.exeを明示指定した。prepare-node.mjsは既存スクリプトと固定入力を隔離ミラーへそのままコピーし、既存DDLから専用DBを構築する。Nodeの既存テスト自身と期待値は変更せず、実DBを参照しない配置で実行した。データ検証は48枚/264点・正常4・不正12・役41、スキーマ検証は12項目成功、両exit0。SQLite experimental警告は既存どおり。
+
+### R-7. 横断調査・残件・改訂判定
+
+| 重要度 | 問題・再現条件・影響 | 対応と05-4開始前の要否 |
+|---|---|---|
+| P1 / R01同種 | 通常CLI更新の初期読取り/更新接続close失敗でDBロックを解放する経路 | 開始前対応が必要として今回補修、専用JVM cli-*で再取得拒否/終了後取得を検証 |
+| P1 / R01同種 | 固定接続の構成/同一性検査途中の失敗、Preparationの主例外とclose失敗の重複で所有/原因情報不足 | 開始前対応として今回補修。setup/fixed/prep系で停止と保全を検証 |
+| P1 / R02同種 | DEFAULT 12→DEFAULT "12"を同じ正規化で受入れ | 開始前対応としてCHECKと共通修正、数値/文字列/引用DEFAULT変異で検証 |
+| P2 / R01原因保持 | 非SQL主例外の後、SqliteDatabaseのrollbackが非SQL例外を返すと主例外を隠す。終了失敗が重なると診断で元原因を追えない | 原因保全契約に合わせ今回補修。Verifier/CLI/Preparationの三重失敗で検証。開始前の原因保持要件も満たす |
+| P2 / 既知S53-R03 | 不正空パスとLifecycle競合がLOCK_UNAVAILABLE/cause=NONE。停止はするが正式起動分類が不足 | failure診断は今回保持。正式S00/永続FAILED等の分類は05-4の既存担当範囲。05-4着手を妨げないが、正式利用許可を実装するまでに工程/原因を接続する |
+
+native close/ストレージ故障・電源断そのものの実測、Ubuntu/Linux/他FS、実ブラウザ/実機/実戦/CI・配布オフラインの再検証は今回未実施。close/status/rollbackはテスト専用JDBC proxyで注入し、JVM強制終了とOSロック排他は実子プロセスで確認する。従来C-12/C-13の後続工程残件は維持し、全76条件/207設計ケースの受け入れ完了とはしない。
+
+### R-8. 最終確定結果・保全・解決判定
+
+最終ソースのoffline Maven clean verifyは2026-12-08 14:46:50 JSTにBUILD SUCCESS、exit0。**19クラス405件、Failures0、Errors0、Skipped0**。旧レビュー時の18クラス365件に対し、R01の25件とR02の15件だけを追加した。旧クラスの実行数をfinal-tests.jsonとレビュー時test-results.jsonで照合し、減少/消失なしを確認した（final-totals.jsonのExistingClassCountsMaintained=true）。既存テストの削除・無効化・緩和なし。
+
+| 検証 | 最終結果 | R証拠領域のログ・保存先 |
+|---|---|---|
+| Maven全回帰・JAR構築 | 405件すべて成功、exit0 | final4-maven.log、final4-maven-exit.txt、final-tests.json、final-totals.json、final-reports/。実生成JARはtarget/hanaawase-1.0.0.jar |
+| Phase1単独build.ps1 -Verify | 厳格コンパイル成功、62＋7,778＋164＝8,004項目成功、exit0 | final-phase1.log、final-phase1-exit.txt。MavenのPhase1RegressionTest3件内でも全検証成功。8,004をJUnit件数へ二重加算しない |
+| S53-R01新規 | 25件すべて成功。SQL/非SQL/三重失敗、status例外/false、構成途中/利用中/終了、一時/正式ロック、CLI、別JVM、強制終了、データ保全 | final4-maven.logのConnectionCleanupRegressionTest、final-reports/、cleanup/run-*/worker.log |
+| S53-R02新規 | 15件すべて成功。検証クラス全体は既存51＋追加15＝66件成功 | final4-maven.logのDatabaseVerifierTest、final-reports/、既存B検証領域のvalidation/run-* |
+| DB準備/固定接続/終了統合 | DatabasePreparationTest26、ExistingDatabaseConnectionsTest2、LifecycleUpdateTest5、ValidatedDatabaseUpdateTest1すべて成功 | final4-maven.log、final-reports/、既存C準備領域 |
+| 共通OSロック/実Web別JVM | ProcessLocksTest10、WebLifecycleProcessTest11すべて成功。CLI全更新の競合拒否、読取り/別DB、正常/例外/強制終了を維持 | final4-maven.log、final-reports/、既存A/Cの専用process領域 |
+| STEP05-1/05-2 | WebFoundationTest10、WebConfigTest1、Coordinator31、draft48、DB更新55＋MVC4、各HTTP1等、旧クラス全件成功 | final-tests.json、final4-maven.log、final-reports/。正当CSRFでも本番更新503、recoveryRequired停止を維持 |
+| Node既存全検証 | データ48枚/264点・正常4・不正12・役41、スキーマ12項目、両exit0 | node-prepare.log、final-node-data.log、final-node-schema.log、node-exits.txt。既存Nodeと未変更スクリプトの隔離ミラーを使用 |
+| 元レビューProbe | 同一コード・同一条件でP1両件の解消、SQL実動作と非変更を最終ソースでも再確認 | original-probe-before.log、original-probe-final.log（original-probe-after.logは補修途中の成功記録） |
+| 保護対象 | 前後一致、MATCH | protection.ps1、protected-before.json、protected-after.json、protection-comparison.txt |
+| Git差分検査 | diff --check成功。LF→CRLF予告のみ | diff-check.log、diff-check-exit.txt。commit/push/reset/cleanなし（Maven cleanのみ実施） |
+
+実DB`db/hanafuda_cards.db`は前後とも102400 bytes、更新UTC `2026-11-26T07:29:41.1323964Z`、SHA-256 **A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE**。実DBのjournal/WAL/SHM/lockは前後とも不存在。実利用homeの`.hanaawase`と`.hanaawase-lifecycle.lock`も前後とも不存在。DDL2件とCSVはhash/サイズ/mtime不変。既存バックアップへの操作なし。検証書込みは隔離したbuild/target内の専用DB・home・tmpに限定した。新規/変更ファイルはR-5の一覧、生成先はR-1/R-8のとおりで、削除なし。
+
+| 判定対象 | 改訂判定・根拠 |
+|---|---|
+| S53-R01 | **解決**。非SQL主例外でも終了未確認を伝達し、接続/原因/必要なOSロックを保持する。未確認状態のコールバック受付と通常接続を拒否。接続終了の確認後だけ逆順解放。元Probe・追加25件・既存全回帰で確認 |
+| S53-R02 | **解決**。引用数値CHECK/DEFAULTを正常と判定せず、種別/文脈/文字列内容を保持。未証明の差は拒否。レビュー異常/正常DBの検証と実SQL、追加15件・既存全回帰で確認 |
+| STEP05-3改訂総合 | **承認済みWindows/JDK21/NTFSの基盤範囲で完了**。P1両件と同種経路を補修し、既存365件と安全契約・データ保全を維持。R-7の未実施範囲を全体合格へ拡張しない |
+| STEP05-4-Aへの進行可否 | **開始可能**。直接の阻害要因だったP1両件が解消し、全回帰・保護記録が正常。既知P2 S53-R03の正式状態分類は05-4の責務として引継ぐ。準備済み証明だけをREADY/業務許可にしない既存境界を維持する |
+
+本補修範囲に未解決のP1/回帰不合格はない。STEP05-4-A・DatabaseUsageRegistry・正式READY/FAILED・自動作成・本番更新の先行実装なし。結果を報告して本作業を終了し、STEP05-4-Aへ自動的に進まない。

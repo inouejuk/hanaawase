@@ -1042,6 +1042,27 @@ P2-C42-04→P2-C42-02は、参照画像[バックアップ検証の修正指示]
 
 ## 8. STEP04の設計確認と残る実施作業
 
+### STEP05-3-Rの追加回帰（2026-12-08）
+
+以下はP2-C41/45/46/55～58の基盤回帰へ追加する。既存207設計ケースの削除・緩和ではない。実行証拠と合否は[STEP05-3結果のR章](phase2-step05-3-results.md)を参照する。
+
+| 追加ID | 条件と期待結果 | 自動テスト |
+|---|---|---|
+| S53-R01-01 | SQL例外のみ・非SQL例外のみでは、接続終了を確認してから両ロック解放 | ConnectionCleanupRegressionTestのsql/runtime |
+| S53-R01-02 | SQL/非SQL主例外＋close失敗、rollback失敗併発でも主例外・原因・抑制例外を保持しCLOSE_UNCONFIRMED | 同sql-close/runtime-close/runtime-close-runtime/sql-rollback-close/master-runtime-close |
+| S53-R01-03 | close正常復帰後のisClosed例外/falseを終了確認済みとしない | 同isClosed/close-noop |
+| S53-R01-04 | 接続構成途中・固定接続取得途中・固定接続終了時の失敗でも参照とロックを保持し、通常利用を再開しない | 同setup-close/fixed-setup-close/fixed-close |
+| S53-R01-05 | 初期化のSQL/非SQL例外とclose失敗、isClosed失敗をLifecycleへ伝え、一時DBと両ロックを保持、正式公開なし | 同prep-*、既存DatabasePreparationTest |
+| S53-R01-06 | 別JVMから両ロックの取得を拒否。専用worker正常終了/強制終了後に取得でき、保存済みデータは不変 | 同各unsafeケース/force-runtime-close、既存WebLifecycleProcessTest/ProcessLocksTest |
+| S53-R01-07 | Statement close例外でも接続を安全に終了できればロックを解放。CLIは接続終了未確認ならDBロック保持、同一JVMの再更新拒否 | 同statement-close/cli-* |
+| S53-R01-08 | 非SQL主例外＋非SQL rollback失敗＋接続close失敗でも3原因を保持し、通常利用を再開せず必要なロックを保持 | 同runtime-rollback-close/cli-runtime-rollback-close/prep-runtime-rollback-close |
+| S53-R01-09 | 利用中の固定接続close/構成失敗の直後、Lifecycleが次のコールバックを受付前に拒否し、終了時にも元の構成失敗原因を保持 | 同fixed-client-close/fixed-setup-close |
+| S53-R02-01 | version1/8表の正常DBを非更新でVALIDとし、正常player-add成功 | DatabaseVerifierTest既存正常系とs53r02ReviewDatabasesAndActualPlayerAddAgree |
+| S53-R02-02 | BETWEEN 1 AND 255→BETWEEN "1" AND 255、数値→文字列、範囲・式・文字列大小/空白・DEFAULT種別・FK動作の差を拒否 | 同s53r02TokenMeaningMustBePreserved |
+| S53-R02-03 | 単引用文字列を識別子と同一視しない。式中の引用関数等の未証明差も拒否 | 同identifierLiteral/quotedFunction |
+| S53-R02-04 | TABLE/REFERENCESの識別子であると確定した引用、コメント・改行・ASCIIキーワード大小文字差を受入れ | 同s53r02ProvenObjectIdentifiersCanBeQuoted、既存harmlessDdlSpellingAllowedUnprovedEquivalentCheckStops |
+| S53-R02-05 | レビュー異常DBと正常対照DBのコピーを検証。検証前後の本体/副ファイルhash・サイズ・mtime不変。別コピーへの同じplayer-addは異常側CHECK違反/正常側成功 | 同s53r02ReviewDatabasesAndActualPlayerAddAgree |
+
 - [x] 全76条件をケースへ対応付け、前提・入力・操作・期待結果・工程を記載した。
 - [x] 76条件と設計ケース数、展開後の実行件数を区別した。
 - [x] R03～R05の二層ロック・作成前状態・復旧先登録・誤ID拒否・履歴保持・冪等性を具体化した。

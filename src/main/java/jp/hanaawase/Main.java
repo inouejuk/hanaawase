@@ -13,6 +13,7 @@ import jp.hanaawase.lifecycle.DatabaseProcessLock;
 /** Phase 1 console entry point. Always requires an explicit database path. */
 public final class Main {
     private Main() { }
+    private static final java.util.Set<Object> RETAINED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     public static void main(String[] args) {
         var out = new PrintWriter(System.out, true, StandardCharsets.UTF_8);
         var err = new PrintWriter(System.err, true, StandardCharsets.UTF_8);
@@ -33,8 +34,20 @@ public final class Main {
         Path database = DatabasePaths.database(args[0]);
         if (List.of("init", "player-add", "player-rename", "player-disable", "game-start",
                 "round-save", "round-replace", "round-delete", "substitute").contains(args[1])) {
-            try (var lock = DatabaseProcessLock.acquire(database)) {
+            var lock = DatabaseProcessLock.acquire(database);
+            boolean release = true;
+            Throwable primary = null;
+            try {
                 return executeLocked(args, lock.database());
+            } catch (Exception | Error failure) {
+                primary = failure;
+                if (jp.hanaawase.persistence.ExistingDatabaseConnections.cleanupUnconfirmed(failure)) {
+                    release = false; RETAINED.add(lock); RETAINED.add(failure);
+                }
+                throw failure;
+            } finally {
+                if (release) try { lock.close(); }
+                catch (java.io.IOException close) { if (primary != null) primary.addSuppressed(close); else throw close; }
             }
         }
         return executeLocked(args, database);

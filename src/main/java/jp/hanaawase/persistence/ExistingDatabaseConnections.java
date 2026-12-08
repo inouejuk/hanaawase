@@ -8,12 +8,40 @@ import jp.hanaawase.lifecycle.DatabasePaths;
 /** Existing files only. No initialization, journal-mode changes, repair, or fallback. */
 public final class ExistingDatabaseConnections {
     private ExistingDatabaseConnections() { }
+    private static final java.util.Set<Throwable> RETAINED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     public static final class UnconfirmedCloseException extends SQLException {
         private static final long serialVersionUID = 1L;
-        UnconfirmedCloseException(Throwable failure, SQLException close) {
+        private final transient Connection connection;
+        public UnconfirmedCloseException(Throwable failure, Throwable close, Connection connection) {
             super("Database connection cleanup unconfirmed", "CONNECTION_CLEANUP_UNCONFIRMED", failure);
-            addSuppressed(close);
+            this.connection = connection;
+            if (close != null && close != failure) addSuppressed(close);
         }
+        public Connection connection() { return connection; }
+    }
+
+    /** A successful close and a successful positive status check are both required. */
+    public static void closeConfirmed(Connection connection) throws SQLException {
+        try {
+            connection.close();
+            if (!connection.isClosed()) throw new SQLException("Connection remains open after close");
+        } catch (SQLException | RuntimeException | Error close) {
+            var failure = new UnconfirmedCloseException(close, null, connection);
+            RETAINED.add(failure);
+            throw failure;
+        }
+    }
+
+    public static boolean cleanupUnconfirmed(Throwable failure) {
+        return cleanupUnconfirmed(failure, java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+    }
+    private static boolean cleanupUnconfirmed(Throwable failure, java.util.Set<Throwable> seen) {
+        if (failure == null || !seen.add(failure)) return false;
+        if (failure instanceof UnconfirmedCloseException) return true;
+        if (failure instanceof SQLException sql && "CONNECTION_CLEANUP_UNCONFIRMED".equals(sql.getSQLState())) return true;
+        if (cleanupUnconfirmed(failure.getCause(), seen)) return true;
+        for (Throwable suppressed : failure.getSuppressed()) if (cleanupUnconfirmed(suppressed, seen)) return true;
+        return false;
     }
 
     public static Connection open(Path path, boolean write) throws IOException, SQLException {
@@ -32,9 +60,14 @@ public final class ExistingDatabaseConnections {
                 }
                 if (!main) throw new IOException("Main database identity unavailable");
             }
-            return connection;
+            return (Connection) java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                    new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("close")) { closeConfirmed(connection); return null; }
+                        try { return method.invoke(connection, args); }
+                        catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                    });
         } catch (IOException | SQLException | RuntimeException | Error failure) {
-            try { connection.close(); } catch (SQLException close) { throw new UnconfirmedCloseException(failure, close); }
+            try { closeConfirmed(connection); } catch (SQLException close) { throw new UnconfirmedCloseException(failure, close, connection); }
             throw failure;
         }
     }

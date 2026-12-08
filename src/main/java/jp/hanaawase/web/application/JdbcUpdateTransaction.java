@@ -61,9 +61,7 @@ public final class JdbcUpdateTransaction {
             state = State.COMMITTED;
         } catch (Exception | LinkageError failure) {
             if (!beginAttempted) {
-                for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-                    if (cause instanceof SQLException sql && "CONNECTION_CLEANUP_UNCONFIRMED".equals(sql.getSQLState())) state = State.UNKNOWN;
-                }
+                if (jp.hanaawase.persistence.ExistingDatabaseConnections.cleanupUnconfirmed(failure)) state = State.UNKNOWN;
             }
             if (beginAttempted) {
                 state = State.UNKNOWN;

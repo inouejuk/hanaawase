@@ -868,7 +868,9 @@ OSファイルロックは本アプリの協調排他であり、A5:SQL Mk-2等�
 
 既存DB検証は両OSロックを保持して呼び、正規化した固定DBをmode=roで読み取る。存在・通常ファイル・SQLiteヘッダー・対応版・構造・FK・固定48枚マスタ・integrity_check・全保存試合/回戦の論理検算を一つの読取りトランザクションで確認し、接続終了まで成功判定しない。失敗はINVALID、接続/一時障害/検証条件不足はUNVERIFIABLEとしてVALIDと区別する。内部原因分類は正式S00状態や永続FAILEDではない。通常更新はmode=rw、初期化は別の専用経路とし、不在ファイルを通常接続で作成しない。各接続でforeign_keys=ON・busy_timeout=5000を確認し、journal_modeを変更しない。
 
-スキーマの基準は既存SQL2件からメモリ内へ構築して抽出し、対象DBへDDLや試験INSERTを実行しない。8テーブル/列数・table_xinfo（型/NULL/PK/default/hidden）・foreign_key_list・index_list/index_xinfo（UNIQUE/列順/降順/照合順序/部分索引）・sqlite_schemaの対象構造を比較する。CHECK等の定義はSQLトークンで照合し、空白/改行/コメント、識別子の引用、キーワード大小文字の表記差は許容する。文字列リテラルの内容は保持する。式の並替え等、同等性を確認できない定義差は「検証不能」として拒否する。必須構造の欠落を合格にせず、追加のテーブル/索引/トリガー/ビューも基準外構造として受入れない。この範囲は利用者確認に基づき明確化したもので、任意の等価SQLを判定する機能は作らない。
+スキーマの基準は既存SQL2件からメモリ内へ構築して抽出し、対象DBへDDLや試験INSERTを実行しない。8テーブル/列数・table_xinfo（型/NULL/PK/default/hidden）・foreign_key_list・index_list/index_xinfo（UNIQUE/列順/降順/照合順序/部分索引）・sqlite_schemaの対象構造を比較する。CHECK等の定義はSQLトークンで照合し、空白/改行/コメント、識別子と確定できる位置の引用、ASCIIキーワード大小文字の表記差を許容する。文字列リテラルの内容は保持する。式の並替え等、同等性を確認できない定義差は「検証不能」として拒否する。必須構造の欠落を合格にせず、追加のテーブル/索引/トリガー/ビューも基準外構造として受入れない。この範囲は利用者確認に基づき明確化したもので、任意の等価SQLを判定する機能は作らない。
+
+STEP05-3-R補足：数値・単引用文字列・二重引用/バッククォート/角括弧トークンを混同しない。引用の正規化はTABLE/INDEX/REFERENCES直後の単純なASCIIオブジェクト識別子に限定する。CHECK式・DEFAULT値・関数呼出し等の引用を無条件に外さず、リテラル内部の大小文字・空白、演算子・括弧を保持する。DEFAULTにも同じ保守的な比較を適用し、FKはメタデータと定義の双方で確認する。式中の引用識別子など、現行の限定照合で同等性を確認できない表記は安全側で拒否する。
 
 固定マスタは既存CsvCardMasterReader/CardMasterを利用して全6属性を比較し、件数/総点だけで受入れない。保存済みデータはFK検査・integrity_checkに加え、信頼済みDDLから抽出したCHECK/NOT NULLを読取りSQLでも走査する（CHECKはNULLを許すSQLiteの意味を維持）。全試合と全保存回戦をGameServiceの既存検算で走査し、試合状態/所属3枠/予定数/回戦範囲、48枚/3結果、個人別得点・全成立役/加算役を確認する。累計・順位・親等は保存列がなく既存処理から算出する。Webの月別偶数規則は既存Phase1データの受入れに追加しない。
 
@@ -1040,6 +1042,8 @@ STEP05-3-Cの接続契約：`ApplicationLifecycle`はLifecycle取得後にパス
 資料：[Java 21 Files.move](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...))、[OpenJDK 21 WindowsFileCopy](https://github.com/openjdk/jdk21u/blob/master/src/java.base/windows/classes/sun/nio/fs/WindowsFileCopy.java)、[Microsoft MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)。対応JDK/providerの変更時には実装契約を再確認する。
 
 終了契約：Springの終了通知で新規の準備済みDB利用受付を止め、Webのgraceful shutdownと共に処理を終了する。将来の業務入口は正式利用許可を別途検証し、`withPreparedDatabase`の中にUpdateCoordinator受付から結果確定・draft反映までを含める。処理数が0になるまで待ち、`ValidatedDatabase`が管理する残存接続をcloseしてからDB別ロック→Lifecycleロックの順に解放する。close未確認ならロックを保持し、プロセス終了時のOS解放に委ねる。準備成功・操作セッション終了・プロセス終了を混同せず、recoveryRequiredを解除しない。
+
+STEP05-3-R補足：接続終了確認は主例外の型に依存しない。接続closeの正常復帰とisClosedの正常なtrueを必要とし、closeの例外・isClosedの例外/falseでは終了未確認とする。既存契約どおり、closeが物理終了後に例外を返す場合も未確認を維持する。Statement等のclose例外が存在するだけでは接続終了未確認とはせず、接続の管理状態と型付き終了未確認情報（原因・抑制例外も含む）で判断する。検証・準備・固定接続の取得途中でも接続参照と原因を保持し、結果のfailureをLifecycleへ伝える。未確認時は利用受付を再開せずCLOSEDとせず、必要な一時DB/正式DB/Lifecycleロックをプロセス終了まで保持する。正常に終了確認できた場合だけ逆順解放する。通常CLI更新にも同じ接続終了確認とDBロック保持契約を適用する。failureはJava内部診断用で、HTTPへ例外やパスを露出させない。
 
 1. 利用管理記録へ作成先と処理ID・`INITIALIZING`を記録できたことを確認する。対象ディレクトリの書込み可能性と正式DBパスの不存在を再確認し、同じディレクトリに今回の処理専用の一時DBを`CREATE_NEW`相当で作成する。既存ファイルを切り詰めたり、正式DBを先に空ファイルで置き換えたりしない。
 2. JAR内に同梱した`hanafuda_cards.sql`相当の札マスタSQLと`db/migrations/001_add_game_tables.sql`を、既存の初期化処理と同じく1つのトランザクションで適用する。スクリプト内のBEGIN／COMMITを重ねて実行せず、外側の処理で一括管理する。

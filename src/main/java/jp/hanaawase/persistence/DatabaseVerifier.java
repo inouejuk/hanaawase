@@ -17,7 +17,9 @@ public final class DatabaseVerifier {
         VERSION_MISMATCH, SCHEMA_MISMATCH, CORRUPTION, FOREIGN_KEY_VIOLATION,
         MASTER_MISMATCH, LOGICAL_INCONSISTENCY, TEMPORARY_ACCESS, JOURNAL_STATE, CONNECTION_CLEANUP_UNCONFIRMED, UNVERIFIABLE
     }
-    public record Result(Verdict verdict, Cause cause, ValidatedDatabase database) { }
+    public record Result(Verdict verdict, Cause cause, ValidatedDatabase database, Throwable failure) {
+        public Result(Verdict verdict, Cause cause, ValidatedDatabase database) { this(verdict, cause, database, null); }
+    }
     private final DatabaseSchema schema;
     private final CardMaster master;
 
@@ -59,6 +61,7 @@ public final class DatabaseVerifier {
             try (var connection = evidence.open(false)) {
                 execute(connection, "BEGIN");
                 boolean ended = false;
+                Throwable primary = null;
                 try {
                     stage = Cause.VERSION_MISMATCH;
                     if (!rows(connection, "PRAGMA user_version").equals(List.of(List.of("1")))) return bad(Verdict.INVALID, stage);
@@ -81,36 +84,40 @@ public final class DatabaseVerifier {
                     evidence.check();
                     execute(connection, "COMMIT");
                     ended = true;
-                } finally {
-                    if (!ended) execute(connection, "ROLLBACK");
+                } catch (Exception | Error failure) { primary = failure; throw failure; }
+                finally {
+                    if (!ended) {
+                        try { execute(connection, "ROLLBACK"); }
+                        catch (SQLException | RuntimeException | Error rollback) {
+                            if (primary != null) primary.addSuppressed(rollback); else throw rollback;
+                        }
+                    }
                 }
                 stage = Cause.ACCESS_UNAVAILABLE;
             }
             evidence.check();
             return new Result(Verdict.VALID, Cause.NONE, evidence);
-        } catch (NoSuchFileException missing) {
-            return bad(Verdict.INVALID, Cause.MISSING);
-        } catch (AccessDeniedException denied) {
-            return bad(Verdict.UNVERIFIABLE, Cause.ACCESS_UNAVAILABLE);
-        } catch (SQLException sql) {
-            if ((evidence != null && evidence.hasOpenConnections())
-                    || "CONNECTION_CLEANUP_UNCONFIRMED".equals(sql.getSQLState())) {
+        } catch (Exception | Error failure) {
+            if ((evidence != null && evidence.hasOpenConnections()) || ExistingDatabaseConnections.cleanupUnconfirmed(failure)) {
                 if (evidence != null) RETAINED.add(evidence);
-                return bad(Verdict.UNVERIFIABLE, Cause.CONNECTION_CLEANUP_UNCONFIRMED);
+                RETAINED_FAILURES.add(failure);
+                return new Result(Verdict.UNVERIFIABLE, Cause.CONNECTION_CLEANUP_UNCONFIRMED, null, failure);
             }
-            if ("SCHEMA_UNVERIFIABLE".equals(sql.getSQLState())) return bad(Verdict.UNVERIFIABLE, Cause.SCHEMA_MISMATCH);
-            int code = sql.getErrorCode() & 255;
-            return bad(code == 11 || code == 26 ? Verdict.INVALID : Verdict.UNVERIFIABLE,
+            if (failure instanceof NoSuchFileException) return new Result(Verdict.INVALID, Cause.MISSING, null, failure);
+            if (failure instanceof AccessDeniedException) return new Result(Verdict.UNVERIFIABLE, Cause.ACCESS_UNAVAILABLE, null, failure);
+            if (failure instanceof SQLException sql) {
+                if ("SCHEMA_UNVERIFIABLE".equals(sql.getSQLState())) return new Result(Verdict.UNVERIFIABLE, Cause.SCHEMA_MISMATCH, null, failure);
+                int code = sql.getErrorCode() & 255;
+                return new Result(code == 11 || code == 26 ? Verdict.INVALID : Verdict.UNVERIFIABLE,
                     code == 5 || code == 6 ? Cause.TEMPORARY_ACCESS : code == 11 ? Cause.CORRUPTION
-                    : code == 26 ? Cause.INVALID_FORMAT : stage);
-        } catch (IllegalArgumentException | IllegalStateException invalid) {
-            return bad(Verdict.INVALID, stage);
-        } catch (IOException | RuntimeException failure) {
-            return bad(Verdict.UNVERIFIABLE, stage);
+                    : code == 26 ? Cause.INVALID_FORMAT : stage, null, failure);
+            }
+            return new Result(failure instanceof IllegalArgumentException || failure instanceof IllegalStateException ? Verdict.INVALID : Verdict.UNVERIFIABLE, stage, null, failure);
         }
     }
 
     private static final java.util.Set<ValidatedDatabase> RETAINED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.Set<Throwable> RETAINED_FAILURES = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private static Result bad(Verdict verdict, Cause cause) { return new Result(verdict, cause, null); }
     static void execute(Connection connection, String sql) throws SQLException {

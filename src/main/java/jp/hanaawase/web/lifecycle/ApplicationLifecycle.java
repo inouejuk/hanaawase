@@ -26,6 +26,7 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     private BeforeCreation before;
     private DatabasePreparation.Result preparation;
     private boolean unsafeClose;
+    private Throwable failure;
     private boolean stopping;
     private int active;
 
@@ -53,6 +54,7 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
             if (exists(target)) {
                 var result = DatabaseResources.load().verifier().verify(lifecycle, lock);
                 cause = result.cause();
+                failure = result.failure();
                 unsafeClose = cause == DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED;
                 database = result.database();
                 state = database == null ? State.PREPARATION_FAILED : State.PREPARED_AWAITING_PERMISSION;
@@ -60,10 +62,13 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
             else {
                 preparation = new DatabasePreparation(DatabaseResources.load()).create(lifecycle, lock, authority, java.util.UUID.randomUUID(), before);
                 database = preparation.database(); cause = preparation.cause();
+                failure = preparation.failure();
                 unsafeClose = !preparation.connectionsClosed();
                 state = database == null ? State.PREPARATION_FAILED : State.PREPARED_AWAITING_PERMISSION;
             }
         } catch (Exception failure) {
+            this.failure = failure;
+            unsafeClose |= ExistingDatabaseConnections.cleanupUnconfirmed(failure);
             // Retain any acquired process locks while S00 is displayed; no automatic retry.
             state = lifecycle == null || lock == null ? State.LOCK_UNAVAILABLE : State.PREPARATION_FAILED;
         }
@@ -71,6 +76,7 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
 
     public State state() { return state; }
     public DatabaseVerifier.Cause cause() { return cause; }
+    public synchronized Throwable failure() { return failure; }
     public synchronized BeforeCreation beforeCreation() { return before; }
     public synchronized DatabasePreparation.Result preparation() { return preparation; }
     public String displayMessage() {
@@ -87,7 +93,7 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     /** Trusted Java adapter only, after the future readiness guard. Keep the entire update callback and DB resources in this scope. */
     public <T> T withPreparedDatabase(DatabaseWork<T> work) throws Exception {
         synchronized (this) {
-            if (stopping || state != State.PREPARED_AWAITING_PERMISSION || database == null) throw new IllegalStateException("Database scope unavailable");
+            if (stopping || state != State.PREPARED_AWAITING_PERMISSION || database == null || database.isClosing()) throw new IllegalStateException("Database scope unavailable");
             // No filesystem/JDBC work while admitting callers: UpdateCoordinator must reject followers immediately.
             // Connection/path use performs the evidence check inside the caller's operation.
             active++;
@@ -107,12 +113,17 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
             try { wait(); } catch (InterruptedException interruption) { interrupted = true; }
         }
         try {
-            if (unsafeClose) throw new SQLException("Preparation connection cleanup unconfirmed");
+            if (unsafeClose) throw new SQLException("Preparation connection cleanup unconfirmed", failure);
             if (database != null) database.close();
             if (lock != null) lock.close();
             if (lifecycle != null) lifecycle.close();
             state = State.CLOSED;
         } catch (IOException | SQLException | RuntimeException failure) {
+            if (ExistingDatabaseConnections.cleanupUnconfirmed(failure)) {
+                unsafeClose = true; cause = DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED;
+            }
+            if (this.failure == null) this.failure = failure;
+            else if (this.failure != failure && failure.getCause() != this.failure) this.failure.addSuppressed(failure);
             state = State.CLOSE_UNCONFIRMED;
             DatabasePreparation.retain(this); // OS releases on process termination, never unlock before connection cleanup.
             throw failure;
