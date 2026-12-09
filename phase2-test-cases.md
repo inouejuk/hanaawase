@@ -1016,7 +1016,10 @@ P2-C42-04→P2-C42-02は、参照画像[バックアップ検証の修正指示]
 | STEP05-1 | ブラウザ表示、S00表示基盤、CSRF・HTTPセッション・共通エラー。DB未完成を正常起動として扱わない |
 | STEP05-2 | Phase1既存検証回帰、共通更新制御・単一所有・Clock期限・枠・改訂・トークン・結果管理をテスト用処理で検証。個別画面未実装を未実施と記録 |
 | STEP05-3 | 専用新規DBの全検証、既存非上書き、両OSロックの順序・パス・解放・CLI各入口。通常起動の自動初回判定はまだ有効化しない |
-| STEP05-4 | 利用管理記録・作成前状態とロック後再確認、6分類、S00停止・ReadinessGuard。復旧未完成の場合は必要状態で停止 |
+| STEP05-4-A | 利用管理記録の実装。読取り分類、両ロック下の原子的保存、履歴保持、失敗時保全だけを検証 |
+| STEP05-4-B | DB状態分類・起動判定。作成前状態とロック後再確認、6分類、履歴不明と初回を区別 |
+| STEP05-4-C | 正式DB作成・状態遷移・中断保護。INITIALIZING事前保存、公開/事後記録/失敗保全 |
+| STEP05-4-D | S00・ReadinessGuard・統合検証。正式READY/メモリと永続FAILEDの区別、通常操作拒否と全体結合。復旧未完成の場合は必要状態で停止 |
 | STEP05-5 | 2専用コマンド、backup物理／論理検証、正式登録・履歴・原子的置換・失敗保全・冪等性 |
 | STEP05-6 | 実装済み基盤のJAR・静的資源・オフライン・専用コマンド・CI・再起動。Java Playwright導入、依存とbrowser実版・hashを保存 |
 | STEP06 | S01人物・平均・開始、全人物切替・所属保護・開始前選択保持、共通受付との結合 |
@@ -1041,6 +1044,25 @@ P2-C42-04→P2-C42-02は、参照画像[バックアップ検証の修正指示]
 テスト用user.homeとDBはケース専用のbuild/phase2-verification/<実行ID>/<ケースID>配下とする。実データdb/hanafuda_cards.db、実利用管理記録、実ユーザーのuser.home領域へ試験を書き込まない。元データ・保全物は拒否／失敗ケースの証拠として保持し、後始末は対象絶対パスを確認してから行う。操作トークン・Cookie・不要な個人情報はartifactへ出さない。
 
 ## 8. STEP04の設計確認と残る実施作業
+
+### STEP05-4-Aの追加基盤回帰（2026-12-08）
+
+工程の05-4はA→B→C→D全体を指す。以下はDatabaseUsageRegistry単独の検証であり、既存207設計ケース/76条件の削減や正式起動・復旧の完了ではない。既存ケースのうち記録基盤で確認した範囲と、B/C/D/05-5へ残る範囲を区別する。
+
+| 追加ID | 対応する既存ケース | 記録基盤での検証・自動テスト |
+|---|---|---|
+| S54A-01 | P2-C41-01/02、47-01 | 4状態・形式版・処理ID・対象/一時DB・工程/理由・再読込み。allFourStatesRoundTripAndReloadWithoutGrantingStartupPermission |
+| S54A-02 | P2-C42-03、47-05 | 現在/過去パス、元失敗/新復旧ID、時刻・結果・backup版/検証/hash・保全対応を保持。currentPastAndRecoveryFactsArePreservedEvenWhenPastDatabaseDisappears |
+| S54A-03 | P2-C47-01、46-01/02 | 15変異：空/破損/重複/末尾JSON、版0/2、廃止状態、未知キー、型/整数範囲、履歴欠落/null、日時、相対パス、ディレクトリを拒否。abnormalRecordNeverBecomesUnusedAndCannotBeSaved |
+| S54A-04 | P2-C47-01、58-02 | AccessDenied注入と実WindowsのNOSHARE_READによるアクセス不能をMISSINGと区別、記録/DB非変更。inaccessibleIsDifferentFromMissingAndNeverCreatesAReplacement |
+| S54A-05 | P2-C42-03、47-07 | 8障害：intent/旧記録保全/部分書込/force・close応答/原子的置換非対応/置換後応答喪失/事後読取/完了資料失敗。旧記録・予定JSON・残存物を保持、成否不明を成功扱いせず通常再保存を拒否。writeOrReplacementFailurePreservesOldAndForensicFiles |
+| S54A-06 | P2-C47-01/07 | 原本不在＋未完了intent、原本不在＋過去の完了資料を履歴不明として保全。missingMainWithPendingFactsIsHistoryUnknown / missingMainWithPastSaveEvidenceIsNotAFreshMissingRecord |
+| S54A-07 | P2-C55～58 | DBロックなし/解放済み、Lifecycle解放済み、別インスタンス/古いSnapshotで保存拒否、未取得時ディレクトリ非生成。lockScopeAndSnapshotCannotBeForgedOrReused |
+| S54A-08 | P2-C41-01/02、47-05/08 | 履歴/過去パスの削除・改変、別対象、世代不一致、Eventなしの更新を拒否。saveCannotDropHistoryOrUseAnotherDatabaseLock（5変異） |
+| S54A-09 | P2-C55～58 | 親JVMがLifecycle/DBロックを保持する2条件で子JVMの保存拒否・記録非変更。終了後は子JVMで再読込み/追記成功。separateJvmCannotAccessOrUpdateRegistryWhileOwnerHoldsNecessaryLock |
+| S54A-10 | P2-C47-07/08、55～58 | 同一Lifecycleロックを共有する2インスタンスを並行実行し、旧原本比較後の保存順序を注入。保存1件＋古いSnapshot拒否1件で履歴を維持。twoInstancesSharingOneLifecycleCannotLoseAnUpdate |
+
+全37実行で専用の既存DBのバイト列・mtime・journal/WAL/SHMを前後照合する。起動判定・許可・通常自動作成・S00/READYガードは05-4-B/C/D、復旧コマンドの許可/照合/実行と冪等性は05-5で検証する。新規のWindows保存テストは対応OSで実行し、非対応OSでは既存テストを無効化せず、この追加クラスだけを対象外にする。
 
 ### STEP05-3-Rの追加回帰（2026-12-08）
 

@@ -944,7 +944,36 @@ DB不存在、管理記録不存在、再インストール、JAR名・版変更
 
 利用管理記録を含むユーザーデータ領域全体が外部操作で削除された場合、端末内に過去利用の証拠が残らず、本当の初回と完全には区別できない。DB単体の不在は独立した管理記録で検出し、判定材料が残る場合は不明状態を初回扱いしない。この検出限界を、データ領域全体の削除後も復旧できる保証とはしない。
 
+##### 12.2.1.1 利用管理記録の保存API・形式（STEP05-4-A）
+
+`DatabaseUsageRegistry.open(LifecycleProcessLock)`は元ロックの正規化済みhomeから固定保存先を導く。任意の別home/保存先は渡せない。open/readはディレクトリを作らない。`read()`は元のLifecycleロック、`save(Snapshot, DatabaseProcessLock, DatabaseUsageRecord)`は両ロックを必要とする。SnapshotはそのRegistryインスタンスだけで使える読取り証拠で、記録の生バイトと世代の一致を保存時に再確認する。旧ロックを解放して再取得しても旧Registryは利用不可。呼出側は全操作の終了まで元ロックを保持する。
+
+同一JVM内でも、元LifecycleProcessLockオブジェクトを共有する全Registryインスタンスのread/saveを共通モニタで直列化する。インスタンスごとの同期だけに依存しない。一方の保存後は他方の旧Snapshot保存を拒否し、後勝ちによる履歴消失を防ぐ。OSロックの取得順序を変えず、保存内で新しいOSロックを取得しない。
+
+JSONはUTF-8、記録形式`formatVersion=1`。これはSQLiteのuser_versionと独立しており、旧版からの自動変換はない。必須キーの欠落・未知キー・重複キー・末尾JSON・型の暗黙変換を許可しない。nullを許す項目もキーは必須とする。
+
+| 項目 | 形式・契約 |
+|---|---|
+| formatVersion / revision | 記録形式1、非負64bit整数。初回保存0、以後は直前revision＋1。DBスキーマ版とは別 |
+| state | UNINITIALIZED / INITIALIZING / READY / FAILEDだけ。STARTING/VALIDATING等のメモリ状態や廃止状態は保存しない |
+| currentDatabase / usedDatabases | 現在のDB（null可）と現在を含む利用済みパスの追記一覧。新対象の準備中は旧現在DBを保持できる |
+| operationId / history | 最後/処理中のUUID（未利用時のみnull）と追記専用Event配列。過去のEventや利用済みパスを削除・書換えしない |
+| Event | operationId、action、targetDatabase、temporaryDatabase（null可）、stage、failureReason（null可）、at（UTC Instant）、recovery（null可）。同じ処理IDの進捗も新Eventとして追記する |
+| action | INITIALIZE / REGISTER_EXISTING / RETRY_INITIALIZATION / REPAIR_REGISTRY / REGISTER_RESTORED。値の保持だけで復旧コマンドは実装しない |
+| stage / failureReason | 内部工程の非空ラベルと失敗理由。stageは起動状態とは別で、実際の工程との対応・遷移許可はB/C/05-5が決める。読取りで別の工程へ補正しない |
+| Recovery | sourceDatabase、sourceOperationId（null可）、restoredAt（通常修復等ではnull可）、registeredAt、result、backup（null可）、evidence（保全資料絶対パス一覧） |
+| Backup | path、takenAt、sourceDatabase、schemaVersion=1、validationRecord、sha256（未記録時null、存在時64桁hex）。復元先登録のEventはbackup/restoredAt/evidenceを必須とする |
+
+パスは正規化した絶対文字列。新しく追加する対象/利用済みパスと現在DB変更には一致するDBロックを要求し、共通パス管理で再確認する。過去パスは読取りで実ファイルの存在を要求したり、再解決して履歴を書換えたりしない。UNINITIALIZEDは現在/過去パス・処理・履歴が空の記録だけで、既存履歴の巻戻しには使えない。READYは現在DBと最後の対象が一致し、FAILEDは失敗理由を持つ。既存記録の更新には新Eventを必要とする。これは記録構造の整合性検査であり、DB検証・作成許可・正式な状態遷移の判定ではない。
+
+読取り結果はPRESENT / MISSING / CORRUPT（空ファイル/JSON構文）/ INVALID_FORMAT（構造・型・内容）/ ACCESS_UNAVAILABLE / UNSUPPORTED_FORMAT（形式版・状態・アクション等）/ HISTORY_UNKNOWN。不足した履歴項目、未完了の保存資料、原本が不在でも過去の保存資料が残る場合はHISTORY_UNKNOWN。Snapshot.evidenceは検出したintent/pending/previous/doneの一覧を返し、異常時にも保全資料を後続へ渡す。MISSINGはファイル不在の観測だけで、UNINITIALIZEDへ変換しない。領域だけの残存や外部DB/バックアップとの照合を含む履歴不明・初回の最終分類はBが行う。異常読取り結果からの通常saveは拒否し、明示修復は05-5へ残す。
+
+保存は同じconfigディレクトリの一意な`database-state.json.<UUID>.intent`へ保存予定JSONをCREATE_NEW/force(true)で記録し、旧原本があれば同じUUIDの`.previous`へ生バイトを保全、`.pending`へ予定JSONを書いてforce/closeする。再照合後に`.pending`を原本へATOMIC_MOVEで置換し、原本のバイト一致確認後だけ`.intent`を`.done`へ原子的に改名する。古い`.previous`/`.done`は自動削除しない。保存資料のUUIDは保存試行IDで、JSON内の初期化/復旧処理IDとは区別する。
+
+SAVEDは置換後確認・完了資料の保存まで成功した場合だけ。保存前拒否はREFUSED、一時書込みや原子的置換非対応等の確定失敗はNOT_SAVED、置換応答/事後確認/完了資料の失敗はUNCONFIRMEDとする。非原子的な上書き/コピーへの切替えはない。失敗したインスタンスは再保存を拒否し、残存intent/pendingを検出した再読込みもHISTORY_UNKNOWNとして保全資料を返す。次回の復旧は原本だけから成否を推測せず資料と照合する。対応境界はWindows/JDK21の既定provider・ローカルNTFS。電源断時の全ストレージ保証や非対応FSへの拡張はしない。
+
 #### 12.2.2 初期化失敗・利用管理記録の明示的な復旧
+
 
 停止・元DB一式と利用管理記録／ログの保全・現行版バックアップの検証・未使用パスへの復元は[利用ガイド](phase1-guide.md#dbの手動バックアップと復元)に従う。以下のPhase2専用コマンドはSTEP05-5の実装対象であり、現在の実行可能機能ではない。復旧GUI・自動バックアップは追加しない。FAILEDの削除・手動書換え・UNINITIALIZEDへの巻戻しを復旧に使わない。
 
@@ -1203,7 +1232,10 @@ src/test/java/jp/hanaawase/
 | 05-1 | Spring Boot導入・ブラウザ表示 | 基本画面・Web起動 |
 | 05-2 | Phase1との接続・回帰テスト | 既存機能・共通更新制御の基盤 |
 | 05-3 | SQLiteの初回準備・既存DB利用 | DB準備・検証・共通ファイルロック |
-| 05-4 | 利用管理記録・異常時停止 | 安全な初回起動・異常判定 |
+| 05-4-A | 利用管理記録の実装 | 利用管理記録の永続化・保存契約・検証 |
+| 05-4-B | DB状態分類・起動判定 | 初回・既存・不在・異常の安全な判定 |
+| 05-4-C | 正式DB作成・状態遷移・中断保護 | 正式許可・事前記録・公開・失敗時保全 |
+| 05-4-D | S00・ReadinessGuard・統合検証 | 正式起動状態と通常操作のガード・全体結合 |
 | 05-5 | バックアップ・復元・復旧 | DB保全・バックアップ検証・復元・利用管理記録の復旧手順 |
 | 05-6 | JAR化・オフライン・CI検証 | 配布・自動テスト基盤 |
 | 06 | プレイヤー管理・試合開始 | プレイヤー・試合の登録 |
@@ -1300,6 +1332,17 @@ R05の基盤検証には別DBでもWeb二重起動と専用コマンド競合を
 この段階ではDatabaseUsageRegistryによる本当の初回起動の判定は未完成である。DBの不存在だけを根拠に、通常起動時に新規DBを自動作成する経路へ接続しない。第12.3章の作成処理は本工程では専用の検証経路に限定し、管理記録の事前記録・中断保護・READYへの公開を含む通常起動時の安全な自動作成はSTEP05-4で完成させる。共通ファイルロックも初回判定の代わりにはしない。
 
 #### 14.3.4 STEP05-4：利用管理記録・異常時停止
+
+2026-12-08工程分割：STEP05-4は以下のA→B→C→Dを順に行う総称とする。下記の従来の作業・検証・完了条件、76受け入れ条件と207設計ケースを削減しない。05-4-D完了まで05-4全体完了とはしない。
+
+| 工程 | 作業・完了条件 | 主なケースとの対応 |
+|---|---|---|
+| 05-4-A：利用管理記録の実装 | DatabaseUsageRegistryの形式・読取り分類・両ロック下の保存・原子的置換・履歴/失敗保全。通常起動へ接続しない | P2-C41-01/02・42-03・47-01/05/07・55～58の記録管理基盤だけ |
+| 05-4-B：DB状態分類・起動判定 | 作成前状態と両ロック後の最新状態、6分類、履歴不明と初回の区別、検証結果/内部原因の型付き判定。AのMISSINGを未利用と推測しない | P2-C40～47、55～58の判定部分。S53-R03の正式分類も担当 |
+| 05-4-C：正式DB作成・状態遷移・中断保護 | Bの正式許可とAのINITIALIZING保存成功後にPreparationへ接続。事後記録・公開後失敗・状態遷移・中断保護 | P2-C40/44/47、55～58の作成/保存/中断部分 |
+| 05-4-D：S00・ReadinessGuard・統合検証 | メモリ/永続FAILEDの区別、S00と全通常操作の正式ガード、READY公開、A～Cと既存更新制御/終了の統合回帰 | P2-C38～48、55～58、63～69の関連制御。復旧実処理は05-5 |
+
+14.4の依存順の05-4を05-4-A→B→C→Dへ展開する。14.5と要件/画面/テスト文書中の既存「05-4」はこの4工程全体を指す。Aの記録にあるREADYは永続的な事実を表す値であり、WebのREADY公開・利用許可ではない。
 
 | 区分 | 内容 |
 |---|---|
