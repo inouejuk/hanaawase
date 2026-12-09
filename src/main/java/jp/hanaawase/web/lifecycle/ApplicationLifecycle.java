@@ -10,7 +10,7 @@ import org.springframework.context.event.ContextClosedEvent;
 
 /**
  * Process resource scope. Preparation is not permission to use the application.
- * STEP05-4 must supply registry selection/authorization and guard every business caller.
+ * STEP05-4-B supplies registry selection/decisions; C/D supply durable authorization and readiness.
  */
 public final class ApplicationLifecycle implements AutoCloseable, ApplicationListener<ContextClosedEvent> {
     public enum State { NOT_STARTED, LOCK_UNAVAILABLE, AUTHORIZATION_REQUIRED, PREPARED_AWAITING_PERMISSION, PREPARATION_FAILED, STOPPING, CLOSED, CLOSE_UNCONFIRMED }
@@ -18,6 +18,8 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     private final Path home;
     private final String explicit;
     private final DatabasePreparation.CreationAuthority authority;
+    private final boolean createRequested;
+    private DatabaseStartupDecision startupDecision;
     private LifecycleProcessLock lifecycle;
     private DatabaseProcessLock lock;
     private ValidatedDatabase database;
@@ -30,14 +32,43 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     private boolean stopping;
     private int active;
 
-    /** Production uses no creation authority until STEP05-4 supplies a trusted registry adapter. */
-    public ApplicationLifecycle(Path home, String explicit) { this(home, explicit, null); }
+    /** Production uses no creation authority until STEP05-4-C supplies a trusted registry adapter. */
+    public ApplicationLifecycle(Path home, String explicit) { this(home, explicit, false, null); }
     public ApplicationLifecycle(Path home, String explicit, DatabasePreparation.CreationAuthority authority) {
-        this.home = home; this.explicit = explicit; this.authority = authority;
+        this(home, explicit, false, authority);
+    }
+    public ApplicationLifecycle(Path home, String explicit, boolean createRequested, DatabasePreparation.CreationAuthority authority) {
+        this.home = home; this.explicit = explicit; this.createRequested = createRequested; this.authority = authority;
     }
 
     public synchronized void start() {
         if (state != State.NOT_STARTED) throw new IllegalStateException("Lifecycle cannot be restarted");
+        if (authority == null) {
+            // B is observation only: candidates never invoke Preparation or save the registry.
+            startupDecision = DatabaseStartupDecision.inspect(home, explicit, createRequested);
+            lifecycle = startupDecision.lifecycleLock(); lock = startupDecision.databaseLock();
+            database = startupDecision.validatedDatabase(); before = startupDecision.beforeCreation();
+            failure = startupDecision.failure();
+            var verification = startupDecision.verification();
+            cause = verification != null ? verification.cause() : switch (startupDecision.reason()) {
+                case INVALID_HOME, INVALID_PATH, INVALID_CONFIGURATION -> DatabaseVerifier.Cause.INVALID_PATH;
+                case LIFECYCLE_CONFLICT, DATABASE_CONFLICT, LOCK_UNAVAILABLE -> DatabaseVerifier.Cause.LOCK_REQUIRED;
+                case ACCESS_UNAVAILABLE -> DatabaseVerifier.Cause.ACCESS_UNAVAILABLE;
+                case NONE -> DatabaseVerifier.Cause.NONE;
+                default -> DatabaseVerifier.Cause.UNVERIFIABLE;
+            };
+            unsafeClose = cause == DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED
+                    || ExistingDatabaseConnections.cleanupUnconfirmed(failure);
+            if (lifecycle == null || startupDecision.stage() == DatabaseStartupDecision.Stage.DATABASE_LOCK
+                    || startupDecision.stage() == DatabaseStartupDecision.Stage.PATH_SELECTION) state = State.LOCK_UNAVAILABLE;
+            else if (startupDecision.reason() == DatabaseStartupDecision.Reason.NONE && database != null) state = State.PREPARED_AWAITING_PERMISSION;
+            else if (startupDecision.category() == DatabaseStartupDecision.Category.FIRST_START
+                    || startupDecision.category() == DatabaseStartupDecision.Category.EXPLICIT_DATABASE_MISSING) state = State.AUTHORIZATION_REQUIRED;
+            else state = State.PREPARATION_FAILED;
+            return;
+        }
+        // Preserve the explicit trusted STEP05-3 adapter used by existing preparation tests.
+        // Production supplies no authority; C will connect its separate save/authorization contract.
         try {
             // Always before DB selection, directory creation, or any future registry access.
             lifecycle = LifecycleProcessLock.acquire(home);
@@ -75,6 +106,7 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     }
 
     public State state() { return state; }
+    public synchronized DatabaseStartupDecision startupDecision() { return startupDecision; }
     public DatabaseVerifier.Cause cause() { return cause; }
     public synchronized Throwable failure() { return failure; }
     public synchronized BeforeCreation beforeCreation() { return before; }

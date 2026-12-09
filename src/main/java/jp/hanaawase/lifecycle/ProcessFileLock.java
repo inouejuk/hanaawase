@@ -15,7 +15,7 @@ final class ProcessFileLock implements AutoCloseable {
     static ProcessFileLock acquire(Path path) throws IOException {
         Path key = DatabasePaths.realOrCandidate(path.toAbsolutePath().normalize());
         synchronized (HELD) {
-            if (!HELD.add(key)) throw new IOException("Lock already held in this JVM: " + path);
+            if (!HELD.add(key)) throw new ProcessLockConflictException(path, null);
         }
         FileChannel channel = null;
         FileLock lock = null;
@@ -25,8 +25,8 @@ final class ProcessFileLock implements AutoCloseable {
             if (Files.exists(key, LinkOption.NOFOLLOW_LINKS)) DatabasePaths.requireSingleLink(key);
             channel = FileChannel.open(key, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             try { lock = channel.tryLock(); }
-            catch (OverlappingFileLockException overlap) { throw new IOException("Lock already held: " + key, overlap); }
-            if (lock == null) throw new IOException("Lock already held: " + key);
+            catch (OverlappingFileLockException overlap) { throw new ProcessLockConflictException(key, overlap); }
+            if (lock == null) throw new ProcessLockConflictException(key, null);
             DatabasePaths.requireSingleLink(key);
             return new ProcessFileLock(key, channel, lock);
         } catch (IOException | RuntimeException | Error failure) {

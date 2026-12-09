@@ -6,16 +6,16 @@
 
 | 項目 | 最新の確認内容 |
 |---|---|
-| 最終更新日 | 2026-12-09（日本時間）。文書管理の整理・証拠照合のみ。アプリ検証の再実行なし |
-| ブランチ・基準コミット | `main` / `6320ad0d12dfcda0fe02c5f5647d5e719a9aceea`（STEP05-4-Aを含む） |
-| 作業ツリー | cleanではない。今回の文書整理による既存文書8件の未ステージ変更と新規文書2件。index差分なし。実装・既存成果報告書は基準コミットと一致。この作業ではcommit/push/reset・ステージ操作なし |
-| 現在の到達工程 | **STEP05-4-A完了**。STEP05-1、05-2-A～D、05-3-A～Cおよび05-3-Rの基盤が完了。STEP05全体・MVPは未完了 |
-| 次の着手工程 | **STEP05-4-B：DB状態分類・起動判定**。今回未着手。実装は別の作業指示で開始する |
+| 最終更新日 | 2026-12-09（日本時間）。B完了。最終全回帰510件成功、S54B-R01は承認済みの厳密確認で解決 |
+| ブランチ・基準コミット | `main` / `2093c3c51c759079374eb5ccc9df878faf906586`（STEP05-4-Aと文書管理整理を含む） |
+| 作業ツリー | B開始時clean。現在はBの未コミット実装・テスト・文書差分あり。commit/push/reset・ステージ操作なし |
+| 現在の到達工程 | **STEP05-4-Bまで完了（判定基盤）**。STEP05全体・MVPは未完了 |
+| 次の着手工程 | **STEP05-4-C**。Bの担当範囲は合格。C以降は未着手 |
 | 対応範囲 | 検証済み基盤はWindows / JDK21。DBの新規公開・管理記録の原子的保存は既定Windows provider・ローカルNTFSの承認済み範囲。Linux新規公開は未対応で拒否。Linux既存DB利用等は未検証 |
 | 主要実行環境 | Java21、Spring Boot4.0.10、SQLite JDBC3.50.3.0、現行DB `user_version=1`・8テーブル。既存検証実測はTemurin21.0.12.1、Maven3.10.1、Node22.13.0。CLIのJackson2.21.4とWebのJackson3系を分離（pom.xml、05-1結果§3） |
 | Web・開発配置 | `127.0.0.1:8080/startup`。ローカルMavenは`.mvn/wrapper/bin/mvn.cmd`（正式Wrapper未導入）、依存キャッシュ`build/ci-m2`、生成物`build/`・`target/`。実行方法は[README](README.txt) |
 
-基準の確認資料：[今回の文書整理結果](phase2-document-maintenance-results.md)、[STEP05-4結果](phase2-step05-4-results.md) A-7。OS製品名の観測差など、未確定の環境情報はP2-V05に保持する。
+基準の確認資料：[文書整理結果](phase2-document-maintenance-results.md)、[STEP05-4結果](phase2-step05-4-results.md) A-7。OS製品名の観測差など、未確定の環境情報はP2-V05に保持する。
 
 ## 2. 開発進捗
 
@@ -36,9 +36,9 @@
 | 05-3-A パス・共通OSロック | 完了（Windows基盤） | Web/CLI・別JVM排他、読取り専用、リンク検査 |
 | 05-3-B 既存DB検証・安全な接続 | 完了（基盤） | version1・8表・マスタ・保存データ・固定証明 |
 | 05-3-C DB準備・Lifecycle接続 | 完了（承認済みWindows範囲） | 一時DB準備・検証・非置換公開・終了管理。正式許可は05-4 |
-| 05-3-R 重大不具合補修 | 完了 | S53-R01・R02解決。R03は05-4-Bへ |
+| 05-3-R 重大不具合補修 | 完了 | S53-R01・R02解決。R03の判定情報は05-4-Bで解決、表示接続はD |
 | 05-4-A 利用管理記録 | **完了（記録基盤）** | 保存・読取り・履歴・障害保全。起動許可への接続は後続 |
-| 05-4-B DB状態分類・起動判定 | 未着手 | 作成前状態と両ロック後の再確認、6分類・原因分類 |
+| 05-4-B DB状態分類・起動判定 | **完了（判定基盤）** | 6分類・候補・原因・再照合、担当68件を含む全510件成功。正式許可・作成・READYはC/D |
 | 05-4-C 正式DB作成・状態遷移・中断保護 | 未着手 | 正式許可・INITIALIZING事前保存・事後記録 |
 | 05-4-D S00・ReadinessGuard・統合検証 | 未着手 | 正式READY・全通常操作のガード・永続／メモリFAILED分離 |
 | 05-5 バックアップ・復元・復旧 | 未着手 | 専用2コマンド・正式登録・履歴・冪等性。手動保全手順は既存 |
@@ -60,8 +60,9 @@
 | JdbcUpdateTransactionと結果反映 | 同期TXのCOMMIT／rollback／close観測、結果記録後の反映。ROLLED_BACKは入力保持、UNKNOWN・反映失敗はrecoveryRequiredで更新停止。同一プロセス内解除なし。実GameService業務の同一Connection抽出はP2-H05 |
 | DatabasePaths / LifecycleProcessLock / DatabaseProcessLock | 共通正規化・非作成の選択・ハードリンク拒否、Lifecycle→DB→通常更新Coordinator→SQLite。CLI全更新にDBロック、7読取りはmode=ro。外部SQLiteツールの直接更新は協調排他を迂回できるため、稼働中の外部更新・リンク／移動／置換は禁止（利用ガイド「DBとロックファイル…」、設計12.1.1） |
 | DatabaseVerifier / DatabaseSchema / ExistingDatabaseConnections / ValidatedDatabase | version1・8表・制約・48枚／264点・物理／論理／保存再計算検証。安全な固定接続・元ロックスコープと結び付く証明。検証成功は正式READYの許可を代行しない |
-| DatabasePreparation / DatabaseResources / DatabasePublisher / ApplicationLifecycle | JAR内の既存SQL/CSV資源、一時DBの初期化・全検証・非置換公開、接続終了後のロック解放。本番は正式CreationAuthority未供給。既存DBは準備検証までで、未確認closeは必要なロックを保持して停止 |
-| DatabaseUsageRecord / RegistryCodec / DatabaseUsageRegistry | 固定homeの`.hanaawase/config/database-state.json`、形式版1、4保存状態、追記履歴、厳密JSON、両ロック下の原子的保存・旧バイト／intent等の保全。7種の読取りKindは記録の分類。起動の6分類・遷移許可への接続は未実装 |
+| DatabasePreparation / DatabaseResources / DatabasePublisher / ApplicationLifecycle | 一時DB準備・全検証・非置換公開・終了管理の既存基盤を維持。本番は正式CreationAuthority未供給。Bは判定を接続し、DB/記録を作らず、必要なロック用領域だけを準備する。未確認closeは元原因と必要なロックを保持して停止 |
+| DatabaseStartupDecision / ProcessLockConflictException | Lifecycle取得後の作成前状態、明示→記録→既定の選択、両ロック後と検証後の再照合、6分類・候補・Stage/Reasonを実装。外部の記録参照DB/backup/資料も観測。Cへの結果は元ロック・対象・Snapshot/証拠に束縛する。候補は作成/利用許可を与えない |
+| DatabaseUsageRecord / RegistryCodec / DatabaseUsageRegistry | 固定homeの`.hanaawase/config/database-state.json`、形式版1、4保存状態、追記履歴、厳密JSON、原子的保存・旧記録/intent等の保全。Bから読取りを接続済み。正式保存・状態遷移許可はC以降 |
 | Web画面・許可状態 | S00はDB未準備。業務GETはS00へ誘導、CSRF欠落／不正の更新は403、正当CSRFでも本番更新は503。S01～S13の業務機能・通常操作セッション開始画面等は利用不可。test-only URLは本番JARへ含めない |
 | 正式READY・自動作成・復旧 | 正式READY/ReadinessGuard、初回DB自動作成、永続FAILEDの正式接続、retry-initialization / repair-registryは未実装。管理記録のREADY値・準備済み証明だけでWeb利用を解禁しない。手動バックアップ／別パス復元の既存ガイドと専用コマンドを区別する |
 
@@ -73,8 +74,6 @@
 
 | 管理ID | 優先度・状態 | 内容 | 担当工程 | 解決条件 | 根拠・箇所 |
 |---|---|---|---|---|---|
-| S53-R03 | P2・未解決 | 空パス／Lifecycle競合等がLOCK_UNAVAILABLE・cause=NONE。停止と原因例外は保持するが正式分類不足 | 05-4-B（C/Dへ接続） | 工程／原因の型付き判定を6分類・S00・永続／メモリFAILEDへ正しく対応させる。停止安全性維持 | R3 R-7/R-8、設計12.2/14.3.4、R4 A-6 |
-| P2-H01 | P1・後続予定 | 本当の初回・履歴不明・利用済み不在を管理記録と照合する起動判断 | 05-4-B | Lifecycle後の領域作成前状態＋DBロック後最新DB/記録/一時DB/backup/保存資料を再照合。MISSING単独で未利用と推測しない。現行版以外・破損・アクセス不能は保全停止 | 設計12.2.1、R3 C-13、R4 A-6 |
 | P2-H02 | P1・後続予定 | 正式作成・状態遷移・異常中断保護 | 05-4-C | 正式許可＋INITIALIZING保存成功後だけPreparationへ進み、事後記録成功を確認。保存成否不明・公開後失敗はDB/資料を保持し停止。検証前に現在DBを切替えない | 設計12.2～12.3、R3 C-13、R4 A-6 |
 | P2-H03 | P1・後続予定 | 正式ReadinessGuard・S00・READYとFAILEDの接続 | 05-4-D | 読取り／表示準備／更新を含む全通常操作に正式ガード。ロック失敗時のメモリFAILEDと永続FAILEDを分離。recoveryRequiredやclose未確認をREADYで解除しない | 設計12.2/14.3.4、R3 C-13/R-3、R4 A-6 |
 | P2-H04 | P1・後続予定 | 明示再試行・記録修復・現行版backup復元先登録 | 05-5、05-6/10で再検証 | 2専用コマンド、元失敗ID／新復旧ID・保存資料照合、未使用先への復元、物理／論理検証、履歴保持・冪等性・中断保全。通常起動の自動修復や版0移行は追加しない | 設計12.2.2/12.4、利用ガイド「DBの手動バックアップと復元」、R3 C-13、R4 A-6 |
@@ -100,8 +99,11 @@ R2 D-8の207ID別「当時の確認範囲／後続範囲」とR-4、R3 C-13、R4
 
 | 管理ID | 優先度・状態 | 内容・解決根拠 | 担当工程・確認箇所 |
 |---|---|---|---|
+| S54B-R01 | P1・解決済み | 明示承認後、起動後の領域不存在期待をロック用2ディレクトリ＋隣接lockだけの完全一致へ更新。DB/記録/一時DB非作成・作成前状態・未許可/更新拒否・元ロック保持を検証。既存26件を維持し全回帰合格 | 05-4-B、R4 B-10、approval-resolution.md、final4-full-reports/ |
+| P2-H01 | P1・判定基盤完了 | 作成前状態と記録、両ロック前後/検証後の再照合と6分類を接続。担当68件を含む全510件成功。正式許可・作成・READYはP2-H02/03 | 05-4-B、設計12.2.1.2、R4 B-2/B-8/B-10 |
 | S53-R01 | P1・解決済み | 非SQL例外／重複失敗／close未確認時の原因・接続・必要なOSロックを保持し、追加受付を拒否。元Probe＋追加25件で再現解消、終了後取得を検証 | 05-3-R、R3 R-2/R-3/R-8、ConnectionCleanupRegressionTest |
 | S53-R02 | P1・解決済み | CHECK/DEFAULT正規化が引用数値等を同一視する問題を修正。種別・文脈・文字列を保持し、未証明差を拒否。追加15件と元Probeで確認 | 05-3-R、R3 R-2/R-4/R-8、DatabaseVerifierTest |
+| S53-R03 | P2・判定情報修正済み | 空パスをPATH_SELECTION/INVALID_CONFIGURATION・INVALID_PATH、Lifecycle競合をLIFECYCLE_LOCK/LIFECYCLE_CONFLICT・LOCK_REQUIREDとして保持し、実行ケースで確認。Dの正式S00/FAILED接続はP2-H03に残す | 05-4-B、R4 B-2/B-5、S54B-12 |
 | P2-R01 | P2・基盤完了 | R1 §12、R2 A→B/C/Dの所有・期限・NEW/EDIT・token・記録は実装済み。R2 D-11のOSロック・固定接続・Lifecycle/終了基盤も05-3-Rまでで接続済み。業務接続・正式起動はP2-H群に残す | R2 R-2/R-4、R3 C-13/R-8、R4 A-7 |
 | P2-D01 | P3・文書修正済み | CSRF前段必須→共通入口で所有・token・期限等という順序を明記。実装・保護要件は変更なし | 今回、設計6.1.1/7.2・要件6.4、R2 D-10項目1/R-3 |
 | P2-D02 | P3・文書整合済み | A/B/C＝seat1/2/3、回戦番号固定親と実担当者の関係を採用ルールで明確化。version1/8表・起動6分類を再確認。旧版移行の有効仕様はない | 今回、採用ルール§2、Phase1要件P-05/7.1・機能F-09、Phase2要件P2-F08/設計12.2.1。SQL表現残件はP2-M01 |
@@ -109,30 +111,27 @@ R2 D-8の207ID別「当時の確認範囲／後続範囲」とR-4、R3 C-13、R4
 
 ## 5. 最新の検証結果
 
-以下は**過去に実行した検証の照合結果**。今回の文書整理でアプリ全回帰・Phase1・Node・HTTP・browserを再実行していない。実行当時の対象は`ae2fd3de18473ca4e975f5425228571692f1ac84`＋STEP05-4-Aの未コミット差分で、現在の`6320ad0d12dfcda0fe02c5f5647d5e719a9aceea`に含まれる実装である。Aの主要3クラスと新規テストは[最終ソースhash](build/phase2-verification/step05-4-A/final-source-hashes.json)と今回の実ファイルが一致する。今回の文書変更で検証済み実装を更新していない。
+対象は基準HEAD `2093c3c51c759079374eb5ccc9df878faf906586`＋Bの未コミット差分。**最終Maven全回帰は21クラス510件成功、Failures/Errors/Skipped各0。B担当68件と既存20クラス442件を含む。** 初回不合格と中断の履歴は成果報告書B-5/B-7/B-9、最終結果はB-10を参照する。
 
 | 実施日時（JST） | 検証・確定結果 | 証拠・対象の注意 |
 |---|---|---|
-| 2026-12-08 15:39:03完了 | **Maven/JUnit 20クラス442件、Failures0/Errors0/Skipped0、BUILD SUCCESS・exit0** | [final2-maven.log](build/phase2-verification/step05-4-A/final2-maven.log)、[最終集計](build/phase2-verification/step05-4-A/final-totals.json)、同final-reports/。既存405＋Registry37。R4 A-7で2026-12-09確定 |
-| 2026-12-08 15:28頃 | Registry単独37件、失敗／エラー／スキップ0 | step05-4-A/final-registry3.log。保存障害8種、同一/別JVM競合、履歴・非変更を含む |
-| 2026-12-08 15:13頃 | Phase1単独・厳格コンパイル、62＋7,778＋164＝**8,004項目成功**・exit0 | step05-4-A/phase1.log・phase1-exit.txt。Mavenブリッジ3件の内部検証をJUnit件数に二重加算しない |
-| 2026-12-08 15:30頃 | Registry本番3クラスjavac --release21 / -Xlint:all / -Werror成功・exit0 | step05-4-A/final-registry-lint.log・final-registry-lint-exit.txt |
-| 2026-12-08 15:15頃 | Nodeデータ48枚/264点・正常4/不正12/役41、スキーマ12項目成功・両exit0 | step05-4-A/node-data.log・node-schema.log・node-exits.txt。既存Nodeを隔離ミラーで実行 |
-| 2026-12-09 10:04頃 | 実JARのHTTP21項目成功、127.0.0.1限定・専用homeにDB/管理領域非作成 | [http-summary.json](build/phase2-verification/step05-4-A/http-summary.json)、同RunRoot/http-results.json・server.log。終了は専用JVM強制終了。正常終了検証は既存JUnitと区別 |
-| 2026-12-09（A最終確定） | JAR資源3点、実装17classが同じMavenビルドのoriginal JARと一致、Test/Probe/Worker混入0 | step05-4-A/jar-check.json。実JAR SHA-256 `368B3413129EB3926E75628A6E54E41F11456DAC5EA48BDAFD4D593AC8269DB6`。後で再生成されたtarget/classesを比較基準にしない（R4 A-7） |
-| 2026-12-07（05-1） | 既存Chrome/Edge headlessでS00・404、3viewport×2browser×2画面＝12組成功 | step05-1/browser-results.json・browser.log、R1 §8。以降のstatus／業務画面・通常ウィンドウ・200%の証拠として流用しない |
+| 2026-12-09 13:05:09完了 | Maven offline clean verify：**510件成功、Failures/Errors/Skipped各0、BUILD SUCCESS・exit0、JAR生成成功** | final4-maven.log・final4-maven-exit.txt・final4-maven-summary.json、final4-full-tests.json・final4-full-totals.json・final4-full-reports/。既存20クラスの実行数を維持 |
+| 同全回帰内 | B担当68件、S53-R01終了25件・DB検証66件・Registry37件・OSロック10件・実Web起動/終了11件、既存更新/CSRF等成功 | final4-full-reports/。実子JVM競合、元原因/必要なロック保持、状態変化・判定流用拒否を含む |
+| 2026-12-09 13:06:52完了 | Phase1単独：Java21厳格コンパイルと**8,004項目成功・exit0** | phase1-final.log・phase1-final-exit.txt・phase1-final-summary.json。Maven完了後に実行。JUnitへ二重加算しない |
+| 2026-12-09 11:32頃（再開前） | Node：48枚/264点・正常4/不正12/役41、スキーマ12項目成功、両exit0 | node-data.log・node-schema.log・node-exits.json。隔離ミラー。今回再実行なし |
+| 2026-12-09 11:51頃（再開前） | 本番変更5クラス：Java21 -Xlint:all -Werror成功・exit0 | lint-isolated.log・lint-isolated-exits.json。以後Java実装変更なし、今回再実行なし |
+| 今回再開後 | 保全・ソース・文書の最終確認 | source-final4-before.json・source-final-tested.json・final-checks.json、protected-resume-before.json・protected-after.json・protection-comparison.txt。76条件/207ケース・工程表・旧A原文を維持、実データ不変、diff --check成功 |
 
-証拠の共通接頭辞は`build/phase2-verification/`。詳細と実行コマンドはR4 A-5/A-7を参照する。旧失敗ログは原因・補修の証拠として保持し、最終成功ログと区別する。
+証拠の共通接頭辞は`build/phase2-verification/step05-4-B/`。11:46:23完了の初回506件中1件不合格はS54B-R01。明示承認後のfinal2はDatabaseVerifierTest中に中断し、final2-maven.logとinterrupted-final2-reports/に保存。再開後のfinal3は全510件成功したが、記録用PowerShellが既存stderr警告で終了し、Maven自身の終了コードと後半ログを取得できなかった（final3-capture-issue.md・final3-full-reports/）。記録方法を補修し、同じJava/テストソースをfinal4として再実行して完了と終了コードを取得した。中断・証拠不足をMaven成功へ置き換えていない。
 
-実利用データの最終保全確認（2026-12-09、R4 A-7）：DBは102400 bytes、mtime UTC `2026-11-26T07:29:41.1323964Z`、SHA-256 `A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE`で作業前後一致。journal/WAL/SHM/DB lock、実利用homeの`.hanaawase`/`.hanaawase-lifecycle.lock`は前後不存在、DDL2点・CSVも不変、既存backup操作なし。根拠はstep05-4-A/protected-before.json・protected-after.json・protection-comparison.txt（MATCH）。
+実利用DBのSHA-256は`A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE`、102400 bytes、mtime UTC `2026-11-26T07:29:41.1323964Z`で不変。副ファイル・DB lock・実利用homeの管理領域/Lifecycle lockは不存在、DDL2点・札CSV不変。既存backupへの操作なし。
 
-今回実施した確認は文書／リンク／ケースIDと工程表の維持、過去証拠・ソースhash照合、実装・実利用データの前後不変、`git diff --check`。結果と比較資料は[今回結果](phase2-document-maintenance-results.md)および`build/phase2-verification/document-maintenance-20261209/`に保存する。アプリ全体受け入れ、CI・配布・実browser等の未確認は4.2のとおり。
+今回追加の実JAR HTTPスモーク・実ブラウザ・正式CI/配布・実機/実戦は未実施。全回帰の実Web試験や過去AのHTTP確認を代替合格とせず、4.2の担当と解決条件を維持する。
 
 ## 6. 次工程
 
-次は**STEP05-4-B（DB状態分類・起動判定）**。現時点の記録照合では着手を妨げる現工程の不合格・未解決P1はない。S53-R01/R02解決、05-4-A完了と442件成功を基準に、別途の作業指示で着手できる。今回の文書整理はここで終了し、Bの実装・C/Dの先行実装は行わない。
+**STEP05-4-Bは完了。次はSTEP05-4-C（未着手）。** S54B-R01は明示承認されたテスト契約と最終全回帰で解決した。今回の再開はBの検証と報告で終了する。
 
-- 着手条件：AGENTSと本書を読み、Aの保存契約・元ロックスコープ・現在の文書差分を確認。本番503・recoveryRequired停止・接続終了未確認時の両ロック保持を維持する。
-- 担当範囲：P2-H01とS53-R03。Lifecycle取得後の領域作成前状態を保持し、共通パス選択と両ロック後の最新状態を照合して6分類・工程／原因を判定する。AのMISSING・READY値だけで初回／利用許可を決めない。
-- 完了条件：初回・正常既存・利用済み不在・手動指定不在・破損・非対応、記録不明／アクセス不能・設定／ロック失敗の安全な判定を検証し、正式許可・事前保存・READY公開をC/Dへ渡す。Bの判定成功だけで通常自動作成やWeb更新を解禁しない。担当テスト・Maven全回帰・Phase1単独と必要なNode/別JVM検証、非変更確認、証拠・申し送り・本書更新を完了する。
-- 必読箇所：[要件](phase2-requirements.md)6.1～6.4・P2-T40～47/55～58、[画面設計](phase2-screen-design.md)S00、設計12.1.1/12.2～12.3/14.3.4～14.5、[テスト](phase2-test-cases.md)P2-C40～47/55～58、R3 C-13/R-7/R-8（S53-R03）、R4 A-2/A-3/A-6/A-7。76条件・207設計ケースと05-4-A→B→C→Dの分割を維持する。
+- CはAGENTS・本書・R4 B-8/B-10、設計12.2/12.3/14.3.4と関連ケースを確認する。05-4-A→B→C→Dの分割、76条件/207ケース、既存8表/札/計算・安全要件を維持する。
+- 元の判定・両ロック・対象で`checkCurrent`を通し、同じRegistry/Snapshotから正式許可＋INITIALIZING保存のSAVED確認後だけPreparationへ進む。保存前B判定をCの保存後へ流用しない。正常な未管理version1 DBは全検証済み登録候補として扱う。
+- Cの担当は正式作成/成功記録・中断/失敗保全（P2-H02）。READY/ReadinessGuard・S00はD（P2-H03）、復旧は05-5（P2-H04）。本番503・recoveryRequiredと終了未確認時の元原因/必要なロック保持を維持する。

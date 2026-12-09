@@ -984,6 +984,26 @@ JSONはUTF-8、記録形式`formatVersion=1`。これはSQLiteのuser_versionと
 
 SAVEDは置換後確認・完了資料の保存まで成功した場合だけ。保存前拒否はREFUSED、一時書込みや原子的置換非対応等の確定失敗はNOT_SAVED、置換応答/事後確認/完了資料の失敗はUNCONFIRMEDとする。非原子的な上書き/コピーへの切替えはない。失敗したインスタンスは再保存を拒否し、残存intent/pendingを検出した再読込みもHISTORY_UNKNOWNとして保全資料を返す。次回の復旧は原本だけから成否を推測せず資料と照合する。対応境界はWindows/JDK21の既定provider・ローカルNTFS。電源断時の全ストレージ保証や非対応FSへの拡張はしない。
 
+##### 12.2.1.2 起動判定の実装契約（STEP05-4-B）
+
+`DatabaseStartupDecision`は第12.2章の手順1～9を実施し、元のLifecycle/DBロック、選択元・対象パス、領域作成前状態、管理記録Snapshot、残存資料、検証結果を一体で保持する。`Category`は既存6分類、`Stage`/`Reason`は判定不能・停止原因、`Candidate`は後続処理の候補を示す。記録のKind・状態、VerifierのVerdict/Causeも保持し、検証不能を破損確定へ変換しない。
+
+| 観測結果 | 分類・候補／停止 |
+|---|---|
+| 履歴・中断がなく、既定DB不在、手動指定なし。MISSINGは領域作成前の不存在と残存証拠なしも必要。UNINITIALIZEDは過去の保存資料も照合 | FIRST_START / AUTOMATIC_CREATION候補 |
+| 全検証VALIDの既存DB | EXISTING_DATABASE。同じ現在DBはEXISTING_USE、記録なし／別対象はEXISTING_REGISTRATION候補。既存対象への作成指定は拒否 |
+| 現在／過去利用・処理対象のパスにDB不在 | USED_DATABASE_MISSING、作成指定でも停止 |
+| 手動指定先不在 | EXPLICIT_DATABASE_MISSING。絶対パス・今回の明示作成・未使用・履歴確定の全条件を満たす場合だけEXPLICIT_CREATION候補 |
+| Verifier INVALID、INVALID_FORMAT/CORRUPTION/FOREIGN_KEY_VIOLATION/LOGICAL_INCONSISTENCY | CORRUPT_DATABASE、保全停止 |
+| Verifier INVALID、VERSION_MISMATCH/SCHEMA_MISMATCH/MASTER_MISMATCH | UNSUPPORTED_DATABASE、保全停止。版0/2/未知版の変換なし |
+| UNVERIFIABLE、記録異常、履歴不明、INITIALIZING/FAILED、中断資料、アクセス／ロック失敗、前後状態変化 | 分類を無理に確定せずCandidate=NONE。Stage/Reason・元のKind/Verdict/Cause・例外／資料を保持して停止 |
+
+ロック前にユーザーデータ領域と選択先の関連DB／一時DB／backup等を観測し、ロック直前・取得後・検証後に再照合する。記録が参照する過去DB・一時DB・backup・保全資料は両領域の外側でも観測する。不在の過去パスを履歴から削除したり、実体解決し直して記録を書き換えたりしない。今回のDBロックが必要とする新規ディレクトリとその隣接lockだけを区別し、起動前からある領域を新規扱いしない。既存ディレクトリの実体・ファイルの内容／属性・選択結果が変化すれば停止する。管理記録のない正常な既存DBは全検証後の正式登録候補として維持し、不在先の未利用推測と区別する。
+
+Cへは同じ判定オブジェクトと元の両ロックを引き継ぐ。`checkCurrent(lifecycle, databaseLock, target)`で対象・元のロック所有・記録・観測事実を再照合し、同じRegistryインスタンスとSnapshotを使ってCの正式許可・INITIALIZING事前保存へ接続する。別パス・新たに取得したロック・解放済みロック・古い証拠には流用できない。C自身の保存で記録が変化した後は、保存前のB判定を再利用して作成を許可しない。BはRegistry保存・正式DB作成／公開・CreationAuthorityの実行・正式READYを行わない。既存のSTEP05-3専用Javaテストの明示許可アダプタと、本番の判定候補を区別する。
+
+S53-R03は空パスをPATH_SELECTION/INVALID_CONFIGURATION（既存Cause=INVALID_PATH）、観測したLifecycle競合をLIFECYCLE_LOCK/LIFECYCLE_CONFLICT（LOCK_REQUIRED）として保持する。実際のファイルアクセス失敗を競合と推測せず、Dが正式S00/FAILEDへ接続する。既存の広い準備状態表示と本番更新503は維持する。
+
 #### 12.2.2 初期化失敗・利用管理記録の明示的な復旧
 
 

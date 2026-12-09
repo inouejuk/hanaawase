@@ -227,11 +227,19 @@ class DatabasePreparationTest {
         lifecycle.close(); assertThat(outstanding.isClosed()).isTrue();
         try (var life = LifecycleProcessLock.acquire(home); var db = DatabaseProcessLock.acquire(target)) { assertThat(db).isNotNull(); }
     }
-    @Test void productionDoesNotCreateMissingDatabaseOrUserAreaAndNeverGrantsReady() throws Exception {
+    @Test void productionCreatesOnlyRequiredLockAreaAndNeverDatabaseOrReady() throws Exception {
         var lifecycle = new ApplicationLifecycle(home, null); lifecycle.start();
         assertThat(lifecycle.beforeCreation()).isEqualTo(new ApplicationLifecycle.BeforeCreation(false, false));
         assertThat(lifecycle.state()).isEqualTo(ApplicationLifecycle.State.AUTHORIZATION_REQUIRED);
-        assertThat(Files.exists(home.resolve(".hanaawase"))).isFalse();
+        Path area = home.resolve(".hanaawase");
+        try (var paths = Files.walk(area)) {
+            assertThat(paths.toList()).containsExactlyInAnyOrder(area, area.resolve("data"), area.resolve("data/hanaawase.db.lock"));
+        }
+        assertThat(Files.exists(area.resolve("data/hanaawase.db"))).isFalse();
+        assertThat(Files.exists(area.resolve("config/database-state.json"))).isFalse();
+        var decision = lifecycle.startupDecision();
+        assertThat(decision.candidate()).isEqualTo(DatabaseStartupDecision.Candidate.AUTOMATIC_CREATION);
+        decision.checkCurrent(decision.lifecycleLock(), decision.databaseLock(), decision.target());
         assertThatThrownBy(() -> lifecycle.withPreparedDatabase(database -> null)).isInstanceOf(IllegalStateException.class);
         lifecycle.close();
     }

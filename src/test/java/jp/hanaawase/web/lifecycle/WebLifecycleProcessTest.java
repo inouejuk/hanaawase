@@ -117,7 +117,7 @@ class WebLifecycleProcessTest {
     }
     @Test void productionFlagsDoNotAuthorizeCreationButTrustedTestConfigurationExercisesRealLifecycle() throws Exception {
         Path denied = root.resolve("denied.db");
-        try (var production = ready(home, "web", denied.toString())) {
+        try (var production = ready(home, "webWithCreationFlag", denied.toString())) {
             assertThat(production.state).isEqualTo("AUTHORIZATION_REQUIRED"); assertThat(Files.exists(denied)).isFalse();
         }
         Path created = root.resolve("created.db");
@@ -242,7 +242,8 @@ class WebLifecycleProcessTest {
             if (mode.equals("startupFailure")) app.addPrimarySources(List.of(FailedStartup.class));
             try (var context = app.run("--server.port=0", "--server.address=" + (mode.equals("nonloopback") ? "0.0.0.0" : "127.0.0.1"),
                     "--server.tomcat.basedir=" + Path.of(System.getProperty("java.io.tmpdir"), "tomcat"),
-                    "--hanaawase.database-path=" + args[1], "--hanaawase.create-database=true", "--spring.main.banner-mode=off")) {
+                    "--hanaawase.database-path=" + args[1], "--hanaawase.create-database="
+                    + (mode.equals("authorized") || mode.equals("authorizedBlocked") || mode.equals("webWithCreationFlag")), "--spring.main.banner-mode=off")) {
                 var lifecycle = context.getBean(ApplicationLifecycle.class);
                 var drafts = context.getBean(RoundDraftService.class);
                 var caller = UpdateCoordinator.caller(new MockHttpSession());

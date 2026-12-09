@@ -24,7 +24,8 @@ import org.springframework.beans.factory.ObjectProvider;
 public class WebConfig {
     @Bean(initMethod = "start", destroyMethod = "close")
     ApplicationLifecycle applicationLifecycle(Environment environment, ObjectProvider<DatabasePreparation.CreationAuthority> authority) {
-        return new ApplicationLifecycle(Path.of(System.getProperty("user.home")), environment.getProperty("hanaawase.database-path"), authority.getIfAvailable());
+        return new ApplicationLifecycle(Path.of(System.getProperty("user.home")), environment.getProperty("hanaawase.database-path"),
+                environment.getProperty("hanaawase.create-database", Boolean.class, false), authority.getIfAvailable());
     }
 
     @Bean
