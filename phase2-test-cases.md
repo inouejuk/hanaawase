@@ -1124,3 +1124,40 @@ P2-C42-04→P2-C42-02は、参照画像[バックアップ検証の修正指示]
 今回完了したのはSTEP04のテスト設計文書である。上記未実施項目を合格・互換性確認済み・MVP完成とは扱わない。次の実装工程はSTEP05-1。
 
 2026-12-07初版の文書検査は200ケースを対象とした。本改訂は207ケースを対象に、要件定義の受け入れIDの一意な集合と本書の76見出し・76対応表行、ケースIDの一意性・条件別連番・対応範囲、Markdown表の列数、ローカル参照先の存在、git diff --checkを再確認した。これらは文書の構造検査であり、アプリ機能の実行テストではない。実データDBの更新はなく、SHA-256はA497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AEのまま。
+
+## STEP05-4-Cの内部準備・中断保護の追加境界
+
+既存76条件・207設計ケースを維持する。以下はCの担当部分であり、HTTPの正式READY・全業務ガードは05-4-D、復旧実処理は05-5、配布/他OSは05-6、業務データの画面照合は06～09/10で完成させる。
+
+| 補足ID | 関連ケース | Cで確認する内容・主な自動テスト |
+|---|---|---|
+| S54C-01 | P2-C40-01/02、44-01/02 | 本当の初回・明示作成。元のB判定/両ロック/Request/snapshot→INITIALIZING保存→一時作成/全検証/close/非置換公開/正式再検証→成功保存の順序。DatabaseUsagePreparationTest.trueFirstStartDurablyRecordsBeforeCreateAndOnlyCompletesAfterSuccessSave |
+| S54C-02 | P2-C41-01/02、42-01 | 未登録正常version1の登録、同じ固定証明の再利用、再起動の保存済み人物/試合/回戦/札/役/点の保持。explicitCreationAndRestartReuseTheSavedDatabaseWithoutReinitializing / normalUnregisteredVersionOneDatabaseIsRegisteredOnlyAfterFullVerification |
+| S54C-03 | P2-C40-02、47-01/02/07 | 開始/成功記録の書込・置換応答不明・完了資料保存失敗。開始失敗はDB作成0、公開後失敗は正式DB保持・内部利用拒否。registryFailuresNeverGrantInternalReadinessAndPreservePublishedDatabase |
+| S54C-04 | P2-C40-02、44-03、47-02/07、56-01 | 一時作成/DDL/マスタ/version/commit前後/rollback/close/一時検証/遅着/公開前後/正式再検証/FAILED保存の独立障害。原因・処理ID・対象・一時パス・公開Outcome・接続終了を保持。preparationFailuresKeepOperationFactsAndNeverRetryOrUnlockUnconfirmedConnections |
+| S54C-05 | P2-C43-01/02、44-02、45-01、46-01、47-01、58-01/02 | 履歴不明・破損記録・INITIALIZING/FAILED・利用済み不在・非対応/破損DB・不正設定を作成拒否。B照合後の外部変化にも永続FAILEDを書かない。refusedDecisionsNeverCreateOrRewritePersistentFailure / changedDecisionBeforeAuthorizationNeverWritesFailureForUnownedFacts |
+| S54C-06 | P2-C40-01、41-01/02、47-07/08 | 現在DBは成功保存後だけ変更、旧現在/過去履歴を保持。changingCurrentDatabasePreservesOldHistoryAndOnlySwitchesAfterSavedSuccess |
+| S54C-07 | P2-C40-01/02、47-01/02/07、56-01/02 | 実子JVMをSTART_RECORDED / TEMP_CREATED / SQL_INSERT / PUBLICATION / PUBLISHED_VALIDATION / SUCCESS_RECORD / READY_APPLIEDの7同期点で強制終了。中断資料/DBのhash・サイズ・mtimeを再起動前後で比較。再作成/別パス回避/通常利用0。DatabaseUsageInterruptionTest.killedInitializationIsNeverRecreatedOrAdoptedOnRestart |
+| S54C-08 | P2-C40-03、55-02/03/04、58-01/02 | 開始記録を保持中の別JVM競合・DBロック先行競合で管理記録非更新/作成0。secondJvmCannotChangeRegistryOrCreateWhileFirstOwnsInitialization / databaseLockConflictDoesNotWriteEvenPersistentFailed |
+| S54C-09 | P2-C56-01、63～69の基盤 | 実行同期点でも状態照会が待たず、終了は実行完了を待って逆順解放。内部準備でrecoveryRequiredを解除しない。statusCanBePolledWhileExecutionIsBlockedAndShutdownDrainsBeforeUnlock / internalPreparationDoesNotClearCoordinatorRecoveryRequired |
+
+本番Java入口はApplicationLifecycle.prepareInternalUsage。SpringのB観測起動・S00・正当CSRFでも503という既存保護はCで維持し、CのJava実行結果をHTTPの正式利用許可へ変換しない。内部状態と永続状態の対応・Dへの契約は設計12.2.1.3、今回の実行日時/対象/結果/未実施はSTEP05-4結果の作業Cを参照する。
+
+## STEP05-4-DのS00・共通ガード・Web統合の追加境界
+
+元の76条件・207ケースを維持する。以下はA～Cと正式Web起動を接続するDの担当部分であり、S01以降の業務画面/SQL、専用復旧05-5、配布/CI等05-6、最終実機/実戦10の受け入れを含めない。S00のREADY表示を、未実装の業務更新の成功としない。
+
+| 補足ID | 関連ケース | Dで検証する内容・主な証拠 |
+|---|---|---|
+| S54D-01 | P2-C40/41/44、47-01/02 | HTTP待受け後の単一管理ワーカー、実Webの初回/明示作成・未登録既存DB登録・再起動、保存記録/全検証/固定証明後だけREADY。WebReadinessIntegrationTest、WebReadinessProcessTest |
+| S54D-02 | P2-C38～40、47-01、63～69 | STARTING/INITIALIZING/VALIDATINGの同期点でS00照会、通常GET/フォーム準備の誘導、正当CSRFのPOST503・不正403、再読込で再実行0。httpRemainsAvailableAtAcknowledgedStartupBoundariesAndAllBusinessEntrancesStayClosed |
+| S54D-03 | P2-C43～47、58-01/02、S53-R03 | 6分類と管理記録の異常/中断/FAILED、不正パス・Lifecycle/DB競合・アクセス不能・検証不能を区別。許可された対象はHTMLエスケープし、SQL/例外/一時パス/管理保存資料/トークンを非露出。approvedDisplayCategoriesKeepSpecificCausesAndNeverExposeRawDiagnostics / actualS00DistinguishesClassifiedFailuresAndRechecksNeverRewriteThem |
+| S54D-04 | P2-C40/41/47、55～58 | DB準備/証明の存在だけでは許可しない。元ロック/証明/Registryの喪失はメモリFAILEDへ固定、記録を勝手にFAILEDへ変更せず、同一プロセスで復帰しない。ReadinessGuardTest |
+| S54D-05 | P2-C48、63～69 | READYとrecoveryRequiredを分離。停止中のフォーム発行を拒否し、純読取りと手動照会を維持。所有・期限・NEW/EDIT・トークン・結果/反映・旧boot拒否と後続即時拒否を回帰。readyReadAndUpdatePreparationPreserveCoordinatorOwnershipAndRecoveryIndependently / guardedFollowersReachCoordinatorWithoutWaitingForTheAcceptedWork / recoveryStopsFormIssuanceWhileReadyAndReadOnlyInquiriesRemainAvailable |
+| S54D-06 | P2-C40-03、55～58 | 実Web別JVM競合・CLI先行/後続・別DB更新/真の読取り・取得失敗時の管理記録非変更。initializingWebRejectsSecondJvmAndCliBeforeAnyDatabaseOrRegistryMutation / cliFirstAndInvalidPathHaveCorrectFormalS00ReasonsWithoutPersistentFailedWrites |
+| S54D-07 | P2-C40-02、47-01/02/07、56-01/02 | B検証中/一時SQL中の停止とdrain、ワーカー予約から処理/接続終了までロック保持。実Web子JVMのSQL同期点で強制終了→中断認識・再作成/通常利用なし・DB/副ファイル/記録保全。managedStartupRunsOnceAndShutdownWaitsForExistingValidationWithoutHoldingTheQueryMonitor / shutdownDuringSqlRetainsProcessLocksUntilTransactionAndConnectionFinish |
+| S54D-08 | P2-C56、58、S53-R01/02 | 固定証明.closeの応答失敗と後続close成功を区別し、元原因と不確実性・両ロックをプロセス終了まで保持。closeUncertaintyAfterReadyKeepsOriginalFailureAndBothLocksUntilActualProcessDeath、補修前/後のCleanupUncertaintyProbe。既存R01の25件・R02を含むVerifier66件を維持 |
+| S54D-09 | P2-C38～48、55～58、63～69の表示/基盤 | インストール済み実ブラウザのS00正常/異常/処理中、手動リンク・Tab/Enter・フォーカス・44px・レイアウト、DB/管理情報非変更・自動pollなし、ローカル資源。実施形態/版/画像/未実施はD報告とbrowser証拠へ記録する |
+| S54D-10 | STEP05-4全体 | A/B/C/D・共通制御/OSロック/Phase1、S53-R01/R02/R03、実利用領域保全、全回帰、残る05-5/05-6/06～10の条件を独立判定。基盤成功を全207ケース/MVP受け入れへ換算しない |
+
+未提供のretry-initialization / repair-registryを実行できるボタン・フォーム・成功仮処理は作らず、S00は保全と実装済みの状態確認/終了方法を案内する。旧工程の観測/未準備fixtureを明示的に維持し、既存HTTP・CSRF・操作制御テストの実行数を減らさない。Dの検証結果と総合判定はSTEP05-4成果報告へ追記する。

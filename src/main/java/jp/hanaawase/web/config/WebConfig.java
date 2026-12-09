@@ -17,15 +17,27 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Scope;
 import org.springframework.core.env.Environment;
 import jp.hanaawase.web.lifecycle.ApplicationLifecycle;
-import jp.hanaawase.web.lifecycle.DatabasePreparation;
-import org.springframework.beans.factory.ObjectProvider;
+import jp.hanaawase.web.lifecycle.ReadinessGuard;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationListener;
 
 @Configuration(proxyBeanMethods = false)
 public class WebConfig {
-    @Bean(initMethod = "start", destroyMethod = "close")
-    ApplicationLifecycle applicationLifecycle(Environment environment, ObjectProvider<DatabasePreparation.CreationAuthority> authority) {
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean(ApplicationLifecycle.class)
+    ApplicationLifecycle applicationLifecycle(Environment environment) {
         return new ApplicationLifecycle(Path.of(System.getProperty("user.home")), environment.getProperty("hanaawase.database-path"),
-                environment.getProperty("hanaawase.create-database", Boolean.class, false), authority.getIfAvailable());
+                environment.getProperty("hanaawase.create-database", Boolean.class, false), null);
+    }
+
+    @Bean
+    ApplicationListener<ApplicationReadyEvent> databaseStartup(ApplicationLifecycle lifecycle) {
+        return event -> lifecycle.startInBackground();
+    }
+
+    @Bean ReadinessGuard readinessGuard(ApplicationLifecycle lifecycle, UpdateCoordinator coordinator) {
+        return new ReadinessGuard(lifecycle, coordinator);
     }
 
     @Bean

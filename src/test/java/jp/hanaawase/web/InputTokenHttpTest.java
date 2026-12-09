@@ -80,11 +80,12 @@ class InputTokenHttpTest {
         assertThat(reused.body()).doesNotContain(op, "JSESSIONID", "SELECT", "Exception");
         assertThat(probe.executed).hasValue(1);
         assertThat(send(owner, "POST", "/players", "_csrf=" + csrf + "&operationToken=" + op).statusCode()).isEqualTo(503);
-        assertThat(send(owner, "GET", "/startup", "").body()).contains("DB未準備").doesNotContain("READY");
+        assertThat(send(owner, "GET", "/startup", "").body()).contains("data-startup-state=").doesNotContain("READY");
     }
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Probes {
+        @Bean @org.springframework.context.annotation.Primary jp.hanaawase.web.lifecycle.ApplicationLifecycle unavailableLifecycle() throws Exception { return UnreadyLifecycleTestSupport.create("input-token"); }
         @Bean Probe inputProbe(RoundDraftService service) { return new Probe(service); }
         @Bean @Order(0)
         SecurityFilterChain inputProbeSecurity(HttpSecurity http) throws Exception {

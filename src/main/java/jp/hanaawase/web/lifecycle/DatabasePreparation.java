@@ -24,9 +24,10 @@ public final class DatabasePreparation {
      * Trusted STEP05-4 adapter, called under both locks before any temporary DB is created.
      * Must recheck registry/path/request conditions and durably record INITIALIZING, or throw.
      * beforeCreation is the lifecycle's pre-directory snapshot; null cannot prove a first use.
-     * No production implementation or configuration switch grants this authority in STEP05-3.
+     * DatabaseUsagePreparation supplies the production adapter; no configuration switch grants authority.
      */
     @FunctionalInterface public interface CreationAuthority { void authorizeAndRecordStart(Request request) throws Exception; }
+    @FunctionalInterface interface Progress { void entered(Stage stage) throws Exception; }
 
     // Narrow I/O seam for resource ownership and tests. Fault behavior exists only in test sources.
     interface IO {
@@ -48,6 +49,10 @@ public final class DatabasePreparation {
 
     Result create(LifecycleProcessLock lifecycle, DatabaseProcessLock lock, CreationAuthority authority, UUID operationId,
                   ApplicationLifecycle.BeforeCreation beforeCreation) {
+        return create(lifecycle, lock, authority, operationId, beforeCreation, stage -> { });
+    }
+    Result create(LifecycleProcessLock lifecycle, DatabaseProcessLock lock, CreationAuthority authority, UUID operationId,
+                  ApplicationLifecycle.BeforeCreation beforeCreation, Progress progress) {
         Path target = lock.database();
         Request request = new Request(operationId, target,
                 target.resolveSibling("." + target.getFileName() + "." + operationId + ".initializing.db"), beforeCreation);
@@ -60,13 +65,16 @@ public final class DatabasePreparation {
             canonical(target);
             if (authority == null) return result(Outcome.REFUSED, Stage.AUTHORIZATION, request, false, true, null);
             stage = Stage.AUTHORIZATION;
+            progress.entered(stage);
             authority.authorizeAndRecordStart(request);
             lifecycle.checkHeld(); lock.checkHeld(); canonical(target); absent(target);
             stage = Stage.TEMPORARY_FILE;
+            progress.entered(stage);
             // CREATE_NEW, never reopen a previous failed preparation.
             io.create(request.temporary());
             temporaryLock = DatabaseProcessLock.acquire(request.temporary());
             stage = Stage.INITIALIZATION;
+            progress.entered(stage);
             Connection connection = null;
             Throwable primary = null;
             try {
@@ -93,6 +101,7 @@ public final class DatabasePreparation {
                 }
             }
             stage = Stage.VALIDATION;
+            progress.entered(stage);
             var verified = verifier.verify(lifecycle, temporaryLock);
             if (verified.cause() == DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED) closed = false;
             if (verified.verdict() != DatabaseVerifier.Verdict.VALID) {
@@ -102,10 +111,12 @@ public final class DatabasePreparation {
             verified.database().close();
             temporaryLock.close(); temporaryLock = null;
             stage = Stage.PUBLICATION;
+            progress.entered(stage);
             lifecycle.checkHeld(); lock.checkHeld(); canonical(target); absent(target);
             io.publish(request.temporary(), target);
             published = true;
             stage = Stage.PUBLISHED_VALIDATION;
+            progress.entered(stage);
             var fixed = verifier.verify(lifecycle, lock);
             if (fixed.cause() == DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED) closed = false;
             if (fixed.verdict() != DatabaseVerifier.Verdict.VALID) {

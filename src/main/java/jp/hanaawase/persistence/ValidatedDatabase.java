@@ -75,6 +75,8 @@ public final class ValidatedDatabase implements AutoCloseable {
 
     public synchronized boolean hasOpenConnections() { return !connections.isEmpty(); }
     public boolean isClosing() { return closing; }
+    /** Original cleanup uncertainty for the owning lifecycle; observing it never retries close. */
+    public synchronized SQLException cleanupFailure() { return cleanupFailure; }
 
     private void remember(SQLException failure) {
         if (cleanupFailure == null) cleanupFailure = failure;
@@ -91,7 +93,10 @@ public final class ValidatedDatabase implements AutoCloseable {
         }
         if (failure != null) {
             if (cleanupFailure != null && cleanupFailure != failure) failure.addSuppressed(cleanupFailure);
+            cleanupFailure = failure;
             throw failure;
         }
+        // A later successful close cannot turn an earlier unconfirmed response into confirmation.
+        if (cleanupFailure != null) throw cleanupFailure;
     }
 }

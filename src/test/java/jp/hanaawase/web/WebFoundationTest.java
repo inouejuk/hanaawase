@@ -16,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
+import jp.hanaawase.web.lifecycle.ApplicationLifecycle;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -48,11 +49,14 @@ class WebFoundationTest {
     }
 
     @Test
-    void startupAndStatusNeverClaimReady() throws Exception {
+    void failedStartupAndStatusNeverClaimReady() throws Exception {
         for (String path : new String[]{"/startup", "/startup/status"}) {
-            var result = get(browser(), path);
+            var client = browser();
+            var result = get(client, path);
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+            while (!result.body().contains("data-startup-state=\"FAILED\"") && System.nanoTime() < deadline) result = get(client, path);
             assertThat(result.statusCode()).isEqualTo(200);
-            assertThat(result.body()).contains("S00", "DB未準備", "判定は行っていません", "/css/common.css")
+            assertThat(result.body()).contains("S00", "data-startup-state=\"FAILED\"", "利用履歴を確認できません", "/css/common.css")
                     .doesNotContain("READY", "<form", "<script", "https://", "http://");
             assertThat(result.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
         }
@@ -160,6 +164,15 @@ class WebFoundationTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Probes {
+        @Bean
+        @org.springframework.context.annotation.Primary
+        ApplicationLifecycle foundationLifecycle() throws Exception {
+            var parent = java.nio.file.Path.of("build/phase2-verification/step05-4-D/foundation").toAbsolutePath();
+            java.nio.file.Files.createDirectories(parent);
+            var home = java.nio.file.Files.createTempDirectory(parent, "home-");
+            java.nio.file.Files.createDirectory(home.resolve(".hanaawase"));
+            return new ApplicationLifecycle(home, null);
+        }
         @Bean
         ProbeController probeController() { return new ProbeController(); }
     }

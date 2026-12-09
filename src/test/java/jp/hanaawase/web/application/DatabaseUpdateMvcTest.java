@@ -107,7 +107,9 @@ class DatabaseUpdateMvcTest {
         assertThat(service.view(caller(owner))).isEqualTo(after);
         assertThat(probe.executed).hasValue(1); assertThat(probe.reflected).hasValue(1);
         mvc.perform(local(post("/players"), owner).with(csrf())).andExpect(status().isServiceUnavailable());
-        mvc.perform(local(get("/startup"), owner)).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("DB未準備")));
+        mvc.perform(local(get("/startup"), owner)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-startup-state=")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("READY"))));
     }
 
     @Test void failedHtmlAfterCommitOnlyReplaysSavedResult() throws Exception {
@@ -156,6 +158,7 @@ class DatabaseUpdateMvcTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Probes {
+        @Bean @org.springframework.context.annotation.Primary jp.hanaawase.web.lifecycle.ApplicationLifecycle unavailableLifecycle() throws Exception { return jp.hanaawase.web.UnreadyLifecycleTestSupport.create("database-mvc"); }
         @Bean @Primary Clock fixedClock() { return Clock.fixed(Instant.parse("2026-12-07T00:00:00Z"), ZoneOffset.UTC); }
         @Bean Probe dbProbe(RoundDraftService service) throws Exception { return new Probe(service); }
         @Bean @Order(0) SecurityFilterChain dbProbeSecurity(HttpSecurity http) throws Exception {

@@ -39,6 +39,8 @@
   開発用Web起動（ビルド後）：
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run-web-dev.ps1
   URL：http://127.0.0.1:8080/startup。停止は起動したターミナルでCtrl+C。ブラウザを閉じるだけでは停止しません。
+  run-web-dev.ps1はtmp・Tomcat・ログを開発用へ置きますが、user.homeとDBは通常設定を使います。
+  検証には実利用home/DBを使わず、phase2-step05-4-results.mdのD-8にある専用homeでの起動手順を使用してください。
   Webの現在の許可状態は最新状態ファイルを確認してください。S00表示成功だけで正式READYや業務利用許可とは判断しません。
 
   Node検証の元スクリプト：samples/verify-data.mjs、db/verify-schema.mjs。

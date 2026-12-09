@@ -138,7 +138,7 @@ class Phase1ConnectionTest {
         var startup = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/startup")).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(startup.statusCode()).isEqualTo(200);
-        assertThat(startup.body()).contains("DB未準備").doesNotContain("READY");
+        assertThat(startup.body()).contains("data-startup-state=").doesNotContain("READY");
         var update = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/games"))
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         assertThat(update.statusCode()).isEqualTo(403);

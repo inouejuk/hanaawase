@@ -5,18 +5,24 @@
 <header th:replace="~{fragments/common :: header}"></header>
 <main id="main">
   <p class="eyebrow">S00 · 起動準備</p>
-  <h1>花合わせの記録を始める前に</h1>
-  <section class="notice" aria-labelledby="startup-heading">
-    <p class="status">DB未準備</p>
-    <h2 id="startup-heading">保存データの正式な利用許可は未実装です</h2>
-    <p th:text="${preparationMessage}">保存データの準備前です。</p>
-    <p>現在は準備・検証の基盤までを実装しています。通常利用を許可できるかどうかの正式な判定は行っていません。</p>
-    <p>この画面を開いたり再読み込みしたりしても、保存データの作成・初期化・更新は行いません。</p>
+  <h1>花合わせの起動状態</h1>
+  <section class="notice" aria-labelledby="startup-heading" th:attr="data-startup-state=${startup.state}">
+    <p class="status" th:text="${startup.label}">起動準備中</p>
+    <h2 id="startup-heading" th:text="${startup.title}">起動準備中です</h2>
+    <p th:text="${startup.message}"></p>
+    <dl th:if="${startup.target != null or startup.operationId != null}">
+      <th:block th:if="${startup.target != null}"><dt>確認対象</dt><dd th:text="${startup.target}"></dd></th:block>
+      <th:block th:if="${startup.operationId != null}"><dt>処理番号</dt><dd th:text="${startup.operationId}"></dd></th:block>
+    </dl>
+    <p th:if="${startup.recoveryRequired}" class="status update-stop">更新停止中</p>
+    <p th:text="${startup.guidance}"></p>
+    <p>この画面の再読み込みや状態確認では、起動・初期化・復旧の処理を再実行しません。</p>
+    <a class="button" th:href="@{/startup/status}">状態を確認する</a>
   </section>
   <section aria-labelledby="availability-heading">
     <h2 id="availability-heading">現在の利用範囲</h2>
     <p>プレイヤー管理、試合開始、取り札入力、得点計算・保存、履歴表示は、Web画面ではまだ利用できません。</p>
-    <p>既存のコンソール版は、従来の手順で利用できます。</p>
+    <p>同じ保存データをコンソール版で更新するときは、このWebアプリ本体を終了してください。</p>
   </section>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>

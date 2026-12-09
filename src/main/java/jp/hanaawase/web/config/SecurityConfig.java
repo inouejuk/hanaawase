@@ -12,11 +12,12 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
+import jp.hanaawase.web.lifecycle.ReadinessGuard;
 
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
     @Bean
-    SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
+    SecurityFilterChain webSecurity(HttpSecurity http, ReadinessGuard readiness) throws Exception {
         return http
                 .authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
                 .csrf(Customizer.withDefaults())
@@ -27,7 +28,7 @@ public class SecurityConfig {
                 .exceptionHandling(errors -> errors.accessDeniedHandler(
                         (request, response, failure) -> response.sendError(403)))
                 .addFilterBefore(new LocalRequestFilter(), CsrfFilter.class)
-                .addFilterAfter(new UnavailableUpdateFilter(), CsrfFilter.class)
+                .addFilterAfter(new UnavailableUpdateFilter(readiness), CsrfFilter.class)
                 .build();
     }
 
@@ -51,14 +52,18 @@ public class SecurityConfig {
         }
     }
 
-    /** STEP05-1 has no business update handlers. CSRF runs before this closed gate. */
+    /** CSRF precedes readiness. Business updates remain unavailable until their own implementation. */
     private static final class UnavailableUpdateFilter extends OncePerRequestFilter {
+        private final ReadinessGuard readiness;
+        UnavailableUpdateFilter(ReadinessGuard readiness) { this.readiness = readiness; }
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                 FilterChain chain) throws ServletException, IOException {
             if (!CsrfFilter.DEFAULT_CSRF_MATCHER.matches(request)) {
                 chain.doFilter(request, response);
             } else {
+                // Check the same formal gate used by business reads and Java preparation callbacks.
+                if (!readiness.isReady()) { response.sendError(503); return; }
                 response.sendError(503);
             }
         }

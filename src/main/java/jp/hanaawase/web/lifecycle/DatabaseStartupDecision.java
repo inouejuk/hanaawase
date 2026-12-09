@@ -62,6 +62,8 @@ public final class DatabaseStartupDecision {
     public Reason reason() { return reason; }
     public Throwable failure() { return failure; }
     public Path target() { return scope.target; }
+    /** Canonical home was established before attempting the Lifecycle lock. No new path resolution. */
+    public Path lifecycleLockPath() { return scope.home == null ? null : scope.home.resolve(".hanaawase-lifecycle.lock"); }
     public Selection selection() { return scope.selection; }
     public ApplicationLifecycle.BeforeCreation beforeCreation() { return scope.before; }
     public DatabaseUsageRegistry.Snapshot registry() { return scope.snapshot; }

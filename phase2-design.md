@@ -1004,6 +1004,48 @@ Cへは同じ判定オブジェクトと元の両ロックを引き継ぐ。`che
 
 S53-R03は空パスをPATH_SELECTION/INVALID_CONFIGURATION（既存Cause=INVALID_PATH）、観測したLifecycle競合をLIFECYCLE_LOCK/LIFECYCLE_CONFLICT（LOCK_REQUIRED）として保持する。実際のファイルアクセス失敗を競合と推測せず、Dが正式S00/FAILEDへ接続する。既存の広い準備状態表示と本番更新503は維持する。
 
+##### 12.2.1.3 正式な内部利用準備の実行契約（STEP05-4-C）
+
+`ApplicationLifecycle.start()`はBの観測入口を維持する。Cの本番Java入口`prepareInternalUsage()`は、未開始ならBを実行し、その同じ判定・元の両ロックを使って一度だけ内部利用準備を実行する。呼出側がCreationAuthorityを渡す必要はない。既存のSTEP05-3用明示アダプタとの併用、再実行、停止後の実行は拒否する。Springの起動接続・HTTPの正式READY/ReadinessGuardへの接続はDで行い、Cでは既存Web起動・更新503を維持する。
+
+`DatabaseUsagePreparation`は設計12.2のSTARTING / INITIALIZING / VALIDATING / READY / FAILEDを内部実行状態として使う。これは永続記録4状態、Lifecycleの資源管理状態、Preparationの工程・Outcome・published・connectionsClosed、CoordinatorのrecoveryRequiredとは別の軸である。新規作成では元のB候補を再照合し、今回発行した処理ID・正式対象・同一ディレクトリの一時パス・作成前snapshotに束縛したCreationAuthorityをPreparationへ渡す。開始記録のSAVEDと同一内容の再読込みを確認するまで正常復帰せず、DBを作らない。保存後は古いBの観測を再利用せず、同じRegistryと保存済みSnapshot・処理ID・対象・一時パス・元の両ロックを照合する。
+
+一時作成→既存SQL/固定マスタの同一TX→commit/close確認→一時DB全検証→非置換公開→正式DB再検証はPreparationを共用する。その後の成功記録がSAVEDとなり、保存内容と固定DB証明を再確認した場合だけ内部READYとする。初期化開始時は以前の現在DBを維持し、検証・成功保存後だけ現在DBを切り替えて利用済み履歴を追加する。正常既存DBはBの全検証・固定証明をそのまま再照合し、REGISTER_EXISTINGの成功Eventを保存する。初期化SQLや一時DB作成を実行しない。現在/過去パス・過去Eventは追記保存する。
+
+| 内部実行状態 | 永続記録・資源の関係 |
+|---|---|
+| STARTING | B照合と開始記録保存。失敗ならDB作成なし。候補だけでは許可しない |
+| INITIALIZING | 今回のINITIALIZING保存成功後だけ一時DB準備・公開を実行 |
+| VALIDATING | 一時/正式DB検証、既存証明の再照合、成功記録保存。内部利用受付は停止中 |
+| READY | DB証明・成功記録を確認済み。LifecycleはPREPARED_AWAITING_PERMISSION。Web業務許可はD |
+| FAILED | 同一プロセス内再実行なし。永続状態は直前記録/INITIALIZING/FAILED等のままの場合もあり、メモリ失敗から永続FAILEDを推測しない |
+
+失敗時は工程・Request・Preparation.Result・開始/成功/FAILED各SaveResult・最後に確認したSnapshot・例外と原因を保持する。永続FAILEDは今回の処理が正式に開始済み、または正常既存DBの採用条件を照合済みで、元の両ロック・対象・Snapshot・処理ID等が整合する場合だけ追記する。記録不明・ロック失敗・B判定拒否・外部変化では書かない。保存が不確実/遮断されたRegistryへ強制再保存せず、FAILED保存失敗でも利用受付を止める。公開成否不明はOutcomeを維持し、published=falseだけから未公開と推測しない。公開後の失敗では正式DBを保全する。接続終了未確認は元の原因・参照・必要な一時/正式DB/Lifecycleロックを既存契約どおり保持する。
+
+Dは`internalUsageStatus()`の不変Statusを非待機で参照できる。状態照会は実行を開始/再実行せず、Javaの実行モニターやOSロック取得を待たない。Statusの内部READYは完了した実行の事実であり、終了後も履歴として残る。現在の内部利用条件は`internalUsageReady()`で確認し、Dの正式ガード・recoveryRequired・利用時の固定証明照合も必要とする。終了受付停止後は同メソッドがfalseとなり、実行中処理を既存activeスコープで待ってから接続→DBロック→Lifecycleロックを終了する。HTTPへStatusの生パス・例外・保存資料を直接公開しない。CはCoordinatorの状態を変更せず、内部READYでrecoveryRequiredを解除しない。
+
+Status自体はC未実行時null、requestはB拒否時null、registryは読取り前の失敗等でnullとなり得る。preparationは新規作成結果取得前/既存利用/判定拒否でnull、各SaveResultは未試行ならnullである。registryは最後に内容を確認したSnapshotであり、保存成否不明時の実ディスク状態の断定には使わない。FAILEDのfailureと各SaveResult.failure、BのStage/Reason/Kind、VerifierのVerdict/Causeを区別してDへ引き渡す。
+
+##### 12.2.1.4 Web起動・S00・正式ReadinessGuard（STEP05-4-D）
+
+WebのLifecycle Bean生成時にはDB処理を実行しない。HTTP待受け後のApplicationReadyEventで`startInBackground()`を一度だけ呼び、管理対象の単一ワーカーからB/Cを実行する。これは起動処理だけの実行境界であり、通常更新の作業キュー・非同期TX・自動再試行は追加しない。GET・状態照会・再読込は開始APIを呼ばない。Bの既存DB検証中にもVALIDATINGを観測でき、Cの状態は不変Statusから参照する。起動観測をJavaモニターの外で実行し、S00照会や終了受付をDB検証の完了待ちにしない。
+
+`ReadinessGuard`は内部READYの事実だけで利用を許可せず、現在の内部利用条件、元の両OSロック・確定対象・固定証明、保存済みREADYと元のRegistry/Snapshot/処理ID/対象の一致、成功保存のSAVED、接続終了未確認・停止状態の不在を確認する。証明や記録の変化を検出した場合は同じLifecycleのメモリをFAILEDへ固定する。記録を書き直して正常化せず、メモリFAILEDから永続FAILEDを推測しない。Cの開始/失敗保存契約は維持する。
+
+| 入口 | 利用条件・責務 |
+|---|---|
+| S00 `/startup`・`/startup/status`、CSS、固定エラー | 起動前/処理中/失敗/終了時にも照会可。状態と許可された確認対象・処理番号だけを表示し、処理を再実行しない |
+| 手動 `/operations/{id}/status`・`/recovery` | 既存の所有者限定・純読取りを維持。DB準備・更新・補完・フォーム/トークン発行・期限延長・停止解除を行わない |
+| 通常GET/HEAD（`/`・players/games/drafts/session配下） | 共通MVCガードで正式READYを確認。不成立ならS00へ誘導。後続の読取りは`withDatabase`の固定DBスコープを使用 |
+| 更新フォーム・トークン等の表示準備 | `withUpdateDatabase`で正式READYとrecoveryRequired不在を確認し、既存Coordinatorの所有・期限・改訂・対象等の検証/発行へ接続。純読取りとは別 |
+| 通常更新 | Host/Origin→Spring Security CSRF（不正/欠落403）→正式ReadinessGuard→各業務の既存Coordinator/トークン/TX契約。現時点の未実装更新はREADYでも503を維持 |
+
+正式READYとUpdateCoordinatorのrecoveryRequiredは独立する。DB準備が正常でもUNKNOWN/反映失敗による全更新停止を解除しない。純読取り・手動照会は可能とし、停止中のフォーム発行・新規セッション/入力への誘導は行わない。Guardだけでは操作所有やトークンを検証済みにせず、将来の業務では`withUpdateDatabase`の中にCoordinator受付から同一Connection/TX、操作結果確定、draft等の反映・公開までを含める。GameServiceの自己接続/TXを外側からラップする接続は行わない。
+
+S00は6分類、BのStage/Reason/Kind、Verifierの原因、CのSaveResult/公開結果/接続終了を区別して表示する。SQL・例外本文/スタック・一時DB/管理保存資料・操作トークンはモデルに渡さない。確認対象はBが確定したDBパスと、Lifecycleロック取得段階で必要な正規化済みロックパスに限定し、Thymeleafのテキスト出力でエスケープする。不正パスをロック競合と表示しない。ロック保持者が不明ならWebまたは管理処理として案内し、ファイル存在だけで断定しない。未提供の復旧コマンドや通常業務の実行ボタンを表示せず、保全と実装済みの状態確認/終了手順を案内する。S01等の業務画面は担当工程で実装する。
+
+ワーカー開始前に終了drainのactiveスコープを予約し、B/C実行中と通常DB利用を同じ資源管理に含める。ContextClosedEventで受付を止め、処理/接続終了後だけDB→Lifecycleロックを解放する。Bの途中で終了を受けた場合は新たなC処理を開始せず、C開始済みなら既存の処理終了を待つ。HTTPのgraceful shutdownのタイムアウトやブラウザ終了を、OSロックの解放・所有権移譲の根拠にしない。接続終了未確認はCLOSE_UNCONFIRMEDと元原因/参照/必要なOSロックを保持する。ValidatedDatabase.closeの終了未確認も保持し、後のclose成功だけで以前の不確実性を消さない。
+
 #### 12.2.2 初期化失敗・利用管理記録の明示的な復旧
 
 

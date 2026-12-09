@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.*;
 import jakarta.servlet.http.HttpServletRequest;
 import static org.assertj.core.api.Assertions.*;
 
-/** Real Spring/Tomcat child JVMs. Every child has a dedicated home, temp and target. */
+/** STEP05-3/B observation/resource-scope regression in real Spring/Tomcat children. Formal Web startup is tested by D. */
 class WebLifecycleProcessTest {
     Path root, home, db;
     @BeforeEach void setup() throws Exception {
@@ -101,7 +101,8 @@ class WebLifecycleProcessTest {
             for (String path : List.of("/startup", "/startup/status")) {
                 var response = client.send(HttpRequest.newBuilder(web.uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString());
                 assertThat(response.statusCode()).isEqualTo(200);
-                assertThat(response.body()).contains("DB未準備", "正式な利用許可").doesNotContain(db.toString(), "SQLException", "READY");
+                assertThat(response.body()).contains("data-startup-state=\"VALIDATING\"", "検証中", db.toString())
+                        .doesNotContain("SQLException", "READY", "initializing.db", "SELECT");
             }
             var token = client.send(HttpRequest.newBuilder(web.uri("/__lifecycle_test_csrf")).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
             var response = client.send(HttpRequest.newBuilder(web.uri("/players"))
@@ -236,6 +237,7 @@ class WebLifecycleProcessTest {
                 return;
             }
             var app = new SpringApplication(WebApplication.class);
+            app.addPrimarySources(List.of(ObservationConfiguration.class));
             if (mode.equals("authorized")) app.addPrimarySources(List.of(Authority.class));
             if (mode.equals("authorizedBlocked")) app.addPrimarySources(List.of(BlockedAuthority.class));
             if (mode.equals("probes")) app.addPrimarySources(List.of(ProbeConfiguration.class));
@@ -289,6 +291,16 @@ class WebLifecycleProcessTest {
     }
     @TestConfiguration(proxyBeanMethods = false) static class Authority {
         @Bean DatabasePreparation.CreationAuthority creationAuthority() { return request -> { }; }
+    }
+    /** Preserve the prior phase's explicit observation and trusted preparation fixtures. No production hook/flag. */
+    @TestConfiguration(proxyBeanMethods = false) static class ObservationConfiguration {
+        @Bean(initMethod = "start", destroyMethod = "close")
+        @org.springframework.context.annotation.Primary
+        ApplicationLifecycle observedLifecycle(org.springframework.core.env.Environment environment,
+                org.springframework.beans.factory.ObjectProvider<DatabasePreparation.CreationAuthority> authority) {
+            return new ApplicationLifecycle(Path.of(System.getProperty("user.home")), environment.getProperty("hanaawase.database-path"),
+                    environment.getProperty("hanaawase.create-database", Boolean.class, false), authority.getIfAvailable());
+        }
     }
     @TestConfiguration(proxyBeanMethods = false) static class FailedStartup {
         @Bean Object failAfterLifecycle(ApplicationLifecycle lifecycle) { throw new IllegalStateException("intentional startup failure"); }

@@ -238,3 +238,207 @@ final3は全21クラス510件が成功しJAR生成まで到達したが、記録
 **未実施・申し送り：** Linux/他FS・配布先権限・native close/電源断/ストレージ故障、追加の実JAR HTTPスモーク、実ブラウザ・正式CI/配布/実機/実戦は未実施。最新状態4.2の担当/解決条件を維持する。CへはB-8の元の両ロック・対象・Registry/Snapshot/checkCurrentと、正式許可＋INITIALIZING保存成功前に作成しない契約を渡す。Cの保存後に保存前候補を流用しない。正式READY/S00/ReadinessGuardはD、復旧は05-5で検証する。
 
 **完了判定：STEP05-4-Bは完了。** S54B-R01を解決し、最終全回帰・Phase1・保全確認が成功した。B-9の未完了判定を今回の最終判定で更新する。STEP05-4全体・MVPは未完了。Cは着手可能な次工程として残し、今回先行実装しない。
+
+## 作業C：正式DB作成・状態遷移・中断保護（2026-12-09）
+
+### C-1. 目的・範囲
+
+開始HEADは`91b6858a0de60e3a4d57a8ae090655d1ad44f802`（Bコミット）、作業ツリーclean。最新状態の旧基準表記と実際のHEADを区別し、B-10の最終合格・S54B-R01解決、05-3 C-13/R補修、A/B申し送り、AGENTS・要件/画面/設計12.2/12.3/14.3・関連ケースと現行実装を確認した。Bの作成候補判定に工程阻害事項はない。
+
+Cは正式な内部利用準備と永続記録の整合を担当する。本番Java入口`ApplicationLifecycle.prepareInternalUsage()`を実装し、呼出側の試験許可を使わずB→A→Preparationを接続した。既存`start()`はBの観測を維持する。Spring起動からCを実行する接続と、S00/HTTPの正式READY・ReadinessGuardはDに引き継ぐ。Webの業務更新503・既存CSRF保護、復旧05-5・業務06以降の境界を維持した。
+
+### C-2. 実装概要・正式作成条件と状態遷移
+
+CreationAuthorityは元のB判定・Lifecycle/DBロック・正式対象・処理ID・一時パス・作成前snapshotへ束縛する。候補/設定フラグだけでは許可せず、開始直前のcheckCurrentとINITIALIZING保存のSAVED・保存内容再確認が成功した場合だけ正常復帰する。snapshot欠落/不一致、古い判定・対象出現・記録/残存証拠変化は拒否する。
+
+Preparationの一時CREATE_NEW→同梱SQL/固定48枚マスタの同一TX→commit/接続終了確認→version1/8表/全整合性検証→Windows/JDK21/既定provider/NTFSの非置換公開→正式DB再検証を共用する。成功記録のSAVED・内容・固定証明の再確認後だけ内部READYとする。正常既存DBはBの全検証・同じ固定証明を再利用し、REGISTER_EXISTINGの成功Eventを保存する。現在DBの切替えは成功保存後、旧現在/過去利用パス・Eventは保持する。
+
+| 内部実行状態 | 永続状態・結果との関係 |
+|---|---|
+| STARTING | B再照合と開始保存。開始失敗は一時/正式DB作成0 |
+| INITIALIZING | INITIALIZINGの保存確認後だけ一時準備/公開 |
+| VALIDATING | 一時/正式検証・既存証明再照合・成功記録保存。内部利用受付を停止中 |
+| READY | DBと成功記録を確認済み。LifecycleはPREPARED_AWAITING_PERMISSION、Web解禁はD |
+| FAILED | 同一プロセス内再実行/通常利用を拒否。永続状態がFAILEDとは限らない |
+
+失敗時は工程、Request、PreparationのOutcome/published/connectionsClosed/Cause、各SaveResult、最後に確認したSnapshot、主原因/抑制例外を保持する。永続FAILEDは元の両ロックと今回の対象・記録・処理ID等が整合する場合だけ追記する。ロック競合・履歴不明・B拒否・外部変化では書かない。FAILED保存自体が失敗しても停止する。公開成否不明はUNCONFIRMEDを維持し、公開後失敗は正式DBを保全する。未確認closeは元原因・接続参照・一時/正式DB/Lifecycleロックを既存契約どおり保持する。自動再試行/修復/削除/変換/別DBフォールバック・recoveryRequired解除は追加していない。
+
+### C-3. 変更ファイル・生成先
+
+| ファイル | 内容 |
+|---|---|
+| src/main/java/jp/hanaawase/web/lifecycle/DatabaseUsagePreparation.java（新規） | 正式Authority、開始/成功/FAILED保存、既存採用、内部実行状態と診断 |
+| 同ApplicationLifecycle.java | 本番Java実行入口、一度限りの実行/利用停止、終了drain、状態照会と現在の内部準備判定 |
+| 同DatabasePreparation.java | 既存工程を通知するProgress境界。SQL/公開/終了処理は共用 |
+| src/test/java/jp/hanaawase/web/lifecycle/DatabaseUsagePreparationTest.java・DatabaseUsageInterruptionTest.java（新規） | 正式Authority/Registryの結合、独立障害、実別JVM競合/強制終了 |
+| phase2-design.md・phase2-test-cases.md | 12.2.1.3のC/D契約、S54C-01～09。元76条件/207ケースを維持 |
+| phase2-step05-4-results.md・phase2-current-status.md | 本追記と最新状態更新 |
+
+削除なし。既存テスト・DDL2点・固定CSV・8表・計算・UpdateCoordinator・HTTP入口は未変更。生成スクリプト/DB/home/tmp/ログ/報告複製は`build/phase2-verification/step05-4-C/`、Maven/JUnit一時領域は従来`build/tmp/`、Maven成果物/JARは`target/`。Phase1は既存`build/classes`・`build/test-classes`・`build/step5-*`等を使用する。Git除外する生成物と新規Java/文書を区別し、commit/push/reset・ステージ操作なし。
+
+### C-4. 担当ケース・受け入れ対応
+
+| ケース群 | Cで確認した部分 | 補足/テスト |
+|---|---|---|
+| P2-C40-01～03、44-01～03 | 本当の初回・明示作成・順序・途中拒否・対象遅着・作成1回 | S54C-01/03/04/07/08 |
+| P2-C41-01/02、42-01 | 未登録DBの正式登録・同じ証明再利用・保存済みデータ不変・履歴追記 | S54C-02/06 |
+| P2-C43-01/02、45-01、46-01、47-01/02/07 | 利用済み不在/不正/履歴不明の拒否、保存/公開失敗・中断時保全停止 | S54C-03～07 |
+| P2-C55-02～04、56-01/02、58-01/02 | 元の両ロック、別JVM競合、取得失敗時記録非更新、強制終了後再取得 | S54C-04/07/08 |
+| P2-C55-01、57-01～03、58-03 | 従来の実Web/CLI・表記差/読取り/別DB・案内の回帰 | 既存ProcessLocks/WebLifecycleProcessTest等を全回帰で維持 |
+| P2-C63～69の基盤 | 状態照会と終了drain、recoveryRequired不解除 | S54C-09と既存更新/CSRF回帰 |
+
+P2-C47-03～06/08/09の復旧コマンド・復旧後実画面、S00正式表示/HTTP READY・全通常操作の正式ガードは今回未実施。05-5、D、06～09/10の担当を維持し、Cの成功を76条件/207ケースの全体受け入れへ換算しない。
+
+### C-5. 最終検証・証拠
+
+証拠接頭辞は`build/phase2-verification/step05-4-C/`。対象は開始HEAD＋C差分。final開始時と終了後のsrc hash一致を確認した。
+
+| 実施・完了時刻（JST） | 結果 | 証拠 |
+|---|---|---|
+| 担当target4：2026-12-09 14:03:55 | 2クラス49件成功、失敗/エラー/skip各0 | target4-maven.log・target4-summary.json・target4-reports/ |
+| 最終Maven：2026-12-09 14:21:55 | offline clean verify、23クラス559件成功、失敗/エラー/skip各0、exit0、JAR生成成功。旧21クラス510件を維持 | final-maven.log・final-summary.json・final-tests.json・final-totals.json・final-reports/ |
+| Phase1単独：2026-12-09 14:24:26 | Java21 -Xlint:all -Werror、62＋7,778＋164＝8,004項目成功、exit0。JUnit件数への二重加算なし | phase1-final.log・phase1-summary.json |
+| Node：2026-12-09 14:06:45 | 隔離ミラーで48枚/264点・正常4/不正12/役41・スキーマ12成功、各exit0 | node-prepare/data/schema.log・node-summary.json・node-fixture/ |
+| 静的・保全 | 既存テスト/76条件/207ケース・A/B原文prefix維持、実利用データ不変、JARに正式アダプタあり/試験workerなし、diff --check成功 | final-checks.json・source-final-before.json・protected-before/after.json・report-prefix-before.json |
+
+実子JVMはstdout同期通知とstdinの障壁で停止させ、親が到達確認後に対象の子Processだけを強制終了した。START_RECORDED、TEMP_CREATED、SQL_INSERT、PUBLICATION、PUBLISHED_VALIDATION、SUCCESS_RECORD、READY_APPLIED（READY原本置換後・完了資料前）の7境界を確認。再起動と別未使用パス指定でも内部FAILED・作成/採用なし、正式/一時/副ファイル/管理資料のhash・サイズ・mtime一致。各`process/run-*/interruption-evidence.txt`と子stdout/stderrに処理ID/対象/一時パスを保存した。sleep時間差による成立ではない。
+
+### C-6. 実利用データ保全
+
+実DBは前後SHA-256 `A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE`、102400 bytes、mtime UTC `2026-11-26T07:29:41.1323964Z`で一致。DB副ファイル/DB lock、実利用homeの`.hanaawase`/Lifecycle lockは前後不存在。DDL2点・CSVもhash/サイズ/mtime不変、既存backup操作なし。検証は専用home/DB/tmpを使い、プロジェクト外にアプリ固有ファイルを新設していない。MAVEN_OPTSは子PowerShellプロセス内だけで設定/復元し、PC全体の環境設定を変更していない。
+
+### C-7. 問題・未実施
+
+途中検証は履歴として保持する。target1は新規テストのAssertJ API/型推論によるコンパイルエラー。target2は26件中1件失敗で、完了資料の作成後に例外を出す注入が「完了資料保存失敗」の欠落条件になっていなかった。失敗注入位置を完了資料作成前へ修正し、再起動FAILEDの期待を維持した。target3は35件中Failures5/Errors21で、実行中のソース編集に連動してtarget内クラスが更新され、既読クラスと後から読む匿名クラスが不整合となった（NoClassDefFound/NoSuchMethod等）。Java編集停止後のtarget4と、全ソースを再コンパイルしたfinalで解消を確認した。途中不合格を成功へ置き換えていない。
+
+実施したWindows/JDK21/NTFSの担当範囲に重大な残存不具合・回帰不合格なし。Linux/他FS、実native close/ACL・電源断/ストレージ故障、配布/正式CI・実機/実戦・実ブラウザ目視は未実施。P2-V01～05の担当/解決条件を維持する。今回完成した業務画面はなく、既存実Web/HTTP回帰と実ブラウザ目視を区別する。
+
+### C-8. 05-4-Dへの申し送り
+
+設計12.2.1.3を接続契約とする。DはSpringの起動実行をC入口へ接続し、STARTING/INITIALIZING/VALIDATING/FAILEDの照会と正式READY/ReadinessGuardを実装する。`internalUsageStatus()`はC未実行ならnull、未到達のrequest/registry/preparation/各SaveResultもnullとなり得る。実行中のStatus取得はJava実行モニターやOSロックを待たず、起動を再実行しない。生の例外/パス/証明/保存資料をHTTPへ直接返さない。
+
+内部Status.READYは実行完了の事実で、終了後にも残る。現在の内部準備判定は`internalUsageReady()`を使い、正式ガード・停止状態・recoveryRequiredと利用時の固定証明も確認する。成功保存だけ、永続READYだけ、B候補だけでは業務利用を許可しない。全業務は正式ガード＋既存withPreparedDatabase/Coordinatorへ接続し、終了drain・close未確認時の元原因/ロック保持を維持する。FAILED後に同じLifecycleを再開始する経路はない。復旧は05-5が元処理ID/残存資料を照合して実施する。
+
+### C-9. 完了判定
+
+**STEP05-4-Cは担当範囲を完了。05-4-Dへ進行可能。** 正式Authority/開始保存/DB準備/成功保存・既存登録・異常中断保全を実装し、最終全回帰・Phase1単独・Node・保全確認が成功した。STEP05-4全体・正式Web利用・MVPは未完了。本作業はCの結果報告で終了し、D・05-5・06以降へ着手していない。
+
+## 作業D：S00・ReadinessGuard・Web統合（2026-12-09）
+
+### D-1. 目的・開始時確認・範囲
+
+開始HEADは`91b6858a0de60e3a4d57a8ae090655d1ad44f802`。Cの未コミット実装・検証・文書を保持して開始した。AGENTS/最新状態、起動・利用停止・保全要件、S00/エラー設計、設計12.2/12.3/14.3、関連ケース、A～C申し送り、05-2共通制御、05-3-Rの終了/スキーマ契約を確認した。A/B/Cは担当範囲を完了しており、既知の工程阻害事項はない。今回発見した終了未確認の保持不足はD-7で原因・補修・解決根拠を記録する。
+
+A～Cの正式準備をWebへ接続し、正式READYとS00/通常操作の共通ガードを実装した。復旧05-5、配布等05-6、業務Controller/SQL06以降へは着手しない。READYでも未実装の業務更新は503、S01以降の業務画面は未提供のままとする。
+
+### D-2. 実装概要・状態と処理の対応
+
+WebConfigはDB処理を伴わずLifecycle Beanを生成し、HTTP待受け後のApplicationReadyEventで一つの管理ワーカーを開始する。ワーカー開始前にdrainのactiveスコープを予約し、Bの取得/検証・Cの作成/保存までを管理する。GETや再読込から開始せず、同時要求/イベント再通知で実行を重複させない。BをJavaモニターの外で実行し、既存検証中のS00照会・終了受付も待たせない。
+
+ReadinessGuardはCの保存済み成功だけで許可せず、現在の内部利用条件、元の両OSロック、確定対象、固定証明の有効性、保存済みREADY/Registry/Snapshot/処理ID/対象、SAVED、停止/接続終了未確認の不在を再照合する。喪失/不一致はメモリFAILEDへ固定し、記録を推測で書き直したり同一LifecycleをREADYへ戻したりしない。
+
+| Web状態 | 実行・利用制御・S00 |
+|---|---|
+| STARTING | Bの履歴/保存先/両ロック確認、Cの開始保存。S00/状態/CSS/固定エラー/手動照会だけ利用可 |
+| INITIALIZING | INITIALIZING保存後の一時DB初期化/公開。初回と明示作成を区別し、通常GETはS00・正当CSRFのPOSTは503 |
+| VALIDATING | Bの既存DB検証、Cの一時/正式検証・成功保存。通常GET/フォーム準備を許可しない |
+| READY | 全検証・固定証明・成功記録等を確認済み。共通Guardから固定DBスコープを供給。未実装業務は成功扱いしない |
+| FAILED | 6分類とStage/Reason/Kind/Cause/保存/公開/closeの原因を区別。保全・安全停止、同一プロセス内の再実行/復帰なし |
+| STOPPING/CLOSED/CLOSE_UNCONFIRMED（資源管理） | 起動状態/永続状態と別に保持。受付停止→active処理/接続終了→DB→Lifecycle解放。未確認closeは元原因・参照・必要なロックをプロセス終了まで保持 |
+
+永続状態はUNINITIALIZED/INITIALIZING/READY/FAILEDの既存4状態のみ。ロック取得失敗・記録異常等でメモリFAILEDになっても永続FAILEDを書かない。READY後の証明/記録喪失・終了未確認でも直前の永続READY等を保全し、失敗を理由に通常更新を再開しない。
+
+S00は必要な確認対象・判明した処理番号をテキストエスケープして表示する。不正パスをロック競合と案内せず、Lifecycle/DB競合・権限・管理情報異常・中断・破損/非対応・検証不能を区別する。SQL・例外本文/スタック・一時パス・管理保存資料・操作トークンを渡さない。対象の選択前に停止した場合は保存先を推測しない。未提供の復旧実行ボタン/フォームはなく、手動の状態確認・保全・起動元での終了を案内する。自動poll/自動修復/削除/変換/別DBフォールバックは追加していない。
+
+### D-3. 変更ファイル・配置
+
+| ファイル群 | Dの変更 |
+|---|---|
+| web/lifecycle/ApplicationLifecycle.java・DatabaseUsagePreparation.java・DatabaseStartupDecision.java | 単一管理起動とdrain、非待機状態照会、正式利用の再照合、確認済みロックパスの表示接続 |
+| web/lifecycle/ReadinessGuard.java・StartupView.java（新規） | 共通の正式許可と固定DBスコープ、読取り/更新準備の区別、S00の許可項目だけの表示モデル |
+| web/config/WebConfig.java・SecurityConfig.java・ReadinessConfig.java（新規） | HTTP後の起動、正式Guard、CSRF前段403維持、通常GET誘導と未実装POST503。Productionの試験CreationAuthority Bean受付を除去 |
+| web/controller/StartupController.java、templates/startup.html、static/css/common.css | 実状態と原因別案内、対象/処理番号の安全表示、手動リンクと状態色/文字・フォーカス・折返し |
+| persistence/ValidatedDatabase.java・web/application/UpdateCoordinator.java | 終了未確認の元原因/状態保持。Coordinatorには公開済みrecoveryRequiredの純読取りだけを追加 |
+| 新規ReadinessGuardTest・WebReadinessIntegrationTest・WebReadinessProcessTest | 正式条件、実HTTP/実Web/別JVM、障害/終了/強制終了・旧操作拒否 |
+| 新規UnreadyLifecycleTestSupport、既存WebFoundation/InputToken/OperationSession/Phase1Connection/DatabaseUpdateMvc/WebLifecycleProcessの各Test | 旧工程の観測/未準備前提を専用fixtureで維持し、旧仮表示だけを正式S00契約へ整合。旧クラス件数を維持 |
+| phase2-design.md・phase2-test-cases.md・本報告・phase2-current-status.md・README.txt | 12.2.1.4、S54D-01～10、D/総合判定と最新索引、通常開発起動と隔離検証の区別 |
+
+パスは`src/main/java/jp/hanaawase/`・`src/main/resources/`・`src/test/java/jp/hanaawase/`配下。CのDatabasePreparation/SQL共用・固定資源・8表・得点計算を維持した。削除/commit/push/reset・ステージ操作なし。生成スクリプト、専用DB/home/tmp、各ログ・レポート・画像・再現Probeは`build/phase2-verification/step05-4-D/`、Maven/JARは`target/`、JUnit/Maven tmpとPhase1生成物は既存build隔離領域。Git管理するソース/文書と生成物を区別した。
+
+### D-4. 受け入れ・ケース対応と共通制御
+
+| ケース群 | Dの確認範囲 |
+|---|---|
+| P2-C38～40/41/44/47 | 正式初回/明示作成・既存/未登録登録・再起動、処理中S00、開始/公開/成功保存/close障害と保全停止（S54D-01～04/07） |
+| P2-C43～47/58、S53-R03 | 利用済み/手動不在、破損/非対応/検証不能、管理異常/履歴不明/中断/FAILED、設定/アクセス/ロック原因の正式表示と非更新（S54D-03/04/06） |
+| P2-C55～58 | Lifecycle→DB→Coordinator→SQLiteの順序、別JVM・CLI競合、別DB更新/真の読取り、終了drain・保持・実強制終了後再取得（S54D-06～08） |
+| P2-C48/63～69 | CSRF前段403、正当CSRFでも未実装更新503、直接URL/フォーム発行のガード、所有・期限・NEW/EDIT・トークン・二重送信・操作結果/照会・旧boot拒否・recoveryRequired不解除（S54D-02/05と旧全回帰） |
+| S53-R01/R02 | SQL/非SQL等の終了未確認25件、スキーマ/制約/マスタ/保存検証66件、今回の固定証明close補修（S54D-08） |
+
+`withDatabase`は純読取り、`withUpdateDatabase`は更新フォーム等の準備/更新向けでrecoveryRequiredも確認する。コールバック内では既存Coordinatorが操作所有・期限・token/改訂等を引き続き検証し、受付～結果/draft反映をLifecycle利用スコープ内に置く。Guardだけで操作を許可せず、後続業務のGameService同一Connection/TX抽出は06～09へ維持する。純読取りと手動照会はrecoveryRequired中にも利用でき、状態変更・発行・期限延長・停止解除を行わない。
+
+S01等の実業務・未実装更新成功を作っていないため、その画面/SQLを含むP2-C38～48/63～69の受け入れ全体は06～09/10へ残る。復旧コマンド・復元先登録・履歴照合は05-5、配布/CI/物理的通信遮断等は05-6/10の担当とする。
+
+### D-5. 最終検証・証拠
+
+対象は開始HEAD＋C/Dの未コミット差分。証拠接頭辞は`build/phase2-verification/step05-4-D/`。final開始/終了時のsrc hash一致と、旧23クラス559件の件数維持を照合した。
+
+| 検証・完了時刻（JST） | 結果 | 証拠 |
+|---|---|---|
+| 担当/関連target2：2026-12-09 15:28:01 | 9クラス76件成功、失敗/エラー/skip各0。以後の追加3境界は最終全回帰で検証 | target2-maven.log・target2-summary.json・target2-reports/ |
+| 最終Maven：2026-12-09 15:50:27 | offline clean verify、26クラス608件成功、失敗/エラー/skip各0・exit0・JAR生成成功。D担当49件（Guard18＋実Web24＋別JVM7）を含む | final-maven.log・final-summary.json・final-tests.json・final-totals.json・final-reports/ |
+| Phase1単独：2026-12-09 15:52:44 | Java21 -Xlint:all -Werror、62＋7,778＋164＝8,004項目成功・exit0。JUnitへ二重加算しない | phase1-final.log・phase1-summary.json |
+| Node：2026-12-09 15:39:14 | 隔離ミラーで48枚/264点・正常4/不正12/役41・スキーマ12成功・各exit0 | node-data.log・node-schema.log・node-summary.json・node-fixture/ |
+| 終了未確認の元条件再現 | 修正前：physicalClose=trueでも不確実性消失・CLOSED/ロック解放。修正後：元原因/不確実性/両ロック保持・CLOSE_UNCONFIRMED、DB bytes不変 | CleanupUncertaintyProbe.java・cleanup-probe.ps1・cleanup-probe-before/fixed.log・cleanup-probe/ |
+| 実ブラウザ：2026-12-09 15:58:37 | 36組合せ成功。chrome Chrome/158.0.8127.108、edge Edg/158.0.4370.61。9状態/原因×1280/768幅の実レンダリング・代表9画像の目視、手動リンク/Tab/Enter/フォーカス/44px/折返し/ローカル資源/GET非更新・自動pollなし | browser.log・browser-exit.txt・browser/results.json・browser/visual-inspection.json・browser/run-*/画像/リクエスト/子JVMログ |
+| 最終静的/保全 | 76条件/207ケース・A/B/C報告原文prefix・ソース維持、実利用領域不変、diff --check成功。JARに正式Guardあり/試験Worker・fixtureなし | final-checks.json・git-checks.json・jar-files.txt・source-final-before.json・protected-before/after.json・report-prefix-before.json |
+
+起動/停止/SQL中断はCountDownLatch・stdout通知・stdin指示で同期し、固定sleepだけで重要な競合点を成立させていない。実WebのSQL実行中強制終了後も、次回は中断を表示して作成/通常利用せず、DB・副ファイル・記録のhash/サイズ/mtimeを維持した。通常状態のテスト側HTTP待ちは状態を観測するためだけで、製品に自動pollを追加していない。
+
+ブラウザは専用プロファイルのインストール済みChrome/Edgeのheadless実行とし、画像を目視確認した。READYは生成した実JAR、処理中/異常は実Springアプリの同期fixtureを使用する。JARのREADY確認後の検証プロセス終了は強制終了で、配布JARの全終了保証へ拡張しない。MockMvc/HTTPだけを実ブラウザ合格へ置き換えていない。GUI操作用ツール不在によりComputer Useを実行できず、既存のブラウザとDevToolsの専用検証を使用した。
+
+### D-6. 実利用領域の保全
+
+実DBは前後SHA-256 `A497877B00C58E4A78D6398A24825C990B503C68A7EDD936DFCB618E95C797AE`、102400 bytes、mtime UTC `2026-11-26T07:29:41.1323964Z`で一致。DB副ファイル/DB lock、実利用homeの`.hanaawase`/Lifecycle lockは前後不存在。DDL2点/固定CSVのhash・サイズ・mtime不変、既存backup操作なし。Cの既存変更・A/B/C報告原文を保持した。専用JVM home/tmp・ブラウザprofile・DB・ログはプロジェクト内の隔離領域だけを使用し、PC全体の環境設定を変更していない。
+
+### D-7. 問題・補修・未実施
+
+**S54D-R01（P1・解決）：** 固定証明の`close()`が物理終了後に例外を返した場合、元の終了未確認を保持せず、後のclose成功でLifecycleがCLOSEDとなりOSロックを解放できる経路があった。旧ValidatedDatabaseを開始HEADから別出力へコンパイルした同一Probeで再現した。ValidatedDatabaseはclose失敗の元原因を保持し、後の成功で不確実性を消さない。Lifecycle/Guardも保持原因を取り込み、通常利用拒否とCLOSE_UNCONFIRMED/必要なロック保持を維持する。修正後Probeと実子JVMで後続close成功・元原因同一性・両ロック保持・実プロセス終了後の取得を確認し、既存S53-R01/R02の全回帰も成功した。Schema/DDL/計算は変更していない。
+
+target1は76件中Failures10/Errors16。既存HTTP fixtureと本番のLifecycle Beanが重複し、起動失敗した。試験側のLifecycleを@Primaryで明示し、旧工程の観測・未準備前提を維持したところtarget2で76件成功。新しい正式Dの46件はtarget1でも成功していた。旧仮表示の文字列は正式な状態属性/原因表示へ整合し、READY禁止・CSRF・所有/期限/token・503・元ロック等の検証意図と旧クラス件数を維持した。試験fixtureの追加はsrc/testだけで、本番に試験許可スイッチを設けていない。
+
+実施したWindows/JDK21/NTFSの基盤範囲に重大な残存不具合・回帰不合格なし。Linux/他FS、実native/ACL・電源断/ストレージ障害、配布先/正式CI・他PC/物理オフライン、GUIの実操作/200%ズーム・モバイル/実機/実戦は未実施。実headlessブラウザ画像の確認と区別し、P2-V01～05の担当/解決条件を維持する。未提供の復旧を実行可能と表示していない。
+
+### D-8. 05-5以降への申し送り・安全な確認手順
+
+05-5は、INITIALIZING/FAILED、履歴不明・破損/非対応管理情報、未完了intent/pending、公開成否不明/公開後検証/成功記録失敗、元の接続/プロセス終了未確認を区別して照合する。元対象/処理ID・一時DB/正式DB/副ファイル・保存前/予定/完了資料・ログを保持し、両OSロック・全検証・由来とデータ有無・履歴を確認して専用の明示復旧へ進める。単なる再読込・別DB指定・記録削除で復帰させない。記録保存の不確実性を原本だけで推測しない。今回の失敗/中断fixtureと各Probeは証拠としてbuild領域へ残す。
+
+06～09は正式Guardと固定ValidatedDatabase、withUpdateDatabase内のCoordinator～同一Connection/TX～結果/draft反映を必須とする。操作セッション/未確定入力/tokenは再起動で復元しない。OSロックをCoordinatorの代わりにせず、GameService自己TXの外側ラップをしない。05-6は配布環境/JDK/provider/FS/権限・資源・CI・終了を再確認し、10で全76条件/207ケース・実機/実戦を受け入れる。
+
+安全なS00確認は、Mavenビルド後にプロジェクトルートのPowerShellで次を実行する。`run-web-dev.ps1`はtmp等だけを隔離し、home/DBは通常設定なので、検証には下記の専用homeを明示する。DBは専用home内の既定パスへ作られ、実利用home/DBは使わない。
+
+```powershell
+$reviewRoot = Join-Path (Get-Location) ('build/phase2-verification/step05-4-D/manual-' + [Guid]::NewGuid().ToString('N'))
+$reviewHome = Join-Path $reviewRoot 'home'
+$reviewTemp = Join-Path $reviewRoot 'tmp'
+New-Item -ItemType Directory -Force -Path $reviewHome,$reviewTemp | Out-Null
+& java "-Duser.home=$reviewHome" "-Djava.io.tmpdir=$reviewTemp" "-Dorg.sqlite.tmpdir=$reviewTemp" -jar .\target\hanaawase-1.0.0.jar --server.port=8081 "--server.tomcat.basedir=$reviewTemp/tomcat"
+```
+
+S00は`http://127.0.0.1:8081/startup`。8081が使用中なら他プロセスを停止せず、利用可能な別ポートを明示する。状態確認リンクは読取りのみ。終了は起動したPowerShellのCtrl+Cとプロセス終了を確認し、ロックファイルを削除しない。今回の再現用fixture/プロファイルは使用済み資料として保全し、新しい確認には別の未使用隔離領域を使う。
+
+### D-9. 完了判定・STEP05-4総合判定
+
+| 判定対象 | 結果・根拠 |
+|---|---|
+| A：利用管理記録 | 完了。形式/厳密読取り・保存/失敗資料保全と正式起動の接続を回帰 |
+| B：DB状態分類・起動判定 | 完了。6分類、候補と許可の区別、元ロック/対象/履歴/証明を再照合し、S00へ接続 |
+| C：正式作成・状態遷移・中断保護 | 完了。INITIALIZING保存前のDB作成禁止・正式非置換公開・成功記録前の利用禁止、7中断境界を維持 |
+| D：S00・ReadinessGuard・Web統合 | 完了。起動中HTTP・正式READY・共通ガード・原因別表示・終了drain・非再実行を確認 |
+| 共通更新制御・OSロック・Phase1互換 | 完了（基盤）。旧559件とPhase1単独8,004項目、実Web/CLI・新Guard接続の回帰成功 |
+| S53-R01/R02維持 | 完了。終了25件・Verifier66件と、今回の固定証明close補修/元条件再現で確認 |
+| S53-R03の正式原因分類/表示 | 解決。不正パスとLifecycle/DB競合・アクセス等を区別し、誤った案内をしない |
+| 既存DB・実利用領域保全/全回帰 | 成功。26クラス608件・Phase1・Node・実ブラウザ・保全/原文/ソース照合が成功 |
+| 未解決/未実施 | 現工程の重大未解決/不合格なし。正式復旧05-5、配布/CI等05-6、業務/全体受け入れ06～10を別担当/条件として維持 |
+
+**DおよびSTEP05-4は、承認済みWindows/JDK21/NTFSの基盤範囲で完了。STEP05-5へ進行可能。** 正式Web起動と異常時停止を完成させた。STEP05全体・未実装業務・MVP全体は未完了。05-5以降の実装は行わず、本総合結果報告で終了する。

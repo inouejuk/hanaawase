@@ -10,7 +10,7 @@ import org.springframework.context.event.ContextClosedEvent;
 
 /**
  * Process resource scope. Preparation is not permission to use the application.
- * STEP05-4-B supplies registry selection/decisions; C/D supply durable authorization and readiness.
+ * start observes B; prepareInternalUsage executes C; startInBackground is the managed Web entry.
  */
 public final class ApplicationLifecycle implements AutoCloseable, ApplicationListener<ContextClosedEvent> {
     public enum State { NOT_STARTED, LOCK_UNAVAILABLE, AUTHORIZATION_REQUIRED, PREPARED_AWAITING_PERMISSION, PREPARATION_FAILED, STOPPING, CLOSED, CLOSE_UNCONFIRMED }
@@ -19,7 +19,10 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     private final String explicit;
     private final DatabasePreparation.CreationAuthority authority;
     private final boolean createRequested;
-    private DatabaseStartupDecision startupDecision;
+    private final DatabaseStartupDecision.Hooks inspectionHooks;
+    private final DatabaseUsagePreparation.Hooks executionHooks;
+    private volatile DatabaseStartupDecision startupDecision;
+    private volatile DatabaseUsagePreparation usagePreparation;
     private LifecycleProcessLock lifecycle;
     private DatabaseProcessLock lock;
     private ValidatedDatabase database;
@@ -28,24 +31,54 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     private BeforeCreation before;
     private DatabasePreparation.Result preparation;
     private boolean unsafeClose;
-    private Throwable failure;
-    private boolean stopping;
+    private volatile Throwable failure;
+    private volatile boolean stopping;
     private int active;
+    private boolean started, internalStarted;
+    private Thread startupThread;
+    private volatile boolean startupFinished, readinessFailed;
+    private volatile DatabaseUsagePreparation.State observationPhase = DatabaseUsagePreparation.State.STARTING;
 
-    /** Production uses no creation authority until STEP05-4-C supplies a trusted registry adapter. */
+    /** Production creation authority is bound internally to the B decision and durable registry. */
     public ApplicationLifecycle(Path home, String explicit) { this(home, explicit, false, null); }
     public ApplicationLifecycle(Path home, String explicit, DatabasePreparation.CreationAuthority authority) {
         this(home, explicit, false, authority);
     }
     public ApplicationLifecycle(Path home, String explicit, boolean createRequested, DatabasePreparation.CreationAuthority authority) {
+        this(home, explicit, createRequested, authority, new DatabaseStartupDecision.Hooks() { });
+    }
+    ApplicationLifecycle(Path home, String explicit, boolean createRequested, DatabasePreparation.CreationAuthority authority,
+                         DatabaseStartupDecision.Hooks inspectionHooks) {
+        this(home, explicit, createRequested, authority, inspectionHooks, new DatabaseUsagePreparation.Hooks() { });
+    }
+    ApplicationLifecycle(Path home, String explicit, boolean createRequested, DatabasePreparation.CreationAuthority authority,
+                         DatabaseStartupDecision.Hooks inspectionHooks, DatabaseUsagePreparation.Hooks executionHooks) {
         this.home = home; this.explicit = explicit; this.createRequested = createRequested; this.authority = authority;
+        this.inspectionHooks = inspectionHooks;
+        this.executionHooks = executionHooks;
     }
 
-    public synchronized void start() {
-        if (state != State.NOT_STARTED) throw new IllegalStateException("Lifecycle cannot be restarted");
+    public void start() {
+        synchronized (this) {
+            if (started || stopping || state != State.NOT_STARTED) throw new IllegalStateException("Lifecycle cannot be restarted");
+            started = true; active++;
+        }
+        try { observe(); }
+        finally { synchronized (this) { if (stopping) state = State.STOPPING; active--; notifyAll(); } }
+    }
+    private void observe() {
         if (authority == null) {
             // B is observation only: candidates never invoke Preparation or save the registry.
-            startupDecision = DatabaseStartupDecision.inspect(home, explicit, createRequested);
+            startupDecision = DatabaseStartupDecision.inspect(home, explicit, createRequested, new DatabaseStartupDecision.Hooks() {
+                @Override public DatabaseUsageRegistry registry(LifecycleProcessLock life) throws IOException { return inspectionHooks.registry(life); }
+                @Override public void beforeLock(Path target) throws Exception { inspectionHooks.beforeLock(target); }
+                @Override public void afterLock(Path target) throws Exception { inspectionHooks.afterLock(target); }
+                @Override public DatabaseVerifier.Result verify(LifecycleProcessLock life, DatabaseProcessLock db) throws Exception {
+                    observationPhase = DatabaseUsagePreparation.State.VALIDATING;
+                    return inspectionHooks.verify(life, db);
+                }
+                @Override public void afterVerification(Path target) throws Exception { inspectionHooks.afterVerification(target); }
+            });
             lifecycle = startupDecision.lifecycleLock(); lock = startupDecision.databaseLock();
             database = startupDecision.validatedDatabase(); before = startupDecision.beforeCreation();
             failure = startupDecision.failure();
@@ -68,7 +101,7 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
             return;
         }
         // Preserve the explicit trusted STEP05-3 adapter used by existing preparation tests.
-        // Production supplies no authority; C will connect its separate save/authorization contract.
+        // This explicit Java adapter is independent of the production registry authorization.
         try {
             // Always before DB selection, directory creation, or any future registry access.
             lifecycle = LifecycleProcessLock.acquire(home);
@@ -106,11 +139,109 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     }
 
     public State state() { return state; }
-    public synchronized DatabaseStartupDecision startupDecision() { return startupDecision; }
+    public DatabaseStartupDecision startupDecision() { return startupDecision; }
     public DatabaseVerifier.Cause cause() { return cause; }
     public synchronized Throwable failure() { return failure; }
     public synchronized BeforeCreation beforeCreation() { return before; }
     public synchronized DatabasePreparation.Result preparation() { return preparation; }
+    /**
+     * One-shot production Java entry for C, separate from B observation and D's HTTP readiness.
+     * No caller-supplied authority or configuration flag can bypass its durable authorization.
+     * Poll internalUsageStatus without taking this object's execution/drain monitor.
+     */
+    public void prepareInternalUsage() { prepareInternalUsage(executionHooks); }
+    void prepareInternalUsage(DatabaseUsagePreparation.Hooks hooks) {
+        DatabaseUsagePreparation execution = null;
+        boolean needsStart;
+        synchronized (this) {
+            if (stopping || internalStarted || authority != null) throw new IllegalStateException("Internal startup cannot be repeated or use a foreign authority");
+            internalStarted = true; needsStart = !started;
+            active++;
+        }
+        try {
+            if (needsStart) start();
+            synchronized (this) {
+                if (stopping) return;
+                if (startupDecision == null) throw new IllegalStateException("Startup observation is incomplete");
+                execution = new DatabaseUsagePreparation(startupDecision, hooks);
+                usagePreparation = execution;
+                state = State.AUTHORIZATION_REQUIRED;
+            }
+            execution.execute();
+        } catch (RuntimeException | Error problem) {
+            failReadiness(problem); throw problem;
+        }
+        finally {
+            synchronized (this) {
+                if (execution != null) {
+                    var result = execution.status();
+                    if (execution.database() != null) database = execution.database();
+                    preparation = result.preparation();
+                    if (preparation != null) { cause = preparation.cause(); unsafeClose |= !preparation.connectionsClosed(); }
+                    if (result.failure() != null) {
+                        failure = result.failure(); unsafeClose |= ExistingDatabaseConnections.cleanupUnconfirmed(failure);
+                    }
+                    if (!stopping) state = result.internallyPrepared() ? State.PREPARED_AWAITING_PERMISSION : State.PREPARATION_FAILED;
+                }
+                startupFinished = true;
+                active--; notifyAll();
+            }
+        }
+    }
+    /** Reserve the drain scope before starting the sole worker; HTTP listeners are already available. */
+    public void startInBackground() {
+        synchronized (this) {
+            if (startupThread != null || started || stopping) return;
+            active++;
+            startupThread = new Thread(() -> {
+                try { prepareInternalUsage(); }
+                catch (RuntimeException | Error problem) { failReadiness(problem); }
+                finally { synchronized (this) { active--; notifyAll(); } }
+            }, "hanaawase-startup");
+            try { startupThread.start(); }
+            catch (RuntimeException | Error problem) { active--; failReadiness(problem); notifyAll(); throw problem; }
+        }
+    }
+    /** No I/O and no execution monitor: safe to poll during B's verification or C's transaction. */
+    public DatabaseUsagePreparation.State startupPhase() {
+        if (readinessFailed || stopping || state == State.STOPPING || state == State.CLOSED || state == State.CLOSE_UNCONFIRMED)
+            return DatabaseUsagePreparation.State.FAILED;
+        var status = internalUsageStatus();
+        if (status == null) return observationPhase;
+        return status.state() == DatabaseUsagePreparation.State.READY && !startupFinished
+                ? DatabaseUsagePreparation.State.VALIDATING : status.state();
+    }
+    /** Validate the original lock/proof/registry scope. Failure never writes a guessed persistent FAILED. */
+    public void checkInternalUsage() throws IOException {
+        try {
+            if (!internalUsageReady()) throw new IOException("Internal database usage is unavailable");
+            usagePreparation.checkReady();
+        }
+        catch (IOException | RuntimeException problem) { failReadiness(problem); throw problem; }
+    }
+    private synchronized void failReadiness(Throwable problem) {
+        readinessFailed = true;
+        unsafeClose |= ExistingDatabaseConnections.cleanupUnconfirmed(problem);
+        if (failure == null) failure = problem;
+        else if (failure != problem) failure.addSuppressed(problem);
+        if (!stopping) state = State.PREPARATION_FAILED;
+    }
+    /** Only the explicitly approved lock path is exposed on a classified Lifecycle conflict. */
+    public Path lifecycleLockPath() { var decision = startupDecision; return decision == null ? null : decision.lifecycleLockPath(); }
+    /** Internal diagnostics only. Never serialize exceptions, raw paths or proofs directly to HTTP. */
+    public DatabaseUsagePreparation.Status internalUsageStatus() {
+        var execution = usagePreparation; return execution == null ? null : execution.status();
+    }
+    /** D must also check its business guard, recoveryRequired and the fixed proof at use time. */
+    public synchronized boolean internalUsageReady() {
+        if (!unsafeClose && database != null && database.isClosing() && database.cleanupFailure() != null) {
+            unsafeClose = true; cause = DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED;
+            failReadiness(database.cleanupFailure());
+        }
+        var result = internalUsageStatus();
+        return result != null && result.internallyPrepared() && startupFinished && !readinessFailed && !stopping && !unsafeClose
+                && state == State.PREPARED_AWAITING_PERMISSION && database != null && !database.isClosing();
+    }
     public String displayMessage() {
         return switch (state) {
             case PREPARED_AWAITING_PERMISSION -> "保存データの検証は完了しました。正式な利用許可の確認機能は未実装です。";
@@ -122,7 +253,7 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
         };
     }
 
-    /** Trusted Java adapter only, after the future readiness guard. Keep the entire update callback and DB resources in this scope. */
+    /** Resource scope beneath ReadinessGuard. Keep Coordinator through final result/draft reflection inside work. */
     public <T> T withPreparedDatabase(DatabaseWork<T> work) throws Exception {
         synchronized (this) {
             if (stopping || state != State.PREPARED_AWAITING_PERMISSION || database == null || database.isClosing()) throw new IllegalStateException("Database scope unavailable");

@@ -105,11 +105,12 @@ class OperationSessionHttpTest {
         assertThat(get(first, "/__test-control/view").body()).isEqualTo("OTHER");
         // Real production paths still go through the STEP05-1 closed update gate.
         assertThat(post(first, "/session/start", "_csrf=" + csrf).statusCode()).isEqualTo(503);
-        assertThat(get(first, "/startup").body()).contains("DB未準備").doesNotContain("READY");
+        assertThat(get(first, "/startup").body()).contains("data-startup-state=").doesNotContain("READY");
     }
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Probes {
+        @Bean @org.springframework.context.annotation.Primary jp.hanaawase.web.lifecycle.ApplicationLifecycle unavailableLifecycle() throws Exception { return UnreadyLifecycleTestSupport.create("operation-session"); }
         @Bean @Primary TestClock testClock() { return new TestClock(); }
         @Bean ProbeController controlProbe(UpdateCoordinator coordinator) {
             return new ProbeController(coordinator);
