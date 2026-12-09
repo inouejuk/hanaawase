@@ -6,15 +6,20 @@ import java.util.UUID;
 /** Allowlisted S00 presentation only: no raw exception, SQL, temporary path or registry evidence. */
 public record StartupView(String state, String label, String title, String message, String guidance,
                           String target, String operationId, boolean ready, boolean recoveryRequired) {
-    private static final String PRESERVE = "元の保存データ・バックアップ・管理情報を削除・編集せずに保全してください。専用の復旧機能はまだ利用できません。利用ガイドの保全手順を確認してください。";
+    private static final String PRESERVE = "アプリ本体と関連ツールの終了を確認し、元の保存データ・関連ファイル・管理情報・ログを保全してください。";
+    private static final String GUIDE = "利用ガイド「DBの手動バックアップと復元」の復旧手順を確認してください。";
     public static StartupView of(ApplicationLifecycle lifecycle, ReadinessGuard guard) {
         boolean ready = guard.isReady();
         var phase = lifecycle.startupPhase();
         var decision = lifecycle.startupDecision();
         var status = lifecycle.internalUsageStatus();
+        var record = decision == null || decision.registry() == null ? null : decision.registry().record();
+        boolean interrupted = record != null && (record.state() == DatabaseUsageRecord.State.FAILED
+                || record.state() == DatabaseUsageRecord.State.INITIALIZING);
         Path target = decision == null ? null : decision.target();
+        if (target == null && interrupted) target = Path.of(record.history().getLast().targetDatabase());
         UUID operation = status != null && status.request() != null ? status.request().operationId()
-                : decision != null && decision.registry() != null && decision.registry().record() != null ? decision.registry().record().operationId() : null;
+                : interrupted ? record.operationId() : null;
         String title, message, guidance;
         String label = switch (phase) {
             case STARTING -> "起動準備中";
@@ -48,7 +53,7 @@ public record StartupView(String state, String label, String title, String messa
         } else {
             title = "起動できませんでした";
             message = "保存データの利用条件を確認できないため、通常操作を停止しています。";
-            guidance = PRESERVE;
+            guidance = PRESERVE + GUIDE;
             var preparation = status == null ? null : status.preparation();
             if (lifecycle.state() == ApplicationLifecycle.State.CLOSE_UNCONFIRMED
                     || lifecycle.cause() == jp.hanaawase.persistence.DatabaseVerifier.Cause.CONNECTION_CLEANUP_UNCONFIRMED
@@ -83,7 +88,7 @@ public record StartupView(String state, String label, String title, String messa
                     case USED_DATABASE_MISSING -> {
                         title = "以前使用した保存データが見つかりません";
                         message = "利用履歴にある保存先にデータがありません。空の保存データは作成していません。";
-                        guidance = "元の保存先、ファイルの移動、バックアップを確認してください。" + PRESERVE;
+                        guidance = PRESERVE + "元の保存先を確認してください。正常なバックアップがあれば、未使用の別パスへ復元し、ガイドに従って専用コマンドで正式登録します。";
                     }
                     case CREATION_NOT_REQUESTED -> {
                         title = "指定した保存先にデータがありません";
@@ -95,6 +100,7 @@ public record StartupView(String state, String label, String title, String messa
                         title = inaccessible ? "利用管理情報にアクセスできません" : "利用管理情報を確認できません";
                         message = inaccessible ? "利用履歴を読み取れないため、保存データの利用を停止しています。" : "管理情報が破損・非対応等のため、利用履歴を確定できません。";
                         if (inaccessible) guidance = "利用領域の権限と他の処理による利用を確認してください。管理情報を削除・編集せず、アプリ本体を終了してから起動し直してください。";
+                        else guidance = PRESERVE + "正式DBが正常で保存資料から履歴が確定できる場合は、利用ガイドの管理記録修復手順を使用してください。";
                     }
                     case HISTORY_UNKNOWN -> { title = "保存データの利用履歴を確認できません"; message = "未利用と確認できない記録や残存資料があるため、初回作成を行わず停止しています。"; }
                     case INCOMPLETE_OPERATION -> {
@@ -102,11 +108,13 @@ public record StartupView(String state, String label, String title, String messa
                                 && decision.registry().record().state() == DatabaseUsageRecord.State.FAILED;
                         title = failed ? "前回の準備に失敗した記録があります" : "前回の準備が中断された可能性があります";
                         message = "元の処理記録と保存データの照合が必要です。自動的に作り直したり、通常利用したりしません。";
+                        guidance = PRESERVE + "処理番号と対象を照合してください。未公開の新規初期化で保存データがない場合は初期化再試行、正常な正式DBがある場合は管理記録修復の手順を確認してください。" + GUIDE;
                     }
                     case DATABASE_INVALID -> {
                         boolean unsupported = decision.category() == DatabaseStartupDecision.Category.UNSUPPORTED_DATABASE;
                         title = unsupported ? "この保存データは現在のアプリでは使用できません" : "保存データを正常に読み込めません";
                         message = unsupported ? "版・構造・札の定義が対応条件を満たしていません。変換や初期化は行いません。" : "保存データの整合性を確認できません。元のファイルを保持して停止しています。";
+                        guidance = PRESERVE + "同じ対象の検証済み現行版バックアップがある場合は、利用ガイドの別パスへの復元・正式登録手順を確認してください。";
                     }
                     case DATABASE_UNVERIFIABLE -> { title = "保存データの検証を完了できません"; message = "読取りや関連ファイルの状態等により検証できません。破損と断定せず保全して停止しています。"; }
                     case STATE_CHANGED -> { title = "確認中に保存先または利用情報が変化しました"; message = "起動時の条件が一致しないため、作成・利用を停止しています。"; }
@@ -117,6 +125,7 @@ public record StartupView(String state, String label, String title, String messa
                     || status.successSave() != null && status.successSave().outcome() != DatabaseUsageRegistry.Outcome.SAVED)) {
                 title = "利用管理情報の保存を確認できません";
                 message = "保存データの準備を正式な利用許可として扱わず、管理情報とデータを保全して停止しています。";
+                guidance = PRESERVE + "利用ガイドの管理記録修復手順で、正式DBと元の処理記録を照合してください。";
             } else if (preparation != null && preparation.outcome() == DatabasePreparation.Outcome.PUBLICATION_UNCONFIRMED) {
                 title = "保存データの配置結果を確認できません";
                 message = "配置が成功したかを推測せず、正式対象と一時データを保全して停止しています。";

@@ -19,6 +19,7 @@ public final class DatabaseUsageRegistry {
         private final byte[] bytes;
         private final Throwable failure;
         private final List<Path> evidence;
+        private RegistryRecovery recovery;
         private Snapshot(DatabaseUsageRegistry owner,Kind kind,DatabaseUsageRecord record,byte[] bytes,Throwable failure,List<Path> evidence) {
             this.owner=owner; this.kind=kind; this.record=record; this.bytes=bytes; this.failure=failure; this.evidence=List.copyOf(evidence);
         }
@@ -26,6 +27,9 @@ public final class DatabaseUsageRegistry {
         public DatabaseUsageRecord record() { return record; }
         public Throwable failure() { return failure; }
         public List<Path> evidence() { return evidence; }
+        public boolean requiresResolution() { return recovery != null && kind != Kind.PRESENT; }
+        public boolean reconstructed() { return recovery != null && recovery.reconstructed(); }
+        DatabaseUsageRecord pendingRecovery() { return recovery == null ? null : recovery.pendingRecovery(); }
     }
     public record SaveResult(Outcome outcome, Throwable failure, List<Path> evidence) {
         public SaveResult { evidence=List.copyOf(evidence); }
@@ -87,18 +91,68 @@ public final class DatabaseUsageRegistry {
     private Snapshot snapshot(Kind kind,DatabaseUsageRecord record,byte[] bytes,Throwable failure,List<Path> evidence) {
         return new Snapshot(this,kind,record,bytes,failure,evidence);
     }
+    /** Only explicit recovery may reconcile an interrupted write or a preserved registry. */
+    Snapshot readForRecovery(Path evidenceDirectory) throws IOException {
+        synchronized (lifecycle) {
+            var observed = readLocked();
+            if (observed.kind == Kind.ACCESS_UNAVAILABLE || observed.kind == Kind.UNSUPPORTED_FORMAT)
+                throw new IOException("Cannot recover this registry: " + observed.kind, observed.failure);
+            checkPath();
+            var facts = RegistryRecovery.inspect(path, observed.evidence, evidenceDirectory, io);
+            var result = snapshot(observed.kind, facts.base(), facts.mainBytes(), null, observed.evidence);
+            result.recovery = facts;
+            return result;
+        }
+    }
+    SaveResult saveRecovery(Snapshot expected, DatabaseProcessLock database, DatabaseUsageRecord next) {
+        synchronized (lifecycle) { return saveLocked(expected, database, next, true); }
+    }
+    /** Resolve the receipt of an already published recovery after the caller has reverified its result. */
+    SaveResult finishRecovery(Snapshot expected, DatabaseProcessLock database) {
+        synchronized (lifecycle) {
+            try {
+                checkPath(); database.checkHeld();
+                if (writeBlocked || expected == null || expected.owner != this || !expected.requiresResolution()
+                        || !database.database().toString().equals(expected.record.currentDatabase()))
+                    throw new IOException("No matching interrupted recovery");
+                expected.recovery.checkPublished();
+                recheckRecovery(expected);
+                expected.recovery.finishPublished(io);
+                var latest = readLocked();
+                if (latest.kind != Kind.PRESENT || !latest.record.equals(expected.record))
+                    throw new IOException("Recovery receipt could not be confirmed");
+                return new SaveResult(Outcome.SAVED, null, expected.evidence);
+            } catch (Exception failure) {
+                writeBlocked = true;
+                return new SaveResult(Outcome.UNCONFIRMED, failure, expected == null ? List.of() : expected.evidence);
+            }
+        }
+    }
+    private void recheckRecovery(Snapshot expected) throws IOException {
+        checkPath();
+        expected.recovery.checkCurrent(path, artifacts(), io);
+    }
     /** Caller supplies facts after its own validation/authorization; this method does not decide startup or transitions. */
     public SaveResult save(Snapshot expected,DatabaseProcessLock database,DatabaseUsageRecord next) {
         synchronized(lifecycle) { return saveLocked(expected,database,next); }
     }
     private SaveResult saveLocked(Snapshot expected,DatabaseProcessLock database,DatabaseUsageRecord next) {
+        return saveLocked(expected, database, next, false);
+    }
+    private SaveResult saveLocked(Snapshot expected,DatabaseProcessLock database,DatabaseUsageRecord next,boolean recoveryWrite) {
         var evidence=new ArrayList<Path>(); boolean started=false, publishing=false;
         try {
             checkPath(); Objects.requireNonNull(database).checkHeld(); Objects.requireNonNull(next);
             if(writeBlocked || expected==null || expected.owner!=this
-                    || (expected.kind!=Kind.MISSING && expected.kind!=Kind.PRESENT)) throw new IOException("Registry snapshot is unavailable");
-            Snapshot latest=read();
-            if(latest.kind!=expected.kind || !Arrays.equals(latest.bytes,expected.bytes)) throw new IOException("Registry changed since read");
+                    || (expected.recovery == null && expected.kind!=Kind.MISSING && expected.kind!=Kind.PRESENT)) throw new IOException("Registry snapshot is unavailable");
+            if (expected.recovery != null) {
+                if (!recoveryWrite) throw new IOException("Explicit recovery is required");
+                recheckRecovery(expected);
+                expected.recovery.checkNext(next);
+            } else {
+                Snapshot latest=read();
+                if(latest.kind!=expected.kind || !Arrays.equals(latest.bytes,expected.bytes)) throw new IOException("Registry changed since read");
+            }
             checkUpdate(expected.record,next,database);
             byte[] bytes=RegistryCodec.encode(next);
             Files.createDirectories(path.getParent()); checkPath();
@@ -115,9 +169,11 @@ public final class DatabaseUsageRegistry {
             byte[] current;
             try { current=io.read(path); } catch(NoSuchFileException missing) { current=null; }
             if(!Arrays.equals(current,expected.bytes)) throw new IOException("Registry changed before replacement");
+            if (expected.recovery != null) expected.recovery.checkBeforeMove(path, artifacts(), List.of(intent, previous, candidate), io);
             publishing=true; io.move(candidate,path);
             checkPath();
             if(!Arrays.equals(io.read(path),bytes)) throw new IOException("Registry replacement verification failed");
+            if (expected.recovery != null) expected.recovery.retireInterrupted(io);
             // Keep all preimages. A missing completion receipt is never inferred from the current file alone.
             Path done=path.resolveSibling(prefix+".done"); io.move(intent,done); evidence.add(done);
             return new SaveResult(Outcome.SAVED,null,evidence);

@@ -162,16 +162,17 @@ DBに保存された進行中試合（IN_PROGRESS）へ1件でも所属してい
 
 ## DBの手動バックアップと復元
 
-文書更新日：2026-12-03（R03～R05の安全な起動・排他・復元先登録を維持し、対応DBをuser_version=1・8テーブルに統一）。以下の手動保全・検証と、未実装のPhase2専用復旧コマンドを区別する。今回の文書修正でバックアップ・復元・コマンド実行は行っていない。
+現行の対応DBは `user_version=1` の8テーブルです。第1～6節で取得と復元、第6.1節で復旧専用コマンドと通常起動後の確認を扱います。
 
 ### 1. 対象と現在利用できる範囲
 
 バックアップは**使用中のSQLite DB全体**を対象にする。8テーブルに保存したプレイヤー、試合、担当者、確定回戦、取り札、得点、成立役をまとめて保護する。累計・順位・個人成績は復元した確定回戦から再集計する。未保存の札選択・予定担当者はDBに含まれず、画像本体・アプリ・ソースコードもDBとは別に保管する。GitHubへのソースコードのプッシュは、使用中DBのバックアップにはならない。
 
-| 区分 | 現在利用できる操作 | STEP05以降の実装が必要な操作 |
-|---|---|---|
-| Phase1 | 停止中のDBの手動取得、SQLiteでの検証、別パスへのコピー、CLIの`-Database`による利用先指定、既存CLIでの記録確認 | バックアップ専用機能は追加しない |
-| Phase2 | SQLiteファイルを扱う共通の手動手順は利用可能。Web・DB準備・ロック・利用管理記録の実装済み基盤と現在の利用制限は[最新状態](phase2-current-status.md)を参照 | 下記の正式起動・初回許可・復旧コマンドは設計情報。基盤の実装済み範囲と通常Web利用の許可を区別し、未実装の専用コマンドは実行しない |
+| 利用するもの | 操作 |
+|---|---|
+| SQLite・PowerShell | 全接続停止後の手動バックアップ、検査、未使用パスへの復元、取得・復元記録の保存 |
+| Phase1 CLI | 人物・試合・回戦・成績の照合、保存した試合の再開 |
+| Phase2 JAR | 初期化再試行、管理記録修復、検証済み復元先の正式登録、その後の通常起動・S00確認 |
 
 ここでは自動バックアップや専用画面を追加しない。Windows PowerShell 5.1以降で、同じPowerShellウィンドウを使って順に操作する。異常が出たら後続へ進まない。
 
@@ -221,7 +222,7 @@ if ($LASTEXITCODE -ne 0) { throw 'SQLiteツールを起動できません。' }
 ```
 
 1. 保存処理の完了を確認する。処理中・結果不明なら先に状況照会・既存の復旧手順で処理終了を確認し、実行中のままコピーしない。未確定入力はバックアップ対象にならない。
-2. Webアプリ本体、CLI、A5:SQL Mk-2等のDB操作ツールを正常終了する。ブラウザを閉じるだけではWeb本体は終了しない。実装後のWebは起動元の終了操作（ターミナル起動ならCtrl+C等）で終了ログ・処理終了を確認し、起動時に確認したPID・JAR／コマンドラインに対応するJavaプロセスがタスクマネージャーから消えたことも確認する。他のJavaアプリを一括終了しない。旧処理・DB接続の終了が確認できなければ停止し、作業完了まで再起動しない。
+2. Webアプリ本体、CLI、A5:SQL Mk-2等のDB操作ツールを正常終了する。ブラウザを閉じるだけではWeb本体は終了しない。Webは起動元の終了操作（ターミナル起動ならCtrl+C等）で終了ログ・処理終了を確認し、起動時に確認したPID・JAR／コマンドラインに対応するJavaプロセスがタスクマネージャーから消えたことも確認する。他のJavaアプリを一括終了しない。旧処理・DB接続の終了が確認できなければ停止し、作業完了まで再起動しない。
 3. 前節の実際のDBパスを確認する。コピー中の排他をファイルの有無だけで証明することはできない。終了を確認できなければ取得を中止する。Phase2の共通ロックをSQLiteツールが自動取得するとは扱わない。
 4. DBの隣の`-wal`・`-shm`・`-journal`も確認する。残存時は本体だけを無条件にコピーせず、次節Bを使う。関連ファイルを手動削除したり、元DBと別DBのjournalを混ぜたりしない。
 
@@ -374,6 +375,7 @@ if (Test-Path -LiteralPath $restoreDir) { throw '復元先は未使用のディ�
 [System.IO.Directory]::CreateDirectory($restoreDir) | Out-Null
 $restoredDb = Join-Path $restoreDir 'hanaawase.db'
 [System.IO.File]::Copy($backupPath, $restoredDb, $false)
+$copyTime = (Get-Date).ToString('o')
 if ((Get-FileHash -LiteralPath $backupPath).Hash -ne (Get-FileHash -LiteralPath $restoredDb).Hash) { throw '復元コピーのハッシュが一致しません。' }
 Get-Item -LiteralPath $restoredDb | Select-Object FullName, Length, LastWriteTime
 ```
@@ -396,40 +398,75 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Database $res
 
 各コマンドの終了コード0と出力を確認する。現在名・固定名、試合履歴・確定回戦数、取り札・個人別得点・成立役／加算対象、累計・同点順位・平均・役履歴を元の記録と照合する。進行中試合は`game`／`resume`で状態・最小未登録番号・所属履歴を確認し、その番号・3人の担当者を再指定して入力を続けられることを確認する。試験的な`round-save`等は専用の検証コピーだけで行い、確認のために本番へ架空の結果を登録しない。
 
-8. **Phase2の復元先登録は未実装**。STEP05-5の復旧実装・STEP05-6の配布JAR検証後に、下記のrepair-registryで検証済み復元先を正式登録する。FAILEDの管理記録があるままdatabase-pathだけを変えて通常起動しない。
-9. 専用コマンド成功・終了後、復旧用引数を外し、通常設定・ショートカット・起動引数のDBパスを復元先へそろえて通常起動する。S00が両OSロック・DB・管理記録を再検証し、READYになってからS01・S09・S10・S13の人物・履歴・担当者・取り札・得点・役・順位・個人成績を照合する。未完了試合はS09から最小未登録回戦・担当者3人の確認後に再開する。登録コマンド成功だけで通常利用可能とはしない。
+8. Phase2で復元先を使う場合は第6.1節の「復元先の正式登録」を実行する。復旧後に利用するDBは通常起動時のS00で確認する。
 
-復元失敗を空DB作成・初期化で成功扱いしない。利用管理記録の削除・手動書換えによる回避も行わない。失敗時は元DB、関連ファイル、元バックアップ、検査ログを保持し、同じ出力を上書きせず別の検証・復元先で対応する。
+#### 6.1 Phase2の復旧専用コマンド
 
-#### 6.1 Phase2の復元先正式登録（設計・現在は実行不可）
+Web本体、CLI、外部のDBツールを終了し、第3節の手順で停止を確認する。配布時と同じユーザー・Javaの `user.home` で実行する。以下はプロジェクトルートでビルド済みJARを使うPowerShell例。`$dbPath` は元の失敗対象の絶対パスを指定する。起動不能になった時点のS00表示、設定、起動ログと照合する。
 
-Phase2の専用復旧コマンドは、未公開の失敗済み初期化を安全確認後に再試行するretry-initializationと、記録修復・正常な現行版復元DB登録を行うrepair-registryの2種類だけとする。いずれもSTEP05-5以降の実装対象であり、現在のPhase1で実行できるコマンドではない。
+**復旧前の保全。** DB一式を第6節の手順で退避し、管理記録とログも元と異なる未使用ディレクトリへコピーする。下例の `$javaHomeDir` は第2節で確認したJavaの利用者ホームに合わせる。管理記録が欠落している場合も、残った完了記録（`.done`）、`.previous`、`.intent`、`.pending` 等をファイル名のまま保存する。破損した原本や失敗時の一時DBとその副ファイルも保持する。管理記録の編集、古い記録の書戻し、ロックファイルの削除は行わない。
 
-repair-registryは既存対象を変えない管理記録修復と、recovery-source-pathを伴う復元先の正式登録を区別する。DB本体を変更せず、通常Webサーバーを起動しない。コマンドの契約は[システム設計12.2.2](phase2-design.md)を参照する。
-
-停止→元DB一式・管理記録・ログ保全→バックアップ検証→別未使用パスへコピー→現行版復元コピー検証→専用コマンド→管理記録用ロック・復元先DB別ロック下の再検証→登録・終了→復元先で通常起動→S00・READY→履歴等確認・再開の順とする。
-
-元の失敗対象パスと、存在する場合の元失敗処理IDを必ず照合する。処理ID・管理記録を取得できない場合も、保全ログ等から対象・利用履歴・未解決の失敗が確定できる場合だけ修復できる。誤ったIDを省略してやり直す方法や、不明な履歴を新規利用と推測する方法は使わない。バックアップの日時・対象DB・版・整合性、.info.jsonの記録済みハッシュとコピーの一致、未使用だった復元先であることを確認する。
-
-復元先ではquick_check・必要なintegrity_check・foreign_key_check・user_version、既存8テーブル・PK/FK、48枚・札点264を確認する。物理的に正常なSQLiteだけで合格とせず、第5節のSQLと既存参照の再計算照合で全保存回戦の担当者・取り札・得点・成立役、試合状態・確定数・最小未登録番号・累計・順位・成績を照合する。バックアップ取得後の登録・修正・削除は失われることを確認する。
-
-設計上の引数例（現在のrun.ps1の機能ではなく、実装後のJAR専用コマンド）：
-
-```text
-java -jar target/hanaawase-1.0.0.jar --hanaawase.recovery-action=repair-registry --hanaawase.recovery-source-path="<元の失敗対象DBの絶対パス>" --hanaawase.database-path="<検証済み復元DBの絶対パス>" --hanaawase.recovery-operation-id="<元の失敗処理ID>" --hanaawase.recovery-backup-path="<元バックアップの絶対パス>" --hanaawase.recovery-evidence-path="<保全した管理記録・ログ等のディレクトリ>"
+```powershell
+$jar = (Resolve-Path '.\target\hanaawase-1.0.0.jar').ProviderPath
+$javaHomeDir = 'C:\Users\利用者名'  # Javaの user.home に置き換える
+$configDir = Join-Path $javaHomeDir '.hanaawase\config'
+$evidenceDir = Join-Path $env:USERPROFILE ('HanaawaseEvidence\' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
+if (Test-Path -LiteralPath $evidenceDir) { throw '未使用の保全先を選んでください。' }
+[IO.Directory]::CreateDirectory($evidenceDir) | Out-Null
+Get-ChildItem -LiteralPath $configDir -File -Filter 'database-state.json*' -Force -ErrorAction Stop |
+    ForEach-Object { [IO.File]::Copy($_.FullName, (Join-Path $evidenceDir $_.Name), $false) }
 ```
 
-source-pathの指定を元対象から復元先への切替えの明示とする。元失敗IDが存在する場合は省略せず、取得できない場合に限り保全資料による対象確定を必須としてrepair-registry設計に従う。新しい復旧処理IDはコマンドが生成する。元DB・元バックアップと同じ復元先や無関係な利用済みDBへの切替えは拒否する。
+**未公開の初期化再試行。** S00または保存した利用管理記録で、停止した新規作成の対象と処理番号を確認する。そのUUIDを `$failedId` に設定する。既に正式DBがあるときは次の管理記録修復を検討する。コマンドは過去利用の有無、一時DBの由来とユーザーデータ不在を検査し、保全後に新しい処理番号で初期化する。由来・未公開性・保存データの有無が判断できないときは停止する。
 
-全検証成功後だけ、復元前／後のDBパス・過去利用パス・元失敗履歴／ID・新復旧ID・日時・結果・バックアップ情報を保持して管理記録を原子的に更新する。ロック取得・検証・記録更新に失敗したら停止し、元DB・復元DB・バックアップ・保全管理記録・ログを保持する。同じ完了済みコマンドは結果検証・案内だけで再更新せず、古い失敗IDで後日の別DB利用先を切り替えない。
-
-成功時の表示と終了コードを確認し、コマンドが終了してロック・接続を解放してから通常起動する。通常設定には復元先DBだけを残し、recovery-action・recovery-source-path・recovery-operation-id・recovery-backup-path・recovery-evidence-pathとcreate-databaseを残さない。設計上の通常起動例：
-
-```text
-java -jar target/hanaawase-1.0.0.jar --hanaawase.database-path="<正式登録した復元DBの絶対パス>"
+```powershell
+$failedId = '元の失敗処理のUUID'
+java -jar $jar --hanaawase.recovery-action=retry-initialization "--hanaawase.database-path=$dbPath" "--hanaawase.recovery-operation-id=$failedId"
+if ($LASTEXITCODE -ne 0) { throw '初期化再試行が停止しました。表示と保全資料を確認してください。' }
 ```
 
-現在DBの記録を利用してパス指定を省略する場合も、旧DBを指す設定・ショートカットが残っていないことを確認する。復旧専用GUI・自動バックアップは追加しない。現行版以外のDBを変換・空DB作成で受け入れない。
+**同じ正式DBの管理記録修復。** 公開済みのDBが検証可能であり、管理記録に失敗・中断が残る場合に実行する。全検証に合格した正式DBをそのまま利用する。元の処理番号がある場合は必須。原本欠落・破損で直近の正常利用後に失敗IDが作成されていない場合に限り、保全した管理記録または直近の完了記録と、ディスクに残る保存証跡が一致することを条件にIDを省略できる。履歴が確定できない場合は資料を保全して停止する。
+
+```powershell
+$repairArgs = @('--hanaawase.recovery-action=repair-registry', "--hanaawase.database-path=$dbPath",
+                "--hanaawase.recovery-evidence-path=$evidenceDir")
+# 元の失敗処理番号があるときだけ、記録どおりのUUIDを追加する
+if ($failedId) { $repairArgs += "--hanaawase.recovery-operation-id=$failedId" }
+java -jar $jar @repairArgs
+if ($LASTEXITCODE -ne 0) { throw '管理記録修復が停止しました。保全資料を保持してください。' }
+```
+
+**復元先の正式登録。** 第6節で確認した復元コピーについて、コピー元・先・実際のコピー日時・照合したSHA-256を保全資料の `restore.json` に記録する。以下はコピー後の記録例。バックアップの隣には第5節で保存した `.info.json` と `.checks.txt` を保持する。新しい検査結果で古い取得記録を作り直さない。
+
+```powershell
+[pscustomobject]@{
+    sourceDb = $dbPath
+    restoredDb = $restoredDb
+    backupDb = $backupPath
+    restoredAt = $copyTime
+    sha256 = (Get-FileHash -LiteralPath $restoredDb -Algorithm SHA256).Hash
+} | ConvertTo-Json | Out-File -LiteralPath (Join-Path $evidenceDir 'restore.json') -Encoding utf8 -NoClobber
+
+$registerArgs = @('--hanaawase.recovery-action=repair-registry', "--hanaawase.recovery-source-path=$dbPath",
+                  "--hanaawase.database-path=$restoredDb", "--hanaawase.recovery-backup-path=$backupPath",
+                  "--hanaawase.recovery-evidence-path=$evidenceDir")
+if ($failedId) { $registerArgs += "--hanaawase.recovery-operation-id=$failedId" }
+java -jar $jar @registerArgs
+if ($LASTEXITCODE -ne 0) { throw '復元先を正式登録できませんでした。DB・取得記録・保全資料を保持してください。' }
+```
+
+`recovery-source-path` の指定が別パスへの切替えの明示になる。元の処理番号がある場合は `$failedId` にそのUUIDを設定する。正常利用後に元DBが不在・破損等で、通常起動が処理番号発行前に停止した場合には、`$failedId = $null` とし、直前の正常な管理記録原本の保全コピーを用意する。コマンドは元DBの異常を再検証する。正常利用時の成功IDを失敗IDに転用したり、誤IDを省略して再実行したりしない。
+
+**結果確認と通常起動。** 終了コード0で表示された復旧処理IDと正式対象DBを控える。同じ条件・資料で再実行すると完了済みの結果を確認できる。別の利用先や新しい失敗がある場合は、以前の要求を再使用できない。終了コード2は引数、3はロック競合、1は照合・検証・保存等の停止を示す。異常時は同じ出力を上書きせず、原因と保全資料を確認する。
+
+専用コマンドのプロセス終了を確認する。通常設定・ショートカットに復旧引数や新規作成指定を残さず、表示された正式DBで通常起動する。
+
+```powershell
+$registeredDb = $restoredDb  # 初期化再試行・同じDBの記録修復の場合は $dbPath
+java -jar $jar "--hanaawase.database-path=$registeredDb"
+```
+
+S00の「利用準備完了」と対象パスを確認する。保存内容は第6節の既存CLIで再照合し、最小未登録番号・担当者3人を確認する。同じDBのCLI更新はWeb本体終了後に行う。バックアップ取得後の登録・修正・削除は復元結果に含まれない。Web業務画面の提供範囲は[最新状態](phase2-current-status.md)を参照する。
 
 ### 7. 取得時期と保管場所
 

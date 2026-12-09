@@ -242,7 +242,12 @@ class WebReadinessIntegrationTest {
         try (var web = new Web(new ApplicationLifecycle(home, explicit, false, null, inspection))) {
             var client = browser(); String html = web.await("FAILED");
             assertThat(html).contains(titles.get(kind)).doesNotContain("SELECT", "diagnostic-secret", "SQL-secret-stage", "Exception", "private-path", "repair-registry", "retry-initialization");
-            if (Set.of("registry", "history", "initializing", "failed").contains(kind)) assertThat(html).contains("専用の復旧機能はまだ利用できません");
+            if (Set.of("registry", "history", "initializing", "failed").contains(kind))
+                assertThat(html).contains("保全してください", "利用ガイド").doesNotContain("<form", "専用の復旧機能はまだ利用できません");
+            if (Set.of("initializing", "failed").contains(kind))
+                assertThat(html).contains("初期化再試行", "管理記録修復", db.toString().replace("&", "&amp;"),
+                        RegistryCodec.decode(record).operationId().toString()).doesNotContain(db.toString());
+            if (kind.equals("used")) assertThat(html).contains("別パスへ復元").doesNotContain(RegistryCodec.decode(record).operationId().toString());
             assertThat(web.get(client, "/players/__readiness/read").statusCode()).isEqualTo(302);
             String csrf = web.get(client, "/__readiness_csrf").body();
             assertThat(web.post(client, "/games", csrf).statusCode()).isEqualTo(503);
