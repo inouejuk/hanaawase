@@ -8,6 +8,9 @@
 </head>
 <body>
   <header th:fragment="header" class="site-header"><div class="header-inner">花合わせ <span>得点の記録</span></div></header>
-  <footer th:fragment="footer">ブラウザを閉じてもアプリ本体は終了しません。終了するときは、起動したPowerShellで Ctrl+C を押してください。</footer>
+  <footer th:fragment="footer">
+    ブラウザを閉じてもアプリ本体は終了しません。終了するときは、起動したターミナルで Ctrl+C を押してください。
+    <a th:href="@{/card-credits.html}">札画像の出典・ライセンス</a>
+  </footer>
 </body>
 </html>

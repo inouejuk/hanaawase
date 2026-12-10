@@ -1,4 +1,6 @@
--- Apply once to a cards-only database (PRAGMA user_version = 0).
+-- Fresh database preparation only. Apply once to the new, unpublished cards-only
+-- database (internal user_version = 0) to produce the version 1 eight-table schema.
+-- Never apply this script to an existing user's database or during a JAR update.
 -- The caller must roll back if any statement fails.
 PRAGMA foreign_keys = ON;
 BEGIN IMMEDIATE;
