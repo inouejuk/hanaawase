@@ -68,3 +68,7 @@ GitHub-hosted Ubuntu／Windowsの実行結果とartifactは、今回の差分を
 `828f9f0c1f6dc8f57ab265288a2ce5dd54d5cb2a`のUbuntuでは、強制終了ケースのログ読取りと`Process.destroyForcibly()`によるパイプのクローズが競合した。`ProcessHandle`で子JVMに強制終了を送り、親の出力ストリームをEOFまで読み取るように修正した。ロック解放と再起動の期待値は維持した。[実行結果](https://github.com/inouejuk/hanaawase/actions/runs/48478879571)
 
 同じ実行のWindowsで`native.encoding=Cp1252`を確認した。日本語のDBパスは`?`に置換され、日本語の名前を含むCLIは引数数エラーになった。CIのJDKコピーだけでJavaランチャーのプロセスコードページをUTF-8に設定し、同じ日本語引数と既存の期待値で検証する。WindowsのCP1252環境で標準`java.exe`へ直接渡す日本語の引数には制限がある。[Windowsのプロセスコードページ](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)
+
+`5e86458d45dfad9860a3499fe578668c2793a34a`のUbuntuでは回帰475件・配布5件・Phase1単独・Nodeが成功した。ネットワーク名前空間内でMavenの起動に失敗したため、接続ありのステップと同じJDK・Mavenキャッシュ・Chromiumの絶対パスを、利用者切替後のプロセスへ明示して再実行する。[実行結果](https://github.com/inouejuk/hanaawase/actions/runs/48482676085)
+
+同じ実行のWindowsジョブは成功した。UTF-8ネイティブ文字コードと日本語引数の往復を確認し、全回帰634件、配布8件、Phase1単独、Nodeが通過した。artifactは`verification-Windows-1`（ID `16371409410`）。[Windowsジョブ](https://github.com/inouejuk/hanaawase/actions/runs/48482676085/job/148933865220)

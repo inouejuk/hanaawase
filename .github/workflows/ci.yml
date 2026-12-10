@@ -131,12 +131,13 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: |
           mkdir -p target/offline-reports
-          if ! sudo --preserve-env=JAVA_HOME,PLAYWRIGHT_BROWSERS_PATH,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD unshare --net bash -c '
-            set -e
+          if ! sudo unshare --net bash -c '
+            set -eu
             ip link set lo up
-            exec sudo -H -u "$SUDO_USER" --preserve-env=JAVA_HOME,PLAYWRIGHT_BROWSERS_PATH,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD bash scripts/verify-loopback.sh
-          ' |& tee target/offline-reports/loopback.log; then
-            mapfile -t details < <(tail -n 20 target/offline-reports/loopback.log | sed 's/%/%25/g')
+            exec sudo -H -u "$SUDO_USER" env "JAVA_HOME=$1" "PLAYWRIGHT_BROWSERS_PATH=$2" \
+              PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bash scripts/verify-loopback.sh "$3"
+          ' _ "$JAVA_HOME" "$PLAYWRIGHT_BROWSERS_PATH" "$HOME/.m2/repository" |& tee target/offline-reports/loopback.log; then
+            mapfile -t details < <(awk 'NR <= 25 || (/^\[ERROR\].*(Failed|Could not)|Error: |Exception:/ && errors++ < 8)' target/offline-reports/loopback.log | sed 's/%/%25/g')
             printf '::error title=Loopback verification::'
             printf '%s%%0A' "${details[@]}"
             printf '\n'
