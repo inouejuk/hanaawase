@@ -10,9 +10,24 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Java 21 / Maven / all verification tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Java 21 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/build/ci-browsers
+      UBUNTU_TEST_SUITES: >-
+        Phase1RegressionTest,Phase1ConnectionTest,Phase1CandidateExchangeTest,OperationSessionHttpTest,
+        InputTokenHttpTest,WebFoundationTest,WebConfigTest,RoundDraftServiceTest,UpdateCoordinatorTest,
+        DatabaseUpdateTest,DatabaseUpdateMvcTest,ValidatedDatabaseUpdateTest,LifecycleUpdateTest,
+        DatabasePreparationTest,DatabaseVerifierTest,ExistingDatabaseConnectionsTest,ProcessLocksTest,
+        RecoveryHistoryTest,ConnectionCleanupRegressionTest,DatabaseStartupDecisionTest,WebLifecycleProcessTest
 
     steps:
       - name: Check out source
@@ -26,23 +41,136 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          cache-dependency-path: pom.xml
+          cache-dependency-path: |
+            pom.xml
+            .mvn/wrapper/maven-wrapper.properties
 
-      - name: Exclude application database from the runner workspace
-        shell: bash
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22.22.0'
+          package-manager-cache: false
+
+      - name: Prepare Unicode Java arguments on Windows
+        if: runner.os == 'Windows'
+        run: ./scripts/prepare-ci-java.ps1
+
+      - name: Prepare Maven Wrapper
         run: |
-          # Delete only the checked-out copy on this disposable runner.
-          # Integration tests initialize their own SQLite DBs from the SQL files.
-          rm -f -- db/hanafuda_cards.db
+          if ($IsWindows) { .\mvnw.cmd -version } else { bash ./mvnw -version }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Build and verify with Maven
-        run: mvn --batch-mode --no-transfer-progress verify
+      - name: Check out previous distribution for the update test
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v6
+        with:
+          ref: bc9c0f13c26c02c5744f14fd6957223d68240e0e
+          path: build/previous-distribution
+          persist-credentials: false
+
+      - name: Package previous distribution
+        if: runner.os == 'Windows'
+        run: .\mvnw.cmd -B -ntp -f build/previous-distribution/pom.xml '-Dmaven.test.skip=true' package
+
+      - name: Prepare fixed Chromium
+        run: |
+          $diagnostics = New-Item -ItemType Directory -Force -Path build/ci-diagnostics
+          $log = Join-Path $diagnostics.FullName 'chromium-install.log'
+          $options = @('-B', '-ntp', '-Pdistribution', 'org.codehaus.mojo:exec-maven-plugin:3.5.0:java', '-Dexec.classpathScope=test', '-Dexec.mainClass=com.microsoft.playwright.CLI')
+          if ($IsWindows) {
+            .\mvnw.cmd @options '-Dexec.args=install --only-shell chromium' 2>&1 | Tee-Object -FilePath $log
+          } else {
+            bash ./mvnw @options '-Dexec.args=install --with-deps --only-shell chromium' 2>&1 | Tee-Object -FilePath $log
+          }
+          if ($LASTEXITCODE) {
+            $detail = ((Get-Content -LiteralPath $log -Tail 18) -join '%0A').Replace('%0D',' ')
+            Write-Output "::error title=Chromium preparation::$detail"
+            exit $LASTEXITCODE
+          }
+
+      - name: Verify and package distribution
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          $log = 'build/ci-diagnostics/maven-verify.log'
+          if ($IsWindows) {
+            $encoding = (java -XshowSettings:properties -version 2>&1 | Select-String '^\s+native.encoding\s+=').Line.Trim()
+            Write-Output "::notice title=Windows Java native encoding::$encoding"
+            $previous = Join-Path $PWD 'build/previous-distribution/target/hanaawase-1.0.0.jar'
+            .\mvnw.cmd -B -ntp -Pdistribution "-Dhanaawase.previousJar=$previous" clean verify 2>&1 | Tee-Object -FilePath $log
+          } else {
+            # Native atomic publication and registry writes require Windows / NTFS.
+            $suites = $env:UBUNTU_TEST_SUITES -replace '\s', ''
+            bash ./mvnw -B -ntp -Pdistribution "-Dtest=$suites" '-Dit.test=DistributionResourcesIT,DistributionProcessIT,DistributionBrowserIT' clean verify 2>&1 | Tee-Object -FilePath $log
+          }
+          if ($LASTEXITCODE) {
+            $errors = (Select-String -LiteralPath $log -Pattern '^\[ERROR\]' | Select-Object -First 12).Line
+            $detail = ($errors | ForEach-Object { $_.Replace('%', '%25') }) -join '%0A'
+            Write-Output "::error title=Maven verification::$detail"
+            exit $LASTEXITCODE
+          }
+          ./scripts/verify-ci-reports.ps1 -Suites $suites
+          ./scripts/verify-ci-reports.ps1 -Distribution
+          $executables = @(Get-ChildItem -LiteralPath $env:PLAYWRIGHT_BROWSERS_PATH -Filter 'chrome-headless-shell*' -File -Recurse |
+            Where-Object Name -In 'chrome-headless-shell','chrome-headless-shell.exe')
+          if ($executables.Count -ne 1) { throw 'Expected exactly one pinned Chromium headless shell' }
+          $executables | Get-FileHash -Algorithm SHA256 | Format-List | Out-File target/distribution-reports/browser.sha256
 
       - name: Run all existing Java verification tests
-        shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          # dependencies.ps1 uses USERPROFILE; map it to Linux HOME so that
-          # it shares the Maven repository populated and cached above.
-          $env:USERPROFILE = $env:HOME
+          if (!$IsWindows) { $env:USERPROFILE = $env:HOME }
           & ./build.ps1 -Verify
+
+      - name: Verify card data and schema with Node.js
+        run: node scripts/verify-node.mjs
+
+      - name: Verify distribution with only loopback networking
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          mkdir -p target/offline-reports
+          if ! sudo unshare --net bash -c '
+            set -eu
+            ip link set lo up
+            exec sudo -H -u "$SUDO_USER" env "JAVA_HOME=$1" "PLAYWRIGHT_BROWSERS_PATH=$2" \
+              PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bash scripts/verify-loopback.sh "$3"
+          ' _ "$JAVA_HOME" "$PLAYWRIGHT_BROWSERS_PATH" "$HOME/.m2/repository" |& tee target/offline-reports/loopback.log; then
+            mapfile -t details < <(awk 'NR <= 25 || (/^\[ERROR\].*(Failed|Could not)|Error: |Exception:/ && errors++ < 8)' target/offline-reports/loopback.log | sed 's/%/%25/g')
+            printf '::error title=Loopback verification::'
+            printf '%s%%0A' "${details[@]}"
+            printf '\n'
+            exit 1
+          fi
+          pwsh -NoProfile -File scripts/verify-ci-reports.ps1 -Distribution
+
+      - name: Report verification failures
+        if: failure()
+        run: |
+          Get-ChildItem target/surefire-reports,target/failsafe-reports -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | ForEach-Object {
+            $suite = ([xml](Get-Content -Raw -Encoding UTF8 $_.FullName)).testsuite
+            foreach ($case in $suite.testcase) {
+              $problem = $case.SelectSingleNode('failure|error')
+              if (!$problem) { continue }
+              $detail = ($problem.GetAttribute('message') -replace '\s+', ' ').Trim()
+              if (!$detail) { $detail = $problem.GetAttribute('type') }
+              $cause = ($problem.InnerText -split '\r?\n' | Where-Object { $_ -match '^Caused by:' } | Select-Object -First 1)
+              if ($cause) { $detail = "$detail | $cause" }
+              $detail = $detail.Substring(0, [Math]::Min(600, $detail.Length)).Replace('%', '%25')
+              Write-Output "::error title=$($case.classname).$($case.name)::$detail"
+            }
+          }
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verification-${{ runner.os }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+            target/distribution-reports/
+            target/offline-reports/
+            build/ci-diagnostics/

@@ -85,7 +85,11 @@ class WebLifecycleProcessTest {
         String boot;
         try (var web = ready(home, "web", db.toString())) {
             boot = web.boot;
-            if (mode.equals("force")) { web.process.destroyForcibly(); web.awaitExit(); }
+            if (mode.equals("force")) {
+                // Terminate the child without closing the streams used by the output reader.
+                assertThat(web.process.toHandle().destroyForcibly()).isTrue();
+                web.awaitExit();
+            }
             else { web.send(mode); web.exited(mode.equals("normal") ? 0 : 1); }
         }
         assertThat(Files.exists(home.resolve(".hanaawase-lifecycle.lock"))).isTrue();
@@ -217,7 +221,11 @@ class WebLifecycleProcessTest {
             throw new AssertionError("Child notification missing: " + prefix + "; " + errors + "; " + output);
         }
         void awaitExit() throws Exception { assertThat(process.waitFor(50, TimeUnit.SECONDS)).isTrue(); reader.get(5, TimeUnit.SECONDS); }
-        void exited(int expected) throws Exception { awaitExit(); assertThat(process.exitValue()).as(errors.toString()).isEqualTo(expected); }
+        void exited(int expected) throws Exception {
+            awaitExit();
+            assertThat(process.exitValue()).as("child stderr (%s): %s", errors,
+                    new String(Files.readAllBytes(errors), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(expected);
+        }
         @Override public void close() throws Exception {
             if (process.isAlive()) {
                 try { send("normal"); } catch (IOException ignored) { }

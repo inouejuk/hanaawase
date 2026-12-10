@@ -39,7 +39,7 @@ for (const card of cards) {
 const fromDb = db => db.prepare('SELECT * FROM cards ORDER BY card_id').all()
   .map(row => Object.fromEntries(columns.map(column => [column, row[column]])));
 const memory = new DatabaseSync(':memory:');
-const actual = new DatabaseSync(fileURLToPath(new URL('../db/hanafuda_cards.db', import.meta.url)), { readOnly: true });
+const actual = new DatabaseSync(process.argv[2] ?? fileURLToPath(new URL('../db/hanafuda_cards.db', import.meta.url)), { readOnly: true });
 try {
   memory.exec(read('../hanafuda_cards.sql'));
   assert.equal(JSON.stringify(fromDb(memory)), JSON.stringify(cards));

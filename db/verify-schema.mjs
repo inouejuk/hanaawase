@@ -30,7 +30,7 @@ function expectConstraint(db, sql, ...args) {
 
 // All fixtures live in memory. No test data is written to the project database.
 const db = new DatabaseSync(':memory:');
-const actual = new DatabaseSync(fileURLToPath(new URL('./hanafuda_cards.db', import.meta.url)), { readOnly: true });
+const actual = new DatabaseSync(process.argv[2] ?? fileURLToPath(new URL('./hanafuda_cards.db', import.meta.url)), { readOnly: true });
 try {
   db.exec(masterSql);
   const before = rows(db);

@@ -14,23 +14,22 @@
   ・db/DB設計.md：現行8テーブル、PK/FK/制約、札マスタ、新規初期化と保全。
   ・phase2-requirements.md / phase2-screen-design.md / phase2-design.md：要件・画面・システム設計。
   ・phase2-test-cases.md：76受け入れ条件と207設計ケース、担当層・環境・証拠形式。
-  ・phase2-step05-1-results.md ～ phase2-step05-4-results.md：工程別の実施履歴。
+  ・phase2-step05-1-results.md ～ phase2-step05-6-results.md：工程別の実施履歴。
     必要な箇所と最新の解決判定へ、phase2-current-status.mdから辿ってください。
   ・samples/README.md / test-cases.md / step4-test-results.md / step5-test-results.md：Phase1のfixture・検証履歴。
 
 開発環境とコマンド
-  必須：JDK 21、Maven 3.6.3以上。PowerShellスクリプトにはWindows PowerShellまたはPowerShellが必要です。
+  ビルドにはJDK 21が必要です。Maven Wrapper 3.3.4はMaven 3.9.11を取得し、SHA-256を照合します。
+  PowerShellスクリプトにはWindows PowerShellまたはPowerShellが必要です。
   Node検証にはNode.js 22.13以降が必要です。確認済みの実版・OS/FSの対応範囲は最新状態を参照してください。
   コマンドはプロジェクトルートで実行します。MavenとPhase1検証を同時実行せず、cleanの前に起動中のアプリをCtrl+Cで終了してください。
 
-  標準Maven：
-    mvn --batch-mode --no-transfer-progress '-Dmaven.repo.local=build/ci-m2' clean verify
-  このPCの既存ローカルMaven（PATH変更不要）：
-    & .\.mvn\wrapper\bin\mvn.cmd --batch-mode --no-transfer-progress '-Dmaven.repo.local=build/ci-m2' clean verify
-  取得済み依存だけで動かす場合は -o を追加できます。初回取得にはネットワークが必要です。
-  .mvn/wrapperのMaven本体は正式Maven Wrapperではありません。正式導入の検討はSTEP05-6の担当です。
-  Maven本体・build/ci-m2の依存キャッシュ・Node実行ファイル・build/とtarget/はGit管理対象外です。
-  新規クローンでは標準JDK/Maven等を用意し依存を取得してください。
+  Windows PowerShellでは次のコマンドで回帰検証とJAR作成を行います。
+    .\mvnw.cmd -B -ntp '-Dmaven.repo.local=build/ci-m2' clean verify
+  Ubuntuでは bash ./mvnw -B -ntp clean verify を使います。
+  Wrapper本体と依存関係の初回取得にはネットワークが必要です。取得済みなら -o を指定できます。
+  配布検証用の -Pdistribution、固定Chromiumの準備、CIの実行内容はci-setup.mdを参照してください。
+  Maven本体・依存キャッシュ・Node実行ファイル・build/とtarget/はGit管理対象外です。
 
   Phase1単独検証：
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Verify
@@ -43,11 +42,15 @@
   検証には実利用home/DBを使わず、phase2-step05-4-results.mdのD-8にある専用homeでの起動手順を使用してください。
   Webの現在の許可状態は最新状態ファイルを確認してください。S00表示成功だけで正式READYや業務利用許可とは判断しません。
 
-  Node検証の元スクリプト：samples/verify-data.mjs、db/verify-schema.mjs。
-  当該工程の隔離ミラー／専用DB・home・tmpで実施する手順と証拠は、担当工程の報告書を参照してください。
+  Node検証は node scripts/verify-node.mjs を実行します。
+  build/tmp/に作る専用DBを両検証スクリプトに渡します。
   Maven cleanで失われる必要なSurefire結果等はbuild/phase2-verification/配下の専用証拠領域へ保存してください。
 
 配置とデータ保全
+  ・配布先ではJDK 21とtarget/hanaawase-1.0.0.jarを用意し、 java -jar <JARのパス> で起動します。
+    ブラウザで http://127.0.0.1:8080/startup を開き、S00の利用準備を確認します。
+    JARにはSQL、札マスタ、48枚の札画像、静的資源と実行時ライブラリを同梱します。
+    札画像の出典とライセンスはS00のフッターから確認できます。専用復旧コマンドはphase1-guide.mdを参照してください。
   ・開発用一時領域：build/tmp/junit、build/tmp/phase1、build/tmp/cli、build/tmp/web。
     開発用Webログ：build/logs/development-server.log。テスト用user.homeはbuild/phase2-verification内に隔離します。
   ・通常CLI（-Developmentなし）と java -jar .\target\hanaawase-1.0.0.jar は通常の実行設定を使います。

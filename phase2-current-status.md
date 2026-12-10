@@ -6,14 +6,14 @@
 
 | 項目 | 最新の確認内容 |
 |---|---|
-| 最終更新日 | 2026-12-10（日本時間）。STEP05-5完了。実装と検証は[成果報告](phase2-step05-5-results.md)を参照 |
-| ブランチ・基準コミット | `main` / `24aa64115d762fece76f6403d249de43911207dd`（STEP05-4-Dを含む） |
-| 作業ツリー | STEP05-5の実装・テスト・文書差分。作業中に加えられたAGENTS.mdの変更を保持 |
-| 現在の到達工程 | **STEP05-5まで完了**。Windows/JDK21/NTFSでDB保全・復旧手順を確立 |
-| 次の着手工程 | **STEP05-6**（未着手）。配布JAR・他環境・オフライン・CIの検証 |
-| 対応範囲 | 検証済み基盤はWindows / JDK21。DBの新規公開・管理記録の原子的保存は既定Windows provider・ローカルNTFSの承認済み範囲。Linux新規公開は未対応で拒否。Linux既存DB利用等は未検証 |
+| 最終更新日 | 2026-12-10（日本時間）。Windows実機のオフライン検証に合格し、STEP05-6を完了。[成果報告](phase2-step05-6-results.md) |
+| ブランチ・基準コミット | `main` / `bc9c0f13c26c02c5744f14fd6957223d68240e0e`（STEP05-5を含む） |
+| 作業ツリー | STEP05-6の配布資源・テスト・CI・文書の未コミット差分。検証用ブランチ`codex/step05-6-ci`の`21c85e2`でCI成功 |
+| 現在の到達工程 | **STEP05-6まで完了** |
+| 次の着手工程 | **STEP06 プレイヤー管理・試合開始** |
+| 対応範囲 | Webの正式READYとDBの新規公開・管理記録の原子的保存は、Windows / JDK21・既定Windows provider・ローカルNTFSの承認済み範囲。Ubuntu 24.04ではCLI回帰・ロック・配布JARからのS00安全停止を確認 |
 | 主要実行環境 | Java21、Spring Boot4.0.10、SQLite JDBC3.50.3.0、現行DB `user_version=1`・8テーブル。05-5の実測はTemurin21.0.13.1、Maven3.9.11、Node22.22.0、SQLite CLI3.55.0。CLIのJackson2.21.4とWebのJackson3系を分離 |
-| Web・開発配置 | `127.0.0.1:8080/startup`。05-5検証用ツールは`build/tools/`、依存キャッシュは`build/ci-m2`、生成物は`build/`・`target/`。[README](README.txt) |
+| Web・開発配置 | `127.0.0.1:8080/startup`。Maven Wrapper 3.3.4 / Maven 3.9.11、05-6のツールは`build/step05-6-tools/`、依存キャッシュは`build/ci-m2`、生成物は`build/`・`target/`。[README](README.txt) |
 
 基準の確認資料：[文書整理結果](phase2-document-maintenance-results.md)、[STEP05-4結果](phase2-step05-4-results.md) A-7。OS製品名の観測差など、未確定の環境情報はP2-V05に保持する。
 
@@ -27,7 +27,7 @@
 | STEP02 画面設計 | 完了（設計文書） | phase2-screen-design.md。業務画面実装は後続 |
 | STEP03 システム設計 | 完了（設計文書） | phase2-design.md。各工程で承認済み契約へ接続 |
 | STEP04 テストケース作成 | 完了（テスト設計） | 76条件・207設計ケースを維持。全件受け入れ完了ではない |
-| STEP05 アプリ基盤全体 | 進行中 | 以下の細分化を維持 |
+| STEP05 アプリ基盤全体 | 完了（基盤） | 05-1～05-6の基盤をSTEP06以降へ引き継ぐ |
 | 05-1 Spring Boot導入・ブラウザ表示 | 完了（基盤） | 基本HTTP安全対策を維持。正式S00/起動許可は05-4-Dで接続 |
 | 05-2-A Phase1接続・回帰 | 完了（基盤） | 既存計算・保存・CLIの接続／回帰 |
 | 05-2-B 共通更新制御・操作セッション | 完了（基盤） | 単一所有・期限・非待機受付 |
@@ -42,7 +42,7 @@
 | 05-4-C 正式DB作成・状態遷移・中断保護 | **完了（内部準備）** | 正式Authority・開始/成功/FAILED保存、既存登録、異常保全と7同期点の実子JVM中断保護。担当49件成功 |
 | 05-4-D S00・ReadinessGuard・統合検証 | **完了（Web統合基盤）** | HTTP後の単一管理起動、正式READY・共通Guard・S00原因表示・drain・実Web/別JVM/実headlessブラウザ。D49件を含む全608件成功 |
 | 05-5 バックアップ・復元・復旧 | **完了（Windows基盤）** | 専用2コマンド、現行版DBの保全・正式登録、履歴・冪等性・中断保護、利用ガイド |
-| 05-6 JAR化・オフライン・CI検証 | 未着手 | 正式基盤の配布検証。既存JARの部分スモークと区別 |
+| 05-6 JAR化・オフライン・CI検証 | 完了（基盤） | 配布JAR、Windows／Ubuntu CI、Ubuntuループバック、Windows実機の通信切断時の起動・保存・再起動に合格 |
 | STEP06 プレイヤー管理・試合開始 | 未着手（Web業務） | Phase1の既存機能と共通基盤を接続 |
 | STEP07 取り札入力・検証・確認 | 未着手（Web業務） | A/B入力・C補集合・月別・段階・確認・D04 |
 | STEP08 得点計算・保存・結果表示 | 未着手（Web業務） | 同一TX・結果管理・保存後反映 |
@@ -81,12 +81,11 @@
 
 | 管理ID | 優先度・状態 | 内容 | 担当工程 | 解決条件 | 根拠・箇所 |
 |---|---|---|---|---|---|
-| P2-V01 | P2・未検証／対応制限 | Linux/Ubuntu実行、配布先fsutil・unix:nlink、FS/provider | 05-6、10 | 対象OS/JDK/権限で既存DB・排他・終了を検証。Linux新規公開／非対応FSは承認済みの拒否を確認。対応拡張は別途承認が必要 | R3 A§3/B-12/C-12/R-7、R4 A-3/A-6 |
+| P2-V01 | P2・一部確認済み／対応制限 | Windowsの`fsutil`、Ubuntu 24.04の`unix:nlink`、既存DB・排他・終了、Webの安全停止を検証 | 05-6、10 | 対象配布先で権限とFS/providerを再確認する。DB公開・管理記録保存の対応拡張は別途承認が必要 | [05-6成果報告](phase2-step05-6-results.md)、R3 A§3/B-12/C-12/R-7、R4 A-3/A-6 |
 | P2-V02 | P2・未検証 | native close/OS資源失敗、実ACL拒否、電源断・ストレージ故障 | 05-6、10 | proxy/IO注入・NOSHARE_READ・実子JVM強制終了の実績と実障害測定を区別し、対応範囲と限界を記録。任意FSや電源断の完全保証を推定しない | R3 B-12/C-12/R-7、R4 A-3/A-6 |
-| P2-V03 | P2・未検証 | 正式Wrapper検討・Playwright/固定browser、CI結果、配布JAR・新規clone・他PC・オフライン・再起動 | 05-6基盤、10最終版 | 対象SHA/差分・CI URL/artifact・依存/browser版/hash・同梱資源・作業dir変更・旧POST拒否・専用コマンド・物理通信遮断を確認。既存Ubuntu CIはMaven/Phase1のみでNode/browser未組込。ローカル成功からCIを推定しない | R1 §10/12、R2 E-8/D-10/R-3/R-5、R3 C-13、設計13/14.3.6 |
+| P2-V03 | P2・基盤確認済み／最終版未検証 | Maven Wrapper、配布JAR、固定Chromium、両OSのActions結果・件数・artifact、UbuntuループバックとWindows実機の通信切断時の起動・終了・アプリ再起動を確認 | 10最終版 | 最終版のオフライン通し操作を、別PCとOS本体の再起動も含めて再検証する | [05-6成果報告](phase2-step05-6-results.md)、設計13/14.3.6 |
 | P2-V04 | P2・後続範囲未検証 | 業務新画面の実ブラウザ、200%/通常画面・モバイル・2PC・性能・実物札／実戦／手計算 | 06～09、10（基盤再確認05-6） | S00はDで実headless36組合せと代表画像目視済み。各業務完成時の実browser・最終版代表結合を確認。画像48枚/同等候補の5条件、実物責任、性能20値/p95/最大も設計どおり記録。HTTP/MockMvcやS00画像で業務画面を代替しない | R1 §8/10、R2 D-8/R-4、R4 D-5/D-7、テスト第2/5章・P2-C31～39/70～72、設計13 |
 | P2-V05 | P3・未確認 | CIM Windows11 Proとregistry Windows10 Proの差、winver・SSD/物理表示条件、Edge固定候補と実測版の差 | 05-6環境確定、10実機 | winver等で対象環境を確定。05-1のEdge158.0.4370.61の実績を候補.45の合格としない。固定候補の改訂は根拠を記録 | R1 §3/10、R2 R-4、テスト第2章 |
-| P2-M01 | P3・説明整理残件 | SQL冒頭cards-only/版0コメント、既存名称と設計14.6の当時計画 | 05-6の資源・説明確認 | 現行文書のversion1/6分類・新規準備限定を維持。後続でコメント整理が必要ならDDL処理・二重適用拒否・回帰期待を変更しない。今回SQLは変更禁止 | 設計14.6、db/migrations/001_add_game_tables.sql冒頭、db/verify-schema.mjs冒頭 |
 | P2-M02 | P3・保全／経緯未確認 | 旧PNG削除差分・用途不明生成物の申し送り | 既存資料/生成物を整理する工程 | 過去PNG削除は既存履歴として保持し、復元/削除を推測実行しない。用途不明DB等は用途・絶対パス・必要な承認を確認してから整理。実装の阻害とは区別 | R2 A-3/A-9/E-8/R-4、AGENTS.md。旧PNGはphase2-test-case_P2-C42、第6章修正内容.png |
 | P2-M03 | P3・既知制限 | SLF4J NOP・Node SQLite experimental・Mockito agent等の警告、標準OS一時領域 | 関連する検証工程 | 成功ログ中の警告と不合格を区別し、影響が出た場合だけ根拠を確認。不要な依存更新・警告抑止・既存一時物の無断削除は行わない | R2 A-9/E-3/E-8、R4 A-5、AGENTS.md |
 
@@ -96,6 +95,7 @@ R2 D-8の207ID別「当時の確認範囲／後続範囲」とR-4、R3 C-13、R4
 
 | 管理ID | 優先度・状態 | 内容・解決根拠 | 担当工程・確認箇所 |
 |---|---|---|---|
+| P2-M01 | P3・説明整理済み | SQL冒頭で、新規の未公開DBを内部版0から既存8表の版1に準備するためのファイルと明記 | [05-6成果報告](phase2-step05-6-results.md)、設計14.6、`db/migrations/001_add_game_tables.sql` |
 | P2-H04 | P1・解決済み | 初期化再試行・同一DBの管理記録修復・現行版復元先登録。元失敗と保存資料の照合、物理／論理検証、履歴・中断保全・冪等性、通常起動の正式READYを確認 | [STEP05-5成果報告](phase2-step05-5-results.md)。配布先は05-6で再検証し、最終版でSTEP10再確認 |
 | P2-H03 | P1・Web統合完了 | 正式READY/Guard・S00・起動中HTTP・メモリ/永続FAILED分離・終了を接続。D49件/全608件・Phase1/Node/実headlessブラウザ/保全が成功 | 05-4-D、R4 D-2/D-5/D-9、設計12.2.1.4 |
 | S54D-R01 | P1・解決済み | 固定証明closeの未確認原因が後のclose成功で失われる経路を補修。修正前/後Probeと実別JVMで元原因/不確実性/両ロックをプロセス終了まで保持することを確認 | 05-4-D、R4 D-7/D-5、cleanup-probe-before/fixed.log |
@@ -112,15 +112,16 @@ R2 D-8の207ID別「当時の確認範囲／後続範囲」とR-4、R3 C-13、R4
 
 ## 5. 最新の検証結果
 
-STEP05-5の対象は基準HEAD `24aa64115d762fece76f6403d249de43911207dd` と今回の差分。全回帰632件、補修後の復旧26件・S00統合24件、Phase1単独8,004項目、Node、実ChromeでのFAILED・READYとWeb稼働中の復旧拒否が成功した。手動バックアップ・復元、回戦再開、実利用データ保全の証拠は[STEP05-5成果報告](phase2-step05-5-results.md)を参照する。
+STEP05-6の対象は基準HEAD `bc9c0f13c26c02c5744f14fd6957223d68240e0e` とSTEP05-6の差分。Windows/JDK21/NTFSでMaven全回帰634件、配布8件、Phase1単独8,004項目、Nodeと固定Chromium・実Chrome／Edgeのヘッドレス表示を確認した。検証用ブランチのCIではWindowsが回帰634件・配布8件、Ubuntu 24.04が回帰475件・配布5件・ループバック専用の配布5件に合格した。両OSのPhase1単独とNodeも成功した。[STEP05-6成果報告](phase2-step05-6-results.md) · [最終CI](https://github.com/inouejuk/hanaawase/actions/runs/48484979376)
 
-前工程の608件、Phase1単独8,004項目と実headlessブラウザ36組合せは[STEP05-4成果報告](phase2-step05-4-results.md) D-5/D-7に記録されている。
+Windows実機では2026-12-10 15:45～15:47 JSTの通信切断中に、配布JARの初回起動と終了、第1回戦のCLI保存、同じDBでのアプリ再起動を確認した。Chrome・EdgeともS00がREADYを表示し、ページ要求32件はすべてループバックだった。DBのSHA-256と回戦詳細・再開の結果は再起動前後で一致し、第2回戦・親Bからの再開を確認した。[成果報告の実機検証](phase2-step05-6-results.md#10-windows実機のオフライン検証と完了判定)
+
+STEP05-5の復旧・手動バックアップ・復元とその時点の回帰結果は[STEP05-5成果報告](phase2-step05-5-results.md)を参照する。
 
 ## 6. 次工程
 
-**STEP05-6へ進行可能。** STEP05-5の作業は検証と文書更新で終了。
+**次はSTEP06 プレイヤー管理・試合開始。** STEP05-6の配布・CIとWindows実機のオフライン検証は完了した。
 
-- STEP05-6は正式配布JAR、稼働先の対応OS・ファイルシステム、固定ブラウザ、依存資源、オフラインおよびCIを確認する。復旧コマンドの実行からプロセス終了、通常起動・正式READYまでを配布環境で再確認する。
 - 復旧コマンドの操作順序と元資料の保全は[利用ガイド](phase1-guide.md#dbの手動バックアップと復元)を参照する。
 - 06～09はReadinessGuardと固定ValidatedDatabase、withUpdateDatabase内のCoordinator～同一Connection/TX～操作結果/draft反映を使用する。READYでrecoveryRequired・所有/期限/token・終了未確認を解除しない。旧操作セッション/draft/tokenは再起動で復元しない。
 - 安全なS00確認はR4 D-8の専用home/tmpのJava起動例を使う。既存run-web-dev.ps1はhome/DBを通常設定で使うため検証に流用しない。ロックファイル削除や実利用DBによる試験を行わない。
