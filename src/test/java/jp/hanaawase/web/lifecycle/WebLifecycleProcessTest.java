@@ -85,7 +85,11 @@ class WebLifecycleProcessTest {
         String boot;
         try (var web = ready(home, "web", db.toString())) {
             boot = web.boot;
-            if (mode.equals("force")) { web.process.destroyForcibly(); web.awaitExit(); }
+            if (mode.equals("force")) {
+                // Terminate the child without closing the streams used by the output reader.
+                assertThat(web.process.toHandle().destroyForcibly()).isTrue();
+                web.awaitExit();
+            }
             else { web.send(mode); web.exited(mode.equals("normal") ? 0 : 1); }
         }
         assertThat(Files.exists(home.resolve(".hanaawase-lifecycle.lock"))).isTrue();

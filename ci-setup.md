@@ -67,6 +67,7 @@ PowerShellを利用できるUbuntuイメージの情報は[GitHub公式ランナ
 - `-Pdistribution`に限りPlaywright Java 1.58.0をテスト依存に加える。Chromium 145.0.7632.6のheadless shellを先に導入し、テスト中はブラウザの自動ダウンロードを止める。
 - Surefireの対象・件数・失敗・スキップと、Failsafeの配布テスト・Chromium実版を確認する。Windowsで全回帰を実行し、UbuntuではWindowsの原子的DB公開・利用管理記録保存に依存しない既存スイートを実行する。両OSで`build.ps1 -Verify`と`scripts/verify-node.mjs`も実行する。検証は専用DBを使う。
 - Windowsは別に作成したSTEP05-5のJARでデータを作り、配布JARでの更新・再起動・復旧を確認する。Ubuntuはループバックのみのネットワーク名前空間でも配布テストを実行し、利用準備が整わない場合の停止を確認する。
+- WindowsランナーのCP1252では、日本語のパスやCLI引数をJDKが変換する。`scripts/prepare-ci-java.ps1`でCI専用JDKコピーの`java.exe`にUTF-8のプロセスコードページを設定し、日本語引数の往復を確認してから既存テストを実行する。ローカル検証ではシステムの日本語コードページを使用した。[Windowsのプロセスコードページ](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)
 - テストXML、子JVMログ、JARとブラウザのハッシュ、実ブラウザの画面、失敗時のtrace、Ubuntuのループバック検証ログをActionsのartifactに残す。ブラウザ取得やテストの失敗はActionsの注釈にも表示する。
 
 Windowsで配布検証を再実行する際は、STEP05-5のコミット`bc9c0f13c26c02c5744f14fd6957223d68240e0e`から別ディレクトリで作成したJARの絶対パスを`$previousJar`へ設定する。以下はリポジトリルートで実行する。
