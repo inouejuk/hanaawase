@@ -63,11 +63,11 @@ PowerShellを利用できるUbuntuイメージの情報は[GitHub公式ランナ
 
 上記はCI導入時点の履歴。現行の定義は[.github/workflows/ci.yml](.github/workflows/ci.yml)を参照する。
 
-- `push`、`pull_request`、`workflow_dispatch`でUbuntuとWindowsのジョブを起動する。Java 21とMavenキャッシュを使い、Maven Wrapperで3.9.11、Nodeは22.22.0を使用する。
+- `push`、`pull_request`、`workflow_dispatch`でUbuntu 24.04とWindowsのジョブを起動する。Java 21とMavenキャッシュを使い、Maven Wrapperで3.9.11、Nodeは22.22.0を使用する。
 - `-Pdistribution`に限りPlaywright Java 1.58.0をテスト依存に加える。Chromium 145.0.7632.6のheadless shellを先に導入し、テスト中はブラウザの自動ダウンロードを止める。
 - Surefireの対象・件数・失敗・スキップと、Failsafeの配布テスト・Chromium実版を確認する。Windowsで全回帰を実行し、UbuntuではWindowsの原子的DB公開・利用管理記録保存に依存しない既存スイートを実行する。両OSで`build.ps1 -Verify`と`scripts/verify-node.mjs`も実行する。検証は専用DBを使う。
 - Windowsは別に作成したSTEP05-5のJARでデータを作り、配布JARでの更新・再起動・復旧を確認する。Ubuntuはループバックのみのネットワーク名前空間でも配布テストを実行し、利用準備が整わない場合の停止を確認する。
-- テストXML、子JVMログ、JARとブラウザのハッシュ、実ブラウザの画面、失敗時のtrace、Ubuntuのループバック検証ログをActionsのartifactに残す。
+- テストXML、子JVMログ、JARとブラウザのハッシュ、実ブラウザの画面、失敗時のtrace、Ubuntuのループバック検証ログをActionsのartifactに残す。ブラウザ取得やテストの失敗はActionsの注釈にも表示する。
 
 Windowsで配布検証を再実行する際は、STEP05-5のコミット`bc9c0f13c26c02c5744f14fd6957223d68240e0e`から別ディレクトリで作成したJARの絶対パスを`$previousJar`へ設定する。以下はリポジトリルートで実行する。
 

@@ -54,3 +54,7 @@
 ## 7. 未解決事項と工程判定
 
 GitHub-hosted Ubuntu／Windowsの実行結果とartifactは、今回の差分を反映したCIで確認する。Windowsの物理通信遮断、別PC、実機・実戦の確認も残る。設計14.3.6の条件がそろうまでSTEP05-6は検証中とし、STEP06の実装着手は保留する。
+
+### 初回GitHub Actions
+
+承認済みの検証用ブランチ`codex/step05-6-ci`へ`16cdc740c879b9efb6260ea805a21ca0d9781c98`を送信した。初回はUbuntuの固定ブラウザ準備とWindowsの配布検証ステップが失敗した。Ubuntuは固定Playwrightに対応するUbuntu 24.04へ変更した。再実行ではブラウザ準備のログと失敗したJUnitケースを注釈へ出す。公開APIでは初回のジョブログとartifact本体の取得に認証が必要だった。[初回実行](https://github.com/inouejuk/hanaawase/actions/runs/48471942560) · [GitHubのUbuntuランナー更新](https://github.com/actions/runner-images/releases) · [PlaywrightのUbuntu 26.04対応](https://github.com/microsoft/playwright/issues/40117)

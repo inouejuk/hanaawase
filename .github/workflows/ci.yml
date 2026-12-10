@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -70,30 +70,40 @@ jobs:
 
       - name: Prepare fixed Chromium
         run: |
+          $diagnostics = New-Item -ItemType Directory -Force -Path build/ci-diagnostics
+          $log = Join-Path $diagnostics.FullName 'chromium-install.log'
           $options = @('-B', '-ntp', '-Pdistribution', 'org.codehaus.mojo:exec-maven-plugin:3.5.0:java', '-Dexec.classpathScope=test', '-Dexec.mainClass=com.microsoft.playwright.CLI')
           if ($IsWindows) {
-            .\mvnw.cmd @options '-Dexec.args=install --only-shell chromium'
+            .\mvnw.cmd @options '-Dexec.args=install --only-shell chromium' 2>&1 | Tee-Object -FilePath $log
           } else {
-            bash ./mvnw @options '-Dexec.args=install --with-deps --only-shell chromium'
+            bash ./mvnw @options '-Dexec.args=install --with-deps --only-shell chromium' 2>&1 | Tee-Object -FilePath $log
           }
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) {
+            $detail = ((Get-Content -LiteralPath $log -Tail 18) -join '%0A').Replace('%0D',' ')
+            Write-Output "::error title=Chromium preparation::$detail"
+            exit $LASTEXITCODE
+          }
 
       - name: Verify and package distribution
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: |
+          $log = 'build/ci-diagnostics/maven-verify.log'
           if ($IsWindows) {
             $previous = Join-Path $PWD 'build/previous-distribution/target/hanaawase-1.0.0.jar'
-            .\mvnw.cmd -B -ntp -Pdistribution "-Dhanaawase.previousJar=$previous" clean verify
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            ./scripts/verify-ci-reports.ps1
+            .\mvnw.cmd -B -ntp -Pdistribution "-Dhanaawase.previousJar=$previous" clean verify 2>&1 | Tee-Object -FilePath $log
           } else {
             # Native atomic publication and registry writes require Windows / NTFS.
             $suites = $env:UBUNTU_TEST_SUITES -replace '\s', ''
-            bash ./mvnw -B -ntp -Pdistribution "-Dtest=$suites" '-Dit.test=DistributionResourcesIT,DistributionProcessIT,DistributionBrowserIT' clean verify
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            ./scripts/verify-ci-reports.ps1 -Suites $suites
+            bash ./mvnw -B -ntp -Pdistribution "-Dtest=$suites" '-Dit.test=DistributionResourcesIT,DistributionProcessIT,DistributionBrowserIT' clean verify 2>&1 | Tee-Object -FilePath $log
           }
+          if ($LASTEXITCODE) {
+            $errors = (Select-String -LiteralPath $log -Pattern '^\[ERROR\]' | Select-Object -First 12).Line
+            $detail = ($errors | ForEach-Object { $_.Replace('%', '%25') }) -join '%0A'
+            Write-Output "::error title=Maven verification::$detail"
+            exit $LASTEXITCODE
+          }
+          ./scripts/verify-ci-reports.ps1 -Suites $suites
           ./scripts/verify-ci-reports.ps1 -Distribution
           $executables = @(Get-ChildItem -LiteralPath $env:PLAYWRIGHT_BROWSERS_PATH -Filter 'chrome-headless-shell*' -File -Recurse |
             Where-Object Name -In 'chrome-headless-shell','chrome-headless-shell.exe')
@@ -122,6 +132,21 @@ jobs:
       - name: Verify card data and schema with Node.js
         run: node scripts/verify-node.mjs
 
+      - name: Report verification failures
+        if: failure()
+        run: |
+          Get-ChildItem target/surefire-reports,target/failsafe-reports -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | ForEach-Object {
+            $suite = ([xml](Get-Content -Raw -Encoding UTF8 $_.FullName)).testsuite
+            foreach ($case in $suite.testcase) {
+              $problem = $case.SelectSingleNode('failure|error')
+              if (!$problem) { continue }
+              $detail = ($problem.GetAttribute('message') -replace '\s+', ' ').Trim()
+              if (!$detail) { $detail = $problem.GetAttribute('type') }
+              $detail = $detail.Substring(0, [Math]::Min(600, $detail.Length)).Replace('%', '%25')
+              Write-Output "::error title=$($case.classname).$($case.name)::$detail"
+            }
+          }
+
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -133,3 +158,4 @@ jobs:
             target/failsafe-reports/
             target/distribution-reports/
             target/offline-reports/
+            build/ci-diagnostics/
