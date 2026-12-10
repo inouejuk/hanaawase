@@ -42,7 +42,7 @@
 | 05-4-C 正式DB作成・状態遷移・中断保護 | **完了（内部準備）** | 正式Authority・開始/成功/FAILED保存、既存登録、異常保全と7同期点の実子JVM中断保護。担当49件成功 |
 | 05-4-D S00・ReadinessGuard・統合検証 | **完了（Web統合基盤）** | HTTP後の単一管理起動、正式READY・共通Guard・S00原因表示・drain・実Web/別JVM/実headlessブラウザ。D49件を含む全608件成功 |
 | 05-5 バックアップ・復元・復旧 | **完了（Windows基盤）** | 専用2コマンド、現行版DBの保全・正式登録、履歴・冪等性・中断保護、利用ガイド |
-| 05-6 JAR化・オフライン・CI検証 | 検証中 | 実行可能JAR、48画像、固定Chromium、Ubuntu／Windows CIの設定。GitHub ActionsとWindows実機で残検証あり |
+| 05-6 JAR化・オフライン・CI検証 | 検証中 | Windowsのローカル配布と全回帰、Ubuntu 24.04のオンラインCIを確認。Ubuntuの通信遮断再実行とWindows CIの別JVMケースを調査中 |
 | STEP06 プレイヤー管理・試合開始 | 未着手（Web業務） | Phase1の既存機能と共通基盤を接続 |
 | STEP07 取り札入力・検証・確認 | 未着手（Web業務） | A/B入力・C補集合・月別・段階・確認・D04 |
 | STEP08 得点計算・保存・結果表示 | 未着手（Web業務） | 同一TX・結果管理・保存後反映 |
@@ -112,7 +112,7 @@ R2 D-8の207ID別「当時の確認範囲／後続範囲」とR-4、R3 C-13、R4
 
 ## 5. 最新の検証結果
 
-STEP05-6の対象は基準HEAD `bc9c0f13c26c02c5744f14fd6957223d68240e0e` とSTEP05-6の差分。各検証と証拠は[STEP05-6成果報告](phase2-step05-6-results.md)を参照する。
+STEP05-6の対象は基準HEAD `bc9c0f13c26c02c5744f14fd6957223d68240e0e` とSTEP05-6の差分。Windows/JDK21/NTFSでMaven全回帰634件、配布8件、Phase1単独8,004項目、Nodeと固定Chromium・実Chrome／Edgeのヘッドレス表示を確認した。Ubuntu 24.04のGitHub Actionsでは通信接続ありの回帰475件・配布5件が成功した。残るCIの結果と証拠は[STEP05-6成果報告](phase2-step05-6-results.md)を参照する。
 
 STEP05-5の復旧・手動バックアップ・復元とその時点の回帰結果は[STEP05-5成果報告](phase2-step05-5-results.md)を参照する。
 

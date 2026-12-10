@@ -217,7 +217,11 @@ class WebLifecycleProcessTest {
             throw new AssertionError("Child notification missing: " + prefix + "; " + errors + "; " + output);
         }
         void awaitExit() throws Exception { assertThat(process.waitFor(50, TimeUnit.SECONDS)).isTrue(); reader.get(5, TimeUnit.SECONDS); }
-        void exited(int expected) throws Exception { awaitExit(); assertThat(process.exitValue()).as(errors.toString()).isEqualTo(expected); }
+        void exited(int expected) throws Exception {
+            awaitExit();
+            assertThat(process.exitValue()).as("child stderr (%s): %s", errors,
+                    new String(Files.readAllBytes(errors), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(expected);
+        }
         @Override public void close() throws Exception {
             if (process.isAlive()) {
                 try { send("normal"); } catch (IOException ignored) { }

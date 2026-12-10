@@ -189,7 +189,12 @@ class ProcessLocksTest {
         Process process = launch(args);
         var line = new FutureTask<String>(() -> process.inputReader().readLine());
         Thread.startVirtualThread(line);
-        try { assertThat(line.get(15, TimeUnit.SECONDS)).isEqualTo("READY"); return process; }
+        try {
+            var readiness = line.get(15, TimeUnit.SECONDS);
+            assertThat(readiness).as("child stderr: %s", new String(Files.readAllBytes(lastOutput), java.nio.charset.StandardCharsets.UTF_8))
+                    .isEqualTo("READY");
+            return process;
+        }
         catch (Exception | AssertionError failure) { process.destroyForcibly(); process.waitFor(); throw failure; }
     }
     private static void assertExit(Process process, int code) throws Exception {

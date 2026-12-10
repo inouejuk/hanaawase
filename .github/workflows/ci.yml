@@ -90,6 +90,8 @@ jobs:
         run: |
           $log = 'build/ci-diagnostics/maven-verify.log'
           if ($IsWindows) {
+            $encoding = (java -XshowSettings:properties -version 2>&1 | Select-String '^\s+native.encoding\s+=').Line.Trim()
+            Write-Output "::notice title=Windows Java native encoding::$encoding"
             $previous = Join-Path $PWD 'build/previous-distribution/target/hanaawase-1.0.0.jar'
             .\mvnw.cmd -B -ntp -Pdistribution "-Dhanaawase.previousJar=$previous" clean verify 2>&1 | Tee-Object -FilePath $log
           } else {
@@ -110,20 +112,6 @@ jobs:
           if ($executables.Count -ne 1) { throw 'Expected exactly one pinned Chromium headless shell' }
           $executables | Get-FileHash -Algorithm SHA256 | Format-List | Out-File target/distribution-reports/browser.sha256
 
-      - name: Verify distribution with only loopback networking
-        if: runner.os == 'Linux'
-        shell: bash
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-        run: |
-          mkdir -p target/offline-reports
-          sudo --preserve-env=JAVA_HOME,PLAYWRIGHT_BROWSERS_PATH,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD unshare --net bash -c '
-            set -e
-            ip link set lo up
-            exec sudo -H -u "$SUDO_USER" --preserve-env=JAVA_HOME,PLAYWRIGHT_BROWSERS_PATH,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD bash scripts/verify-loopback.sh
-          ' |& tee target/offline-reports/loopback.log
-          pwsh -NoProfile -File scripts/verify-ci-reports.ps1 -Distribution
-
       - name: Run all existing Java verification tests
         run: |
           if (!$IsWindows) { $env:USERPROFILE = $env:HOME }
@@ -131,6 +119,26 @@ jobs:
 
       - name: Verify card data and schema with Node.js
         run: node scripts/verify-node.mjs
+
+      - name: Verify distribution with only loopback networking
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          mkdir -p target/offline-reports
+          if ! sudo --preserve-env=JAVA_HOME,PLAYWRIGHT_BROWSERS_PATH,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD unshare --net bash -c '
+            set -e
+            ip link set lo up
+            exec sudo -H -u "$SUDO_USER" --preserve-env=JAVA_HOME,PLAYWRIGHT_BROWSERS_PATH,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD bash scripts/verify-loopback.sh
+          ' |& tee target/offline-reports/loopback.log; then
+            mapfile -t details < <(tail -n 20 target/offline-reports/loopback.log | sed 's/%/%25/g')
+            printf '::error title=Loopback verification::'
+            printf '%s%%0A' "${details[@]}"
+            printf '\n'
+            exit 1
+          fi
+          pwsh -NoProfile -File scripts/verify-ci-reports.ps1 -Distribution
 
       - name: Report verification failures
         if: failure()
@@ -142,6 +150,8 @@ jobs:
               if (!$problem) { continue }
               $detail = ($problem.GetAttribute('message') -replace '\s+', ' ').Trim()
               if (!$detail) { $detail = $problem.GetAttribute('type') }
+              $cause = ($problem.InnerText -split '\r?\n' | Where-Object { $_ -match '^Caused by:' } | Select-Object -First 1)
+              if ($cause) { $detail = "$detail | $cause" }
               $detail = $detail.Substring(0, [Math]::Min(600, $detail.Length)).Replace('%', '%25')
               Write-Output "::error title=$($case.classname).$($case.name)::$detail"
             }

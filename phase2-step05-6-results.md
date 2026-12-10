@@ -58,3 +58,9 @@ GitHub-hosted Ubuntu／Windowsの実行結果とartifactは、今回の差分を
 ### 初回GitHub Actions
 
 承認済みの検証用ブランチ`codex/step05-6-ci`へ`16cdc740c879b9efb6260ea805a21ca0d9781c98`を送信した。初回はUbuntuの固定ブラウザ準備とWindowsの配布検証ステップが失敗した。Ubuntuは固定Playwrightに対応するUbuntu 24.04へ変更した。再実行ではブラウザ準備のログと失敗したJUnitケースを注釈へ出す。公開APIでは初回のジョブログとartifact本体の取得に認証が必要だった。[初回実行](https://github.com/inouejuk/hanaawase/actions/runs/48471942560) · [GitHubのUbuntuランナー更新](https://github.com/actions/runner-images/releases) · [PlaywrightのUbuntu 26.04対応](https://github.com/microsoft/playwright/issues/40117)
+
+### Ubuntu 24.04での再実行
+
+`d2f12131a539ba8848e80a4220524f48bb099b9b`で固定ブラウザの準備、Surefire 475件、配布テスト5件が成功した。外向き通信を遮断した再実行は失敗したため、インターフェース確認を現在のネットワーク名前空間に対する`ip link`へ変更し、失敗ログの末尾を注釈へ出す。[再実行](https://github.com/inouejuk/hanaawase/actions/runs/48475466106)
+
+同じ実行のWindowsではPhase1 CLI、`ProcessLocksTest`、`WebLifecycleProcessTest`の別JVMケース計6件が失敗した。既存の期待値を維持し、Win32のJavaネイティブ文字コードと、テストで生成した別JVMの標準エラーを失敗時に記録するようにした。
