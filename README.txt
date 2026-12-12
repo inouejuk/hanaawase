@@ -14,7 +14,7 @@
   ・db/DB設計.md：現行8テーブル、PK/FK/制約、札マスタ、新規初期化と保全。
   ・phase2-requirements.md / phase2-screen-design.md / phase2-design.md：要件・画面・システム設計。
   ・phase2-test-cases.md：76受け入れ条件と207設計ケース、担当層・環境・証拠形式。
-  ・phase2-step05-1-results.md ～ phase2-step05-6-results.md、phase2-step06-results.md：工程別の実施履歴。
+  ・phase2-step05-1-results.md ～ phase2-step05-6-results.md、phase2-step06-results.md、phase2-step07-a-results.md：工程別の実施履歴。
     必要な箇所と最新の解決判定へ、phase2-current-status.mdから辿ってください。
   ・samples/README.md / test-cases.md / step4-test-results.md / step5-test-results.md：Phase1のfixture・検証履歴。
 
@@ -45,11 +45,17 @@
   Node検証は node scripts/verify-node.mjs を実行します。
   build/tmp/に作る専用DBを両検証スクリプトに渡します。
   Maven cleanで失われる必要なSurefire結果等はbuild/phase2-verification/配下の専用証拠領域へ保存してください。
+  Windowsでテスト用の新規ファイルまで作成拒否になる場合は、同じ実行環境でbuild/とtarget/を比較してください。
+  実行アカウント、制限付きトークン、親からのアクセス権の継承を確認します。STEP07-Aの調査記録はphase2-step07-a-results.md第7節を参照してください。
+  異常系テストの意図的な拒否は維持し、権限の一括リセットやテスト出力先の実利用領域への切替は行いません。
 
 配置とデータ保全
   ・配布先ではJDK 21とtarget/hanaawase-1.0.0.jarを用意し、 java -jar <JARのパス> で起動します。
     ブラウザで http://127.0.0.1:8080/startup を開き、S00の利用準備を確認します。
     READYで「プレイヤー一覧・試合開始へ」を開き、「操作を開始する」を押します。人物を登録し、A・B・Cの順に異なる3人と予定回戦数を選び、確認画面で開始します。第1回戦の担当者と親を表示します。
+    A、Bの順に取り札を選びます。各月0・2・4枚にそろえて進むと、残りがCの取り札になります。
+    「Aに戻る」ではBの選択を保持します。Bの入力後にAを変更すると保留になるため、続けるには表示された反映済みの札に戻してください。
+    現在はCの算出までです。取り札は未保存で、操作終了・30分の無操作による失効・アプリ終了で失われます。
     JARにはSQL、札マスタ、48枚の札画像、静的資源と実行時ライブラリを同梱します。
     札画像の出典とライセンスはS00のフッターから確認できます。専用復旧コマンドはphase1-guide.mdを参照してください。
   ・開発用一時領域：build/tmp/junit、build/tmp/phase1、build/tmp/cli、build/tmp/web。

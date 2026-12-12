@@ -68,6 +68,7 @@ public class SecurityConfig {
                 if (request.getMethod().equals("POST") && (path.equals("/session/start") || path.equals("/session/end")
                         || path.equals("/session/setup") || path.equals("/players") || path.equals("/games")
                         || path.matches("/operations/[0-9a-f-]{36}/cancel-unaccepted")
+                        || path.matches("/drafts/[0-9a-f-]{36}/selection")
                         || path.matches("/players/[0-9]+/(rename|deactivate)"))) {
                     chain.doFilter(request, response);
                 } else {

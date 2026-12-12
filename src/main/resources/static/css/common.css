@@ -31,3 +31,43 @@ button, select, input[name="name"] { min-height: 44px; max-width: 100%; font: in
 button { padding: .2rem .75rem; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #95510e; outline-offset: 2px; }
 [role="alert"] { color: #832b24; }
+
+.round { width: min(78rem, calc(100% - 3rem)); margin-top: 1rem; line-height: 1.55; }
+.round h1, .round h2, .round p { margin: .35rem 0; }
+.round-title { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1rem; }
+.round-title h1 { font-size: 1.65rem; }
+.assigned, .round-actions, .months, .hand { display: grid; gap: .6rem; margin: .35rem 0; }
+.round-actions button:disabled { color: #5b605e; }
+.assigned { padding: 0; list-style: none; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.round-actions { max-width: 36rem; grid-template-columns: repeat(4, 1fr); }
+.card-note { color: #405348; font-size: .94rem; }
+.selection-summary { background: #e2ecdf; border-left: 4px solid #294f3e; padding: .65rem; margin: .75rem 0; }
+.selection-summary strong { display: inline-block; max-width: 18rem; vertical-align: bottom; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+@media (min-height: 40rem) {
+  .selection-summary { position: sticky; top: 0; z-index: 1; }
+  .month, .check input { scroll-margin-top: 9rem; }
+}
+.selection-summary a { display: inline-block; padding-inline: .4rem; color: #822217; }
+.months { grid-template-columns: repeat(auto-fit, minmax(28rem, 1fr)); gap: 1rem; }
+.month { background: white; border: 2px solid #c4c8bd; padding: .7rem; border-radius: .4rem; }
+.month h3 { margin: 0 0 .5rem; font-size: 1rem; }
+.month.odd { border-color: #a43434; }
+.correction, #image-status { color: #832b24; font-weight: 600; }
+.hand { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; }
+.card { cursor: pointer; display: flex; flex-direction: column; align-items: center; text-align: center;
+  border: 2px solid #d7dbd3; border-radius: .35rem; padding: .4rem .15rem; line-height: 1.5; font-size: .92rem; }
+.card img { width: min(94%, 7.5rem); height: auto; margin-bottom: .35rem; }
+.card small { margin-top: auto; }
+.check { display: inline-flex; align-items: center; gap: .2rem; font-weight: 600; }
+.check input { width: 1.2rem; height: 1.2rem; margin: .3rem 0; accent-color: #234b38; }
+.card:has(:checked) { background: #e1f2e2; border-color: #234b38; box-shadow: inset 0 0 0 1px #234b38; }
+.card:has(:disabled) { background: #e7e6df; cursor: default; }
+.card:has(:disabled) img { opacity: .6; }
+.card:has(:focus-visible), .month:focus, .selection-summary:focus { outline: 3px solid #95510e; outline-offset: 2px; }
+.check :checked + .choice span:first-child, .check :not(:checked) + .choice span:last-child { display: none; }
+.navigation { display: flex; justify-content: center; gap: .75rem; flex-wrap: wrap; padding: 1.2rem 0; }
+.navigation .button:disabled { background: #646b67; }
+@media (max-width: 60rem) {
+  .round-actions { grid-template-columns: repeat(2, 1fr); }
+  .months { grid-template-columns: 1fr; }
+}

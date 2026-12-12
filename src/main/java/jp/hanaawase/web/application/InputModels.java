@@ -80,13 +80,20 @@ public final class InputModels {
 
     /** Preserve order, duplicate IDs, and odd pending selections for subsequent validation. */
     public record Input(List<Long> playersBySeat, List<Integer> aCardIds, List<Integer> bCardIds,
-            List<Integer> pendingACardIds, Stage stage, Long confirmedRevision, boolean participantsConfirmed) {
+            List<Integer> pendingACardIds, List<Integer> pendingBCardIds,
+            Stage stage, Long confirmedRevision, boolean participantsConfirmed) {
+        public Input(List<Long> playersBySeat, List<Integer> aCardIds, List<Integer> bCardIds,
+                List<Integer> pendingACardIds, Stage stage, Long confirmedRevision, boolean participantsConfirmed) {
+            this(playersBySeat, aCardIds, bCardIds, pendingACardIds, null, stage, confirmedRevision, participantsConfirmed);
+        }
+
         public Input {
             playersBySeat = List.copyOf(playersBySeat);
             if (playersBySeat.size() != 3) throw new IllegalArgumentException("Three seats required");
             aCardIds = cards(aCardIds);
             bCardIds = cards(bCardIds);
             pendingACardIds = pendingACardIds == null ? null : cards(pendingACardIds);
+            pendingBCardIds = pendingBCardIds == null ? null : cards(pendingBCardIds);
             Objects.requireNonNull(stage);
         }
     }

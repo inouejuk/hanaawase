@@ -1,7 +1,88 @@
 <!DOCTYPE html>
-<html lang="ja" xmlns:th="http://www.thymeleaf.org"><head th:replace="~{fragments/common :: head('第1回戦')}"></head>
-<body><header th:replace="~{fragments/common :: header}"></header><main>
-  <h1>第1回戦</h1><p>試合番号 <span th:text="${draft.data.gameId}"></span> · 全<span th:text="${draft.data.totalRounds}"></span>回戦 · 親 A</p>
-  <ol type="A"><li th:each="p : ${players}" th:text="|${p.name}（登録番号 ${p.playerId}）|"></li></ol>
-  <p>担当者が決まりました。取り札入力は準備中です。</p><a th:href="@{/}">プレイヤー一覧へ戻る</a>
-</main><footer th:replace="~{fragments/common :: footer}"></footer></body></html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('取り札入力')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main class="round" th:with="a=${board.page == 'a'}, c=${board.page == 'c'}, round=${draft.data.roundNo},
+      seat=${a ? 'A' : (c ? 'C' : 'B')}, player=${board.seats[a ? 0 : (c ? 2 : 1)]}">
+  <div class="round-title">
+    <h1 th:text="|第${round}回戦${editing ? 'を修正中' : ''}|"></h1>
+    <p class="eyebrow" th:text="|試合番号 ${draft.data.gameId} · ${board.gameStatus == 'IN_PROGRESS' ? '進行中' : '終了'} · 全${draft.data.totalRounds}回戦 · 親 ${board.dealer}|"></p>
+  </div>
+  <ol class="assigned">
+    <li th:each="p : ${board.seats}" th:text="|${'ABC'.substring(p.seatNo - 1, p.seatNo)}　${p.nameAtGame}（登録番号 ${p.playerId}）|"></li>
+  </ol>
+  <div th:if="${a and !editing}">
+    <div class="round-actions">
+      <button disabled>履歴</button><button disabled>再開</button><button disabled>修正</button><button disabled>代打</button>
+    </div>
+    <small th:if="${board.savedRounds == 0}">保存済み回戦がありません。</small>
+    <small>試合管理の4機能は準備中です。</small>
+  </div>
+  <p th:if="${editing}"><button disabled>修正を取り消す</button> 修正の取消機能は準備中です。</p>
+  <div class="round-title">
+    <h2 th:text="|${seat}　${player.nameAtGame}の取り札|"></h2>
+    <p class="status">入力中・未保存</p>
+  </div>
+  <p class="card-note">サーバーへの入力操作が30分間ない場合、操作セッションが終了します。画面内だけでの札の選択は、有効期限を延長しません。</p>
+  <section th:if="${c}" id="remaining">
+    <h3 th:text="|Cの取り札　${board.selected.size()}枚|"></h3>
+    <p>全48枚からA・Bの取り札を除きました。Cの確認と回戦保存は準備中です。</p>
+    <p th:text="|札ID　${board.selected.empty ? 'なし' : #strings.listJoin(board.selected, '・')}|"></p>
+    <a th:unless="${editing}" th:href="@{/}">開始画面へ／操作終了へ</a>
+  </section>
+  <form th:unless="${c}" id="selection" method="post" th:action="@{/drafts/{id}/selection(id=${draft.id})}"
+        th:with="next=${a ? 'b' : 'c'}, label=${a ? 'Bの取り札入力へ' : 'Cの取り札を確認'}">
+    <input type="hidden" name="bootId" th:value="${board.operation.bootId}">
+    <input type="hidden" name="generation" th:value="${board.operation.generation}">
+    <input type="hidden" name="revision" th:value="${draft.revision}">
+    <input type="hidden" name="gameId" th:value="${draft.data.gameId}">
+    <input type="hidden" name="roundNo" th:value="${round}">
+    <input type="hidden" name="from" th:value="${board.page}">
+    <input type="hidden" name="cardIds" value="present">
+    <p>実際に取った札をすべて選んでください。各月は0枚・2枚・4枚で進めます。<span th:unless="${a}">「Aの札」は選べません。</span></p>
+    <p class="card-note">同じ絵柄で区別できない札は、該当する未選択の札の中から任意に選択してください。
+      実物が同じ月で、同一絵柄で目視では区別できず、札の種類・札点・全16役での扱いも同じ場合に限り、未割当のIDを選べます。
+      現行画像で5条件に当てはまる組はありません。画像を読み込めない場合は再取得してください。</p>
+    <noscript>枚数の自動表示と画像の読込確認にはJavaScriptが必要です。全画像を確認後に進んでください。</noscript>
+    <p th:if="${board.needsApproval}" role="alert">Aの変更を保留しました。Bの選択とCの算出結果に影響する変更の確認機能は準備中です。
+      Bの選択は残っています。続けるには、Aを反映済みの札に戻してください（札ID <span th:text="${draft.data.input.aCardIds.empty ? 'なし' : #strings.listJoin(draft.data.input.aCardIds,'・')}"></span>）。</p>
+    <div id="image-status" role="status"></div>
+    <button type="button" id="retry-images" hidden>画像を再取得する</button>
+    <div class="selection-summary" tabindex="-1" id="summary" aria-live="polite">
+      <strong th:text="|${seat}　${player.nameAtGame}|"></strong>　選択 <b id="selected-total" th:text="${board.selected.size()}"></b>枚
+      <span id="odd-label" th:text="${oddMonths.empty ? '月別の不足なし' : '組が未完成の月'}"></span>
+      <a th:each="m : ${oddMonths}" th:href="|#month-${m.number}|" th:text="|${m.number}月（${m.count}枚）|"></a>
+    </div>
+    <div class="months">
+      <section th:each="m : ${board.months}" class="month" tabindex="-1"
+               th:id="|month-${m.number}|" th:attr="data-month=${m.number}" th:classappend="${m.odd() ? 'odd' : ''}">
+        <h3> <span th:text="|${m.number}月|"></span>　選択 <span class="month-count" th:text="${m.count}"></span>枚
+          <small th:text="|／選択可能${m.available}枚|"></small></h3>
+        <div class="hand">
+          <label th:each="card : ${m.cards}" th:with="taken=${board.unavailable.contains(card.id)}" class="card">
+            <img th:src="@{'/img/' + ${card.imagePath}}"
+                 th:alt="|${card.month}月 ${card.name}（札ID ${card.id}）|">
+            <span th:text="${card.name}"></span>
+            <small th:text="|札ID ${card.id}|"></small>
+            <span class="check"><input type="checkbox" name="cardIds" th:value="${card.id}"
+                   th:checked="${board.selected.contains(card.id)}" th:disabled="${taken}">
+              <span th:if="${taken}">Aの札</span>
+              <span th:unless="${taken}" class="choice"><span>選ぶ</span><span>選択済</span></span>
+            </span>
+          </label>
+        </div>
+        <p class="correction" th:hidden="${!m.odd()}">同じ月の札をもう1枚選ぶか、1枚解除してください。</p>
+      </section>
+    </div>
+    <div class="navigation">
+      <button th:unless="${a}" name="to" value="a">Aに戻る</button>
+      <button id="advance" class="button" name="to" th:value="${next}" th:text="${label}" disabled></button>
+      <noscript><button name="to" th:value="${next}" th:text="${label}"></button></noscript>
+      <button th:unless="${editing}" name="to" value="setup">開始画面へ／操作終了へ（プレイヤー一覧へ戻る）</button>
+    </div>
+  </form>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+<script th:unless="${board.page == 'c'}" defer th:src="@{/card-input.js}"></script>
+</body></html>

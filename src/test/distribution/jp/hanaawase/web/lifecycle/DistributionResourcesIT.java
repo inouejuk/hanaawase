@@ -25,7 +25,7 @@ class DistributionResourcesIT {
             "db-bootstrap/db/migrations/001_add_game_tables.sql", "templates/error.html",
             "templates/fragments/common.html", "templates/operation-status.html", "templates/startup.html",
             "templates/upcoming.html", "templates/setup.html", "templates/setup-confirm.html", "templates/first-round.html", "static/setup.js",
-            "static/css/common.css", "static/card-credits.html");
+            "static/css/common.css", "static/card-input.js", "static/card-credits.html");
 
     @Test void jarContainsOnlyRuntimeAssetsAndVerifiedCards() throws Exception {
         try (var jar = new JarFile(JAR.toFile())) {

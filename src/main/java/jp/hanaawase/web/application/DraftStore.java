@@ -68,14 +68,18 @@ public final class DraftStore {
         return edit.id;
     }
 
-    /** Selection retention only; monthly rules, A/B adjustment, and stage transitions are later work. */
+    /** The input service supplies the complete validated transition, including pending selections. */
     public void retainInput(AcceptedUpdate update, UUID id, Input input) {
         update.checkCoordinator(control);
         Entry entry = entry(id);
         update.checkTarget(entry.revision);
         if (entry.mode == Mode.NEW) requireNoEdit();
         DraftSeed old = entry.data;
-        entry.contentChanged |= !old.input().equals(input);
+        // Pending edits block progression but do not replace the confirmed allocation.
+        Input previous = old.input();
+        entry.contentChanged |= !previous.playersBySeat().equals(input.playersBySeat())
+                || !previous.aCardIds().equals(input.aCardIds()) || !previous.bCardIds().equals(input.bCardIds())
+                || previous.stage() != input.stage() || previous.participantsConfirmed() != input.participantsConfirmed();
         entry.data = new DraftSeed(old.gameId(), old.roundNo(), old.totalRounds(), input,
                 old.baseSnapshot(), old.returnContext());
     }
@@ -185,7 +189,7 @@ public final class DraftStore {
                 && input.confirmedRevision() == entry.publishedRevision && revision != entry.publishedRevision) {
             // An accepted cancel/known failure can advance revision without changing confirmed input.
             Input rebound = new Input(input.playersBySeat(), input.aCardIds(), input.bCardIds(), input.pendingACardIds(),
-                    input.stage(), revision, input.participantsConfirmed());
+                    input.pendingBCardIds(), input.stage(), revision, input.participantsConfirmed());
             DraftSeed old = entry.data;
             entry.data = new DraftSeed(old.gameId(), old.roundNo(), old.totalRounds(), rebound, old.baseSnapshot(), old.returnContext());
         }

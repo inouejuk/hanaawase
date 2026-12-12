@@ -335,7 +335,7 @@ public final class GameService {
         return new RoundView(game.gameId(), roundNo, players);
     }
 
-    private static Game game(Connection c, long gameId) throws SQLException {
+    public static Game game(Connection c, long gameId) throws SQLException {
         Game base = one(query(c, "SELECT * FROM games WHERE game_id=?", r -> new Game(r.getLong("game_id"), r.getInt("total_rounds"),
                 r.getString("status"), r.getString("started_at"), 0, null, List.of()), gameId), "Unknown game ID");
         List<Integer> numbers = roundNumbers(c, gameId);

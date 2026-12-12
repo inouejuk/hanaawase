@@ -28,7 +28,7 @@ public class GameSetupController {
         this.games = games;
     }
 
-    private static ModelAndView redirect(String path) {
+    static ModelAndView redirect(String path) {
         var view = new RedirectView(path);
         view.setExposeModelAttributes(false);
         view.setStatusCode(HttpStatus.SEE_OTHER);
@@ -216,15 +216,4 @@ public class GameSetupController {
         return page;
     }
 
-    @GetMapping("/drafts/{id}/a")
-    public ModelAndView firstRound(HttpSession session, @PathVariable UUID id) throws Exception {
-        var draft = drafts.view(caller(session)).inputs().fresh();
-        if (draft == null || !draft.id().equals(id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        var rows = games.players(true);
-        var page = new ModelAndView("first-round");
-        page.addObject("draft", draft);
-        page.addObject("players", draft.data().input().playersBySeat().stream().map(player -> rows.stream()
-                .filter(p -> p.player().playerId() == player).findFirst().orElseThrow().player()).toList());
-        return page;
-    }
 }

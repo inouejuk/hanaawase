@@ -6,6 +6,10 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import jp.hanaawase.persistence.GameService;
+import jp.hanaawase.persistence.SqliteDatabase;
+import jp.hanaawase.web.application.InputModels.*;
+import jp.hanaawase.web.application.UpdateCoordinator;
 import org.junit.jupiter.api.Test;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
@@ -150,6 +154,7 @@ class DistributionBrowserIT {
         assertThat(page.locator("li").first()).containsText("三郎");
         assertThat(page.locator("main")).containsText("全9回戦");
         page.screenshot(new Page.ScreenshotOptions().setPath(report("s02.png")));
+        verifyCardInput(page);
         page.getByText("プレイヤー一覧へ戻る").click();
         assertThat(page.locator("[data-id='1'] button[value^=rename]")).isDisabled();
         for (int id : List.of(1, 2, 3)) page.locator("[data-id='" + id + "'] .select-player").click();
@@ -165,6 +170,200 @@ class DistributionBrowserIT {
         page.locator("[name=approved]").check();
         page.getByText("操作セッションを終了する").click();
         assertThat(page.getByText("操作を開始する")).isVisible();
+    }
+
+    private static void verifyCardInput(Page page) throws Exception {
+        String a = page.url();
+        String root = a.substring(0, a.length() - 1);
+        assertThat(page.locator(".round-actions button:disabled")).hasCount(4);
+        assertThat(page.locator("main")).containsText("親 A");
+        assertThat(page.locator("main")).containsText("入力中・未保存");
+        assertThat(page.locator(".round > .card-note")).containsText("30分間");
+        assertThat(page.locator("#selection .card-note")).containsText("全16役");
+        org.assertj.core.api.Assertions.assertThat(page.request().get(root + "b").status()).isEqualTo(409);
+        org.assertj.core.api.Assertions.assertThat(page.request().get(root + "c").status()).isEqualTo(409);
+        String original = formData(page);
+        checkPost(page, root, original.replaceFirst("_csrf=[^&]+", ""), "b", 403);
+        checkPost(page, root, original.replace("cardIds=present", ""), "b", 400);
+        checkPost(page, root, original.replace("from=a", "from=b"), "c", 409);
+        checkPost(page, root, original + "&operationToken=wrong", "b", 400);
+        checkPost(page, root, original + "&cCardIds=48", "b", 400);
+        checkPost(page, root, original + "&cardIds=1%2C2", "b", 400);
+        checkPost(page, root, original, "b", 409);
+        page.navigate(a);
+        verifyGrid(page);
+        page.route("**/img/cards/03.png", Route::abort);
+        page.reload();
+        assertThat(page.locator("#image-status")).containsText("1月 松のカス（1）（札ID 3）");
+        assertThat(page.locator("#advance")).isDisabled();
+        page.locator(".card img").first().click();
+        assertThat(page.locator("#selected-total")).hasText("1");
+        page.unroute("**/img/cards/03.png");
+        page.locator("#retry-images").click();
+        assertThat(page.locator("#advance")).isEnabled();
+        var first = page.locator(".card input").first();
+        assertThat(first).isChecked();
+        first.press("Space");
+        assertThat(first).not().isChecked();
+        first.press("Space");
+        assertThat(first).isChecked();
+        for (int i = 1; i <= 3; i++) {
+            page.locator(".card").nth(i).click();
+            assertThat(page.locator("#selected-total")).hasText(String.valueOf(i + 1));
+            assertThat(page.locator(".month.odd")).hasCount((i + 1) % 2);
+        }
+        page.locator(".card").nth(3).click();
+        page.locator("#advance").click();
+        assertThat(page.locator("#summary")).isFocused();
+        assertThat(page.locator("#summary a")).hasText("1月（3枚）");
+        assertThat(page.locator("#month-1 .correction")).isVisible();
+        page.locator("#summary a").click();
+        assertThat(page.locator("#month-1")).isFocused();
+        page.locator(".card").nth(2).click();
+        assertThat(page.locator("#summary a")).hasCount(0);
+        String stale = formData(page);
+        page.locator("#advance").click();
+        assertThat(page).hasURL(root + "b");
+        verifyGrid(page);
+        checkPost(page, root, stale, "b", 409);
+        assertThat(page.locator(".card input:disabled")).hasCount(2);
+        assertThat(page.locator(".card").first()).containsText("Aの札");
+        var card = page.locator(".card img").first();
+        card.scrollIntoViewIfNeeded();
+        var bounds = card.boundingBox();
+        page.mouse().click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+        assertThat(first).not().isChecked();
+        assertThat(page.locator("#selected-total")).hasText("0");
+        checkPost(page, root, formData(page) + "&cardIds=1&cardIds=3", "c", 400);
+        page.reload();
+        page.locator(".card").nth(4).click();
+        page.locator("#advance").click();
+        assertThat(page.locator("#summary a")).hasText("2月（1枚）");
+        page.locator("button[value=a]").click();
+        assertThat(page.locator(".card input:checked")).hasCount(2);
+        page.locator(".card").nth(4).click();
+        page.locator(".card").nth(5).click();
+        page.locator("#advance").click();
+        assertThat(page.locator("[role=alert]")).containsText("保留");
+        org.assertj.core.api.Assertions.assertThat(page.request().get(root + "b").status()).isEqualTo(409);
+        page.locator(".card").nth(4).click();
+        page.locator(".card").nth(5).click();
+        page.locator("#advance").click();
+        assertThat(page.locator(".card input").nth(4)).isChecked();
+        page.locator(".card").nth(5).click();
+        page.screenshot(new Page.ScreenshotOptions().setFullPage(true).setPath(report("s03-selected.png")));
+        page.locator("#advance").click();
+        assertThat(page).hasURL(root + "c");
+        assertThat(page.locator("#remaining")).containsText("44枚");
+        assertThat(page.locator("#remaining p").last()).containsText("3・4・7・8");
+        assertThat(page.locator("#remaining p").last()).containsText("47・48");
+        assertThat(page.locator("form")).hasCount(0);
+        page.navigate(a);
+    }
+
+    private static String formData(Page page) {
+        return (String) page.locator("#selection").evaluate("form => new URLSearchParams(new FormData(form)).toString()");
+    }
+
+    /** Test-only EDIT seed. No production edit-start URL is exposed. */
+    @Test void editBrowserUsesTheSameInputWithoutNormalNavigation() throws Exception {
+        if (!WINDOWS) return; // Formal READY requires the Windows provider.
+        var fixture = new WebReadinessIntegrationTest();
+        fixture.setup();
+        SqliteDatabase.initialize(fixture.db, ROOT);
+        var cli = new GameService(fixture.db);
+        for (String name : List.of("甲", "乙", "丙")) cli.registerPlayer(name);
+        var players = List.of(1L, 2L, 3L);
+        cli.startGame(6, players);
+        var before = Files.readAllBytes(fixture.db);
+        var temp = Files.createDirectory(fixture.root.resolve("browser-tmp")).toString();
+        try (var web = fixture.new Web(new ApplicationLifecycle(fixture.home, fixture.db.toString()));
+             var playwright = Playwright.create(new Playwright.CreateOptions()
+                     .setEnv(Map.of("TEMP", temp, "TMP", temp, "TMPDIR", temp)));
+             var browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
+                     .setArgs(List.of("--disable-background-networking", "--proxy-server=http://127.0.0.1:1")));
+             var context = browser.newContext()) {
+            web.await("READY");
+            String base = "http://127.0.0.1:" + web.port;
+            Page page = context.newPage();
+            page.navigate(base + "/__readiness_csrf");
+            var owner = UpdateCoordinator.caller(web.probe().session);
+            var service = web.service();
+            service.coordinator().start(owner);
+            var start = service.prepareAction(owner, Action.START_EDIT, Target.round(1, 2));
+            var seed = new DraftSeed(1, 2, 6, new Input(players, List.of(), List.of(), null, Stage.NEW, null, true),
+                    new BaseSnapshot("a".repeat(64)), new ReturnContext(Screen.S10, null, 1L, 2, 0));
+            var id = service.submit(owner, start, Action.START_EDIT, null, new byte[0], command ->
+                    new UpdateCoordinator.Completion<>(UpdateCoordinator.CompletionKind.SUCCESS,
+                            service.drafts().createEdit(command.update(), null, () -> seed))).value();
+            String root = base + "/drafts/" + id + "/";
+            page.navigate(root + "a");
+            assertThat(page.locator("h1")).hasText("第2回戦を修正中");
+            assertThat(page.locator("main")).containsText("親 B");
+            assertThat(page.locator(".round-actions, button[value=setup]")).hasCount(0);
+            assertThat(page.getByText("修正を取り消す")).isDisabled();
+            try (var second = browser.newContext()) {
+                var other = second.newPage();
+                other.navigate(base + "/__readiness_csrf");
+                String token = other.locator("body").innerText().trim();
+                checkPost(other, root, formData(page).replaceFirst("_csrf=[^&]+", "_csrf=" + token), "b", 409);
+            }
+            checkPost(page, root, formData(page) + "&cardIds=1&cardIds=5", "b", 303);
+            page.reload();
+            assertThat(page.locator("#summary a")).hasCount(2);
+            assertThat(page.locator(".card input:checked")).hasCount(2);
+            page.locator(".card input:checked").first().press("Space");
+            page.locator(".card input:checked").first().press("Space");
+            page.route("**/img/cards/48.png", Route::abort);
+            page.locator("#advance").click();
+            assertThat(page).hasURL(root + "b");
+            assertThat(page.locator("#image-status")).containsText("札ID 48");
+            assertThat(page.locator("#advance")).isDisabled();
+            page.unroute("**/img/cards/48.png");
+            page.locator("#retry-images").click();
+            assertThat(page.locator("#advance")).isEnabled();
+            page.screenshot(new Page.ScreenshotOptions().setPath(report("s03-edit.png")));
+            page.locator("#advance").click();
+            assertThat(page.locator("#remaining")).containsText("48枚");
+            org.assertj.core.api.Assertions.assertThat(service.view(owner).inputs().edit().data().input().stage())
+                    .isEqualTo(Stage.B_VALID);
+        }
+        org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(fixture.db)).isEqualTo(before);
+    }
+
+    private static void checkPost(Page page, String root, String body, String to, int expected) {
+        var response = page.request().post(root + "selection", com.microsoft.playwright.options.RequestOptions.create()
+                .setHeader("Content-Type", "application/x-www-form-urlencoded")
+                .setData(body + "&to=" + to).setMaxRedirects(0));
+        org.assertj.core.api.Assertions.assertThat(response.status()).isEqualTo(expected);
+    }
+
+    private static void verifyGrid(Page page) throws Exception {
+        assertThat(page.locator("#advance")).isEnabled();
+        assertThat(page.locator(".month")).hasCount(12);
+        var expected = Files.readAllLines(ROOT.resolve("hanafuda_cards.csv")).stream().skip(1).map(row -> {
+            var fields = row.split(",");
+            return fields[0] + " " + fields[1] + "月 " + fields[2] + "（札ID " + fields[0] + "） /img/" + fields[5];
+        }).toList();
+        var actual = page.locator(".card").evaluateAll("""
+                cards => cards.map(label => {
+                  const img = label.querySelector('img');
+                  if (!(img.complete && img.naturalWidth > 0)) throw Error('missing image');
+                  return label.querySelector('input').value + ' ' + img.alt + ' ' + img.getAttribute('src');
+                })
+                """);
+        org.assertj.core.api.Assertions.assertThat(actual).isEqualTo(expected);
+        for (int width : List.of(768, 1024, 1280)) {
+            page.setViewportSize(width, 800);
+            org.assertj.core.api.Assertions.assertThat(page.evaluate("""
+                    document.documentElement.scrollWidth <= innerWidth &&
+                    [...document.querySelectorAll('.month')].every(month => {
+                      const cards = [...month.querySelectorAll('.card')];
+                      return cards.length === 4 && cards.every(card => card.offsetTop === cards[0].offsetTop
+                        && card.offsetWidth >= 44 && card.offsetHeight >= 44);
+                    })
+                    """)).isEqualTo(true);
+        }
     }
 
     private static void verifySelectionAfterOtherTabDeactivatesPlayer(Page page, String base) {
