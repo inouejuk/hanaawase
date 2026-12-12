@@ -48,3 +48,13 @@
 - 重大不具合の原因・修正内容・再現条件・解決根拠は省略しない。既存成果報告書は履歴として保持し、削除・全面書き直しを行わない。
 - 検証日時・対象ソース・結果・証拠を記録し、過去の検証と今回の再実行を区別する。未実施を成功へ置き換えない。
 依頼の範囲内で、ファイルの調査・編集、ビルド、テストは都度確認せず進めてください。git push、既存の未コミット変更の破棄、DBのデータ削除、本番へのデプロイは、実行前に対象と影響を説明し、私の返答を待ってください。1
+
+# Codex切替時と共通検証
+
+- 新しいセッションでは本書、`phase2-current-status.md`、担当範囲の正本を読み、`git --no-optional-locks status -sb` と直近の検証記録を確認する。環境の準備・障害時は `ci-setup.md` を参照する。
+- プロジェクト直下で直列実行する。Windowsでは `powershell.exe -NoProfile -File .\scripts\verify.ps1 Check`、Ubuntuでは `pwsh -NoProfile -File ./scripts/verify.ps1 Check`。末尾の `Check` を以下の目的に合わせて置き換える。
+  - `Check` はツール、キャッシュ、書込み、直近のAllの結果と入力一致を確認する。検証済み範囲はその回のログで判断する。
+  - `Focus -Tests CardSelectionTest,PlayerSummariesTest` は変更に関係するクラスを指定する例。個別の確認には `Maven`、`Phase1`、`Node` も使える。
+  - `All` はクリーンビルド、OS別のMaven回帰と配布・Playwright、CIレポート検査、Phase1単独、Nodeを順に実行する。工程終了時の既定とし、担当工程固有の検証も行う。`Distribution` はAllと同じ入力・JAR・コンパイル結果で配布試験だけを再試行する場合に使う。
+- 既存の `build/tools`、`build/ci-m2`、`build/ci-browsers` を優先してオフラインで実行する。DB・home・一時領域は既存テストの専用領域を使い、実利用homeを参照する `run-web-dev.ps1` は検証に使わない。
+- 実行記録は `build/phase2-verification/runs/<日時>-<種別>/` の `status.txt`、要約と各ログから確認する。切替前にコマンドの終了と専用子プロセス・DB接続・ロックの解放を確認する。中断時は実行元とログを調べ、ロックファイルの強制削除や他セッションのプロセス終了を行わない。

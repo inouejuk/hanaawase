@@ -27,10 +27,14 @@ $startup.Arguments = ($javaArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '
 $startup.UseShellExecute = $false
 $startup.RedirectStandardOutput = $true
 $startup.RedirectStandardError = $true
-$child = [System.Diagnostics.Process]::Start($startup)
-$out = [System.IO.FileStream]::new($logPath, 'Create', 'Write', 'ReadWrite', 1)
-$err = [System.IO.FileStream]::new($logPath + '.stderr', 'Create', 'Write', 'ReadWrite', 1)
+# Some launchers ignore Ctrl+C. Clear that inheritable flag in this private
+# console before starting Java, then protect only the controller below.
+if (-not [VerificationConsole]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)) { throw 'Could not enable Ctrl+C for the test JVM.' }
+$child = $out = $err = $null
 try {
+    $out = [System.IO.FileStream]::new($logPath, 'Create', 'Write', 'ReadWrite', 1)
+    $err = [System.IO.FileStream]::new($logPath + '.stderr', 'Create', 'Write', 'ReadWrite', 1)
+    $child = [System.Diagnostics.Process]::Start($startup)
     $copyOut = $child.StandardOutput.BaseStream.CopyToAsync($out)
     $copyErr = $child.StandardError.BaseStream.CopyToAsync($err)
     if (-not [VerificationConsole]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)) { throw 'Could not protect the test controller from Ctrl+C.' }
@@ -41,8 +45,8 @@ try {
     [void]$copyErr.GetAwaiter().GetResult()
     exit $child.ExitCode
 } finally {
-    if (-not $child.HasExited) { $child.Kill(); $child.WaitForExit() }
-    $out.Dispose()
-    $err.Dispose()
-    $child.Dispose()
+    if ($child -and -not $child.HasExited) { $child.Kill(); $child.WaitForExit() }
+    if ($out) { $out.Dispose() }
+    if ($err) { $err.Dispose() }
+    if ($child) { $child.Dispose() }
 }

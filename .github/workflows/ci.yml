@@ -22,12 +22,6 @@ jobs:
         shell: pwsh
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/build/ci-browsers
-      UBUNTU_TEST_SUITES: >-
-        Phase1RegressionTest,Phase1ConnectionTest,Phase1CandidateExchangeTest,OperationSessionHttpTest,
-        InputTokenHttpTest,WebFoundationTest,WebConfigTest,RoundDraftServiceTest,UpdateCoordinatorTest,
-        PlayerSummariesTest,CardSelectionTest,DatabaseUpdateTest,DatabaseUpdateMvcTest,ValidatedDatabaseUpdateTest,LifecycleUpdateTest,
-        DatabasePreparationTest,DatabaseVerifierTest,ExistingDatabaseConnectionsTest,ProcessLocksTest,
-        RecoveryHistoryTest,ConnectionCleanupRegressionTest,DatabaseStartupDecisionTest,WebLifecycleProcessTest
 
     steps:
       - name: Check out source
@@ -100,7 +94,8 @@ jobs:
             .\mvnw.cmd -B -ntp -Pdistribution "-Dhanaawase.previousJar=$previous" clean verify 2>&1 | Tee-Object -FilePath $log
           } else {
             # Native atomic publication and registry writes require Windows / NTFS.
-            $suites = $env:UBUNTU_TEST_SUITES -replace '\s', ''
+            $suites = (Get-Content -LiteralPath scripts/ubuntu-suites.txt) -join ','
+            if (!$suites) { throw 'Missing Ubuntu regression suites' }
             bash ./mvnw -B -ntp -Pdistribution "-Dtest=$suites" '-Dit.test=DistributionResourcesIT,DistributionProcessIT,DistributionBrowserIT' clean verify 2>&1 | Tee-Object -FilePath $log
           }
           if ($LASTEXITCODE) {

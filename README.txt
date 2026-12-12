@@ -24,9 +24,12 @@
   Node検証にはNode.js 22.13以降が必要です。確認済みの実版・OS/FSの対応範囲は最新状態を参照してください。
   コマンドはプロジェクトルートで実行します。MavenとPhase1検証を同時実行せず、cleanの前に起動中のアプリをCtrl+Cで終了してください。
 
-  Windows PowerShellでは次のコマンドで回帰検証とJAR作成を行います。
-    .\mvnw.cmd -B -ntp '-Dmaven.repo.local=build/ci-m2' clean verify
-  Ubuntuでは bash ./mvnw -B -ntp clean verify を使います。
+  既存キャッシュを使う共通検証（オフライン）
+    Windows  powershell.exe -NoProfile -File .\scripts\verify.ps1 Check
+    Ubuntu   pwsh -NoProfile -File ./scripts/verify.ps1 Check
+  末尾を All にすると、OS別の回帰・配布JAR・ブラウザ・Phase1単独・Nodeを順に検証します。
+  変更中の個別検証は Focus -Tests CardSelectionTest 等を使います。準備と全モードはci-setup.mdを参照してください。
+  実行ログと検証対象のハッシュはbuild/phase2-verification/runs/の実行別フォルダに残ります。
   Wrapper本体と依存関係の初回取得にはネットワークが必要です。取得済みなら -o を指定できます。
   配布検証用の -Pdistribution、固定Chromiumの準備、CIの実行内容はci-setup.mdを参照してください。
   Maven本体・依存キャッシュ・Node実行ファイル・build/とtarget/はGit管理対象外です。

@@ -1,4 +1,4 @@
-param([switch]$Verify)
+param([switch]$Verify, [switch]$Offline)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
@@ -6,7 +6,7 @@ $projectRoot = $PSScriptRoot
 $javaOptions = @(Get-HanaDevelopmentJavaOptions -Purpose phase1 -IsolatedUserHome:$Verify)
 $compilerJavaOptions = @($javaOptions | ForEach-Object { '-J' + $_ })
 . (Join-Path $projectRoot 'dependencies.ps1')
-$dependencyPath = (Get-HanaDependencies) -join [System.IO.Path]::PathSeparator
+$dependencyPath = (Get-HanaDependencies -Offline:$Offline) -join [System.IO.Path]::PathSeparator
 $mainOutput = Join-Path $projectRoot 'build/classes'
 $testOutput = Join-Path $projectRoot 'build/test-classes'
 New-Item -ItemType Directory -Force -Path $mainOutput | Out-Null

@@ -1,14 +1,17 @@
 # Phase2 最新状態
 
-2026-12-13（日本時間）。基準は `main` の `812d6fd`。STEP07-Aの変更はローカル作業ツリーにある。仕様・受け入れ条件は要件定義、画面設計、システム設計14.4～14.5、テストケースを参照する。
+2026-12-13（日本時間）。基準はSTEP07-Aの `main`、`931f1ed`。仕様・受け入れ条件は要件定義、画面設計、システム設計14.4～14.5、テストケースを参照する。
 
 ## 到達点
 
 - STEP01～04の設計、STEP05-1～05-6の基盤、[STEP06の人物管理・試合開始](phase2-step06-results.md) を完了。
-- **STEP07-A完了。次は07-B（未着手）。** S01から第1回戦NEWを引き継ぎ、S02のA、S03のBの入力・検証、Cの算出まで接続。WindowsのMaven通常668件、配布9件（ブラウザ再検証を含む）、Phase1単独8,004件、Node 2スクリプトが成功した。リモートCI未実行。[07-A成果・検証と出力権限の調査記録](phase2-step07-a-results.md)
+- **STEP07-A完了。次は07-B（未着手）。** S01から第1回戦NEWを引き継ぎ、S02のA、S03のBの入力・検証、Cの算出まで接続。[07-A成果・検証と出力権限の調査記録](phase2-step07-a-results.md)
+- 2026-12-13の共通検証 `All` はWindowsの通常サンドボックス内でMaven回帰668件・配布9件、Phase1単独8,004件、Node 2本が成功した。配布のCtrl+C終了を確認済み。検証環境の差分に対するUbuntu・リモートCIは未確認。[共通検証と証拠](ci-setup.md)
 - 07-BでC・全体確認と訂正、07-Cで共通制御との統合検証とSTEP08への接続を担当する。計算・保存は08、履歴・成績・正式な修正／再開・代打は09、最終配布・実戦受け入れは10。
 
 ## 次工程が使う状態と契約
+
+- Codex切替時は [AGENTS.md](AGENTS.md) の共通検証手順を参照し、Windowsでは `powershell.exe -NoProfile -File .\scripts\verify.ps1 Check` で直近のAllと入力の一致を確認する。開発・検証環境の変更と実行記録は [ci-setup.md](ci-setup.md) に集約した。
 
 - Windows / JDK21・既定Windows provider・ローカルNTFSで正式READY。S00からS01へ進む。閲覧は正式ReadinessGuard、更新は固定ValidatedDatabase・単一所有・CSRF・既存操作トークン契約・UpdateCoordinatorを使用する。CLI更新は従来の共通DBロックを使用する。
 - S01の表示切替は一覧のみ取得。試合開始で担当確認済みのNEW（試合ID・第1回戦・予定数・枠順の3人・段階NEW・作成TXのbaseSnapshot）を生成。入力は `GET /drafts/{id}/a` から開始し、`POST /drafts/{id}/selection` でメモリ内だけを更新する。担当者確認が必要なdraftは正当な3人の確認まで入力不可。
