@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head(${heading})}"></head><body>
+<header th:replace="~{fragments/common :: header}"></header><main>
+  <h1 th:text="${heading}"></h1><p th:if="${player != null}" th:text="|${player.name}（登録番号 ${player.playerId}）|"></p>
+  <p>この画面は準備中です。</p><a th:href="@{/}">プレイヤー一覧へ戻る</a>
+</main><footer th:replace="~{fragments/common :: footer}"></footer></body></html>

@@ -68,6 +68,12 @@ public final class OperationTokens {
         return issued;
     }
 
+    Issued pendingInquiry(UUID inquiryId) {
+        control.checkLocked();
+        return pending.values().stream().map(Pending::issued).filter(token -> token.inquiryId().equals(inquiryId))
+                .findFirst().orElseThrow(() -> new UpdateRejectedException(INVALID_TOKEN));
+    }
+
     Validated validate(FormStore.Entry form, Action action, Target target, Version expected, String value) {
         control.checkLocked();
         Pending found = pending.get(new Key(form.id(), action, target));

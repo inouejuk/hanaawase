@@ -23,3 +23,11 @@ dd { margin-left: 0; margin-bottom: .7rem; overflow-wrap: anywhere; }
 a:focus-visible { outline: 3px solid #b35c0a; outline-offset: 4px; }
 footer { border-top: 1px solid #c4c8bd; padding-top: 1.2rem; color: #4f5b53; }
 @media (max-width: 48rem) { main, footer { width: calc(100% - 2rem); } .notice { padding: 1rem; } }
+
+.player-row { padding: .8rem 0 1rem; border-bottom: 1px solid #b5b9aa; }
+.player-row h3, .player-row p { margin: .35rem 0; }
+.player-row small { font-weight: normal; }
+button, select, input[name="name"] { min-height: 44px; max-width: 100%; font: inherit; }
+button { padding: .2rem .75rem; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #95510e; outline-offset: 2px; }
+[role="alert"] { color: #832b24; }

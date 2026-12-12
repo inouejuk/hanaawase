@@ -41,6 +41,12 @@ public class OperationStatusController {
             case RECORD_UNKNOWN -> "未実行や失敗を意味しません。旧要求を再送せず、現在の保存済みデータを確認し、必要に応じてサーバーを再起動してください。";
         };
         var view = new ModelAndView("operation-status");
+        if (session != null && status.result() != null && status.action() == jp.hanaawase.web.application.InputModels.Action.START_GAME
+                && !status.recoveryRequired()) {
+            var fresh = service.view(UpdateCoordinator.caller(session)).inputs().fresh();
+            if (fresh != null && Long.toString(fresh.data().gameId()).equals(status.result().id()))
+                view.addObject("resultDraft", fresh.id());
+        }
         view.addObject("operation", status);
         view.addObject("statusLabel", label);
         view.addObject("guidance", guidance);

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('操作の確認')}"></head><body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main><h1 th:switch="${action}"><span th:case="'REGISTER_PLAYER'">プレイヤーの登録</span><span th:case="'RENAME_PLAYER'">名前の修正</span><span th:case="'DEACTIVATE_PLAYER'">プレイヤーの削除</span><span th:case="*">試合開始の確認</span></h1>
+  <p th:if="${message}" role="alert" th:text="${message}"></p>
+  <p th:if="${previousInquiry != null}"><a th:href="@{/operations/{id}/status(id=${previousInquiry})}">直前の処理結果を確認する</a></p>
+  <p th:if="${person != null}" th:text="|${person.player.name}（登録番号 ${person.player.playerId}）|"></p>
+  <p th:if="${message != null and person != null and !person.games.empty}"><a th:href="@{/players/{id}/stats(id=${person.player.playerId})}">個人成績・履歴（準備中）</a></p>
+  <p th:if="${action == 'DEACTIVATE_PLAYER'}">削除すると新しい試合に参加できません。過去の成績は残ります。</p>
+  <p>予定 <span th:text="${input.totalRounds}"></span> 回戦</p>
+  <ol type="A"><li th:each="personName : ${names}" th:text="${personName}"></li></ol>
+  <form data-operation method="post" th:action="${path}">
+    <input type="hidden" name="inquiryId" th:value="${issued.inquiryId()}">
+    <input type="hidden" name="formId" th:value="${issued.form().id}"><input type="hidden" name="operationToken" th:value="${issued.value()}">
+    <input type="hidden" name="setupId" th:value="${setupId}"><input type="hidden" name="revision" th:value="${issued.form().version.revision}">
+    <input type="hidden" name="generation" th:value="${issued.form().version.generation}"><input type="hidden" name="bootId" th:value="${issued.form().version.bootId}">
+    <input type="hidden" name="includeInactive" th:value="${includeInactive}">
+    <input type="hidden" name="totalRounds" th:value="${input.totalRounds}"><input th:each="id : ${input.selectedPlayerIds}" type="hidden" name="selected" th:value="${id}">
+    <label th:if="${action == 'RENAME_PLAYER' or action == 'REGISTER_PLAYER'}">名前 <input name="name" th:value="${name}" required autofocus></label>
+    <div th:if="${fresh != null and action == 'START_GAME'}">
+      <input type="hidden" name="previousId" th:value="${fresh.id}"><input type="hidden" name="previousRevision" th:value="${fresh.revision}">
+      <label><input type="checkbox" required name="approved" value="true">新しい試合の作成後に、試合<span th:text="${fresh.data.gameId}"></span>の未保存入力を置き換える</label>
+    </div>
+    <button th:switch="${action}"><span th:case="'REGISTER_PLAYER'">登録する</span><span th:case="'RENAME_PLAYER'">改名する</span><span th:case="'DEACTIVATE_PLAYER'">削除する</span><span th:case="*">試合を開始する</span></button>
+    <p id="progress" role="status" hidden th:text="${action == 'START_GAME' ? '試合を作成中です。' : '人物情報を更新中です。'}"></p>
+    <a th:href="@{/(includeInactive=${includeInactive})}">取り消して戻る</a>
+  </form>
+  <p><a th:href="@{/operations/{id}/status(id=${issued.inquiryId()})}">操作状況を確認する</a></p>
+</main><footer th:replace="~{fragments/common :: footer}"></footer><script defer th:src="@{/setup.js}"></script></body></html>

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('プレイヤー一覧・試合開始')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main id="main">
+  <h1>プレイヤー一覧・試合開始</h1>
+  <p>このPCに保存した記録</p>
+  <section aria-label="操作セッション">
+    <p th:switch="${op.ownership.name()}">
+      <span th:case="'OWNER'">このブラウザが操作中です。</span>
+      <span th:case="'OTHER'">他の操作セッションが使用中です。読取り専用です。</span>
+      <span th:case="'EXPIRED'">操作セッションの有効期限が切れました。未保存の入力は失われました。保存済みの試合から再開してください。</span>
+      <span th:case="*">読取り専用です。</span>
+    </p>
+    <p th:if="${op.recoveryRequired}" role="alert">更新停止中です。操作状況を確認し、アプリ本体を終了・再起動してください。</p>
+    <p th:if="${op.inProgress}">更新処理中です。</p>
+    <p th:if="${edit != null}">修正を完了または取り消してください。</p>
+    <form th:if="${!op.recoveryRequired and !op.inProgress and (op.ownership.name() == 'NONE' or op.ownership.name() == 'EXPIRED')}" method="post" th:action="@{/session/start}">
+      <button>操作を開始する</button>
+    </form>
+    <form th:if="${writable and setup != null}" method="post" th:action="@{/session/end}">
+      <input type="hidden" name="bootId" th:value="${op.bootId}"><input type="hidden" name="generation" th:value="${op.generation}">
+      <input type="hidden" name="id" th:value="${fresh == null ? setup.setupId : fresh.id}"><input type="hidden" name="revision" th:value="${fresh == null ? setup.revision : fresh.revision}">
+      <input th:if="${fresh != null}" type="hidden" name="gameId" th:value="${fresh.data.gameId}">
+      <label th:if="${fresh != null}"><input type="checkbox" name="approved" value="true" required>試合<span th:text="${fresh.data.gameId}"></span>の未保存入力を破棄して終了する</label>
+      <button>操作セッションを終了する</button>
+    </form>
+  </section>
+  <section>
+    <h2>プレイヤー</h2>
+    <label><input type="checkbox" id="includeInactive" th:checked="${includeInactive}">無効化済みプレイヤーも表示する</label>
+    <p id="list-message" role="status"></p>
+    <button th:if="${writable}" form="setup" name="command" value="register">プレイヤーを登録</button>
+    <div id="players" th:fragment="players">
+      <p th:if="${players.empty}">プレイヤーがいません。3人登録してください。</p>
+      <article class="player-row" th:each="row : ${players}" th:attr="data-id=${row.player.playerId},data-name=${row.player.name},data-active=${row.player.active}">
+        <h3><span th:text="${row.player.name}"></span> <small th:text="|登録番号 ${row.player.playerId}|"></small></h3>
+        <p><span th:text="${row.player.active ? '有効' : '無効化済み'}"></span> · 通算平均 <strong th:text="${row.average()}"></strong> · 担当確定 <span th:text="${row.count}"></span> 回戦</p>
+        <p th:if="${!row.games.empty}">進行中の試合に参加しています（試合番号 <span th:text="${#strings.listJoin(row.games, '・')}"></span>）。進行中のため名前修正・削除はできません。</p>
+        <button th:if="${row.player.active}" type="button" class="select-player" th:disabled="${!writable}">参加者に選ぶ</button>
+        <button th:if="${row.player.active}" form="setup" name="command" th:value="|rename/${row.player.playerId}|" th:disabled="${!writable or !row.games.empty}">名前を修正</button>
+        <button th:if="${row.player.active}" form="setup" name="command" th:value="|deactivate/${row.player.playerId}|" th:disabled="${!writable or !row.games.empty}">削除</button>
+        <a th:href="@{/players/{id}/stats(id=${row.player.playerId})}">個人成績・履歴（準備中）</a>
+      </article>
+    </div>
+  </section>
+  <section th:if="${writable and setup != null}">
+    <h2>今回の参加者 <span id="selected-count" th:text="|${setup.input.selectedPlayerIds.size()}／3人|"></span></h2>
+    <form id="setup" th:action="@{/session/setup}" method="post">
+      <input type="hidden" name="setupId" th:value="${setup.setupId}"><input type="hidden" name="revision" th:value="${setup.revision}">
+      <input type="hidden" name="generation" th:value="${op.generation}"><input type="hidden" name="bootId" th:value="${op.bootId}">
+      <input type="hidden" name="includeInactive" th:value="${includeInactive}">
+      <div id="seats" aria-live="polite"><input th:each="id : ${setup.input.selectedPlayerIds}" type="hidden" name="selected" th:value="${id}"></div>
+      <label>予定回戦数 <select name="totalRounds"><option th:each="n : ${ {3,6,9,12} }" th:value="${n}" th:text="${n}" th:selected="${n == setup.input.totalRounds}"></option></select></label>
+      <button id="start-game" name="command" value="start" disabled>この3人で試合を始める</button>
+    </form>
+  </section>
+  <p th:if="${fresh != null}"><a th:href="@{/drafts/{id}/a(id=${fresh.id})}">第1回戦の入力状態に戻る</a></p>
+  <p><a th:href="@{/games}">保存した試合を再開（準備中）</a></p>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+<script defer th:src="@{/setup.js}"></script>
+</body></html>

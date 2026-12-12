@@ -9,6 +9,11 @@ import org.springframework.web.servlet.ModelAndView;
 /** Never copy exception messages, SQL, parameters or stack traces to a response or log. */
 @ControllerAdvice
 public class WebControllerAdvice {
+    @ExceptionHandler(jp.hanaawase.web.application.UpdateRejectedException.class)
+    public ModelAndView rejected(jp.hanaawase.web.application.UpdateRejectedException failure) {
+        return WebExceptionHandler.errorView(409).addObject("errorMessage", failure.getReason());
+    }
+
     @ExceptionHandler(Exception.class)
     public ModelAndView failure(Exception failure) {
         int status = failure instanceof ErrorResponse error ? error.getStatusCode().value()

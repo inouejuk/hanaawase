@@ -22,7 +22,8 @@
   </section>
   <section aria-labelledby="availability-heading">
     <h2 id="availability-heading">現在の利用範囲</h2>
-    <p>プレイヤー管理、試合開始、取り札入力、得点計算・保存、履歴表示は、Web画面ではまだ利用できません。</p>
+    <a th:if="${startup.ready}" class="button" th:href="@{/}">プレイヤー一覧・試合開始へ</a>
+    <p>取り札入力・得点保存・試合履歴は準備中です。</p>
     <p>同じ保存データをコンソール版で更新するときは、このWebアプリ本体を終了してください。</p>
   </section>
 </main>

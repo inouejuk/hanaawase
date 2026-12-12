@@ -112,6 +112,20 @@ public final class RoundDraftService {
         });
     }
 
+    /** Retain the ordered setup and bind the confirmation token before publishing the new revision. */
+    public OperationTokens.Issued prepareSetupCommand(Caller caller, FormStore.Form setup,
+            GameSetupInput input, Action action, Target target) {
+        return submit(caller, setup, Action.UPDATE_INPUT, null, new byte[0], command -> {
+            var update = command.update();
+            forms.retainSetup(update, setup.id(), input);
+            var form = target.subject() == Subject.PLAYER
+                    ? forms.playerConfirmation(update, action, target) : forms.setup(update);
+            var entry = forms.resolve(form.id());
+            forms.checkAction(entry, action, target);
+            return new Completion<>(CompletionKind.SUCCESS, tokens.issue(update, entry, action));
+        }).value();
+    }
+
     public FormStore.Form prepareForm(Caller caller, UUID id) {
         return control.prepare(caller, context -> forms.refresh(context, id));
     }
@@ -158,6 +172,11 @@ public final class RoundDraftService {
             OperationTokens.Receipt receipt = validated[0] == null ? null : tokens.consume(update, validated[0], canonical);
             return work.apply(new Command(update, receipt));
         });
+    }
+
+    public void cancelInquiry(Caller caller, UUID inquiryId) {
+        var issued = control.prepare(caller, context -> tokens.pendingInquiry(inquiryId));
+        cancelUnaccepted(caller, issued);
     }
 
     public void cancelUnaccepted(Caller caller, OperationTokens.Issued issued) {

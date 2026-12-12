@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org"><head th:replace="~{fragments/common :: head('第1回戦')}"></head>
+<body><header th:replace="~{fragments/common :: header}"></header><main>
+  <h1>第1回戦</h1><p>試合番号 <span th:text="${draft.data.gameId}"></span> · 全<span th:text="${draft.data.totalRounds}"></span>回戦 · 親 A</p>
+  <ol type="A"><li th:each="p : ${players}" th:text="|${p.name}（登録番号 ${p.playerId}）|"></li></ol>
+  <p>担当者が決まりました。取り札入力は準備中です。</p><a th:href="@{/}">プレイヤー一覧へ戻る</a>
+</main><footer th:replace="~{fragments/common :: footer}"></footer></body></html>

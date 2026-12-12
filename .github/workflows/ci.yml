@@ -25,7 +25,7 @@ jobs:
       UBUNTU_TEST_SUITES: >-
         Phase1RegressionTest,Phase1ConnectionTest,Phase1CandidateExchangeTest,OperationSessionHttpTest,
         InputTokenHttpTest,WebFoundationTest,WebConfigTest,RoundDraftServiceTest,UpdateCoordinatorTest,
-        DatabaseUpdateTest,DatabaseUpdateMvcTest,ValidatedDatabaseUpdateTest,LifecycleUpdateTest,
+        PlayerSummariesTest,DatabaseUpdateTest,DatabaseUpdateMvcTest,ValidatedDatabaseUpdateTest,LifecycleUpdateTest,
         DatabasePreparationTest,DatabaseVerifierTest,ExistingDatabaseConnectionsTest,ProcessLocksTest,
         RecoveryHistoryTest,ConnectionCleanupRegressionTest,DatabaseStartupDecisionTest,WebLifecycleProcessTest
 

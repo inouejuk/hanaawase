@@ -37,7 +37,7 @@ public record StartupView(String state, String label, String title, String messa
             message = "このPCの保存データと利用管理情報の確認が完了しました。";
             guidance = guard.recoveryRequired()
                     ? "直前の更新結果を確定できないため、更新を停止しています。再送せず操作状況を確認し、アプリ本体の終了・再起動後に保存済みの内容を確認してください。"
-                    : "Webのプレイヤー管理・試合操作の画面は、まだ利用できません。";
+                    : "プレイヤー一覧から参加者を選んで試合を始められます。";
         } else if (phase == DatabaseUsagePreparation.State.STARTING) {
             title = "起動準備中です"; message = "保存先と利用履歴、安全な利用条件を確認しています。";
             guidance = "処理が終わるまで試合操作はできません。状態の確認で起動処理を繰り返すことはありません。";

@@ -39,32 +39,65 @@ public final class GameService {
     }
 
     public Player registerPlayer(String name) throws SQLException, IOException {
+        return database.transaction(true, c -> registerPlayer(c, name));
+    }
+
+    public static Player registerPlayer(Connection c, String name) throws SQLException {
         String normalized = validName(name);
-        return database.transaction(true, c -> player(c, insert(c, "INSERT INTO players(player_name) VALUES(?)", normalized)));
+        return player(c, insert(c, "INSERT INTO players(player_name) VALUES(?)", normalized));
     }
 
     public Player renamePlayer(long playerId, String name) throws SQLException, IOException {
+        return database.transaction(true, c -> renamePlayer(c, playerId, name));
+    }
+
+    public static Player renamePlayer(Connection c, long playerId, String name) throws SQLException {
         String normalized = validName(name);
-        return database.transaction(true, c -> {
-            player(c, playerId);
-            requirePlayerChangeAllowed(c, playerId, "進行中の試合に参加しているため、このプレイヤーの名前を変更できません。");
-            update(c, "UPDATE players SET player_name=? WHERE player_id=?", normalized, playerId);
-            return player(c, playerId);
-        });
+        player(c, playerId);
+        requirePlayerChangeAllowed(c, playerId, "進行中の試合に参加しているため、このプレイヤーの名前を変更できません。");
+        update(c, "UPDATE players SET player_name=? WHERE player_id=?", normalized, playerId);
+        return player(c, playerId);
     }
 
     public Player deactivatePlayer(long playerId) throws SQLException, IOException {
-        return database.transaction(true, c -> {
-            player(c, playerId);
-            requirePlayerChangeAllowed(c, playerId, "進行中の試合に参加しているため、このプレイヤーを削除できません。");
-            update(c, "UPDATE players SET is_active=0 WHERE player_id=?", playerId);
-            return player(c, playerId);
-        });
+        return database.transaction(true, c -> deactivatePlayer(c, playerId));
+    }
+
+    public static Player deactivatePlayer(Connection c, long playerId) throws SQLException {
+        player(c, playerId);
+        requirePlayerChangeAllowed(c, playerId, "進行中の試合に参加しているため、このプレイヤーを削除できません。");
+        update(c, "UPDATE players SET is_active=0 WHERE player_id=?", playerId);
+        return player(c, playerId);
     }
 
     public List<Player> players(boolean activeOnly) throws SQLException, IOException {
         return database.transaction(false, c -> query(c, "SELECT * FROM players "
                 + (activeOnly ? "WHERE is_active=1 " : "") + "ORDER BY player_id", GameService::playerRow));
+    }
+
+    public record PlayerSummary(Player player, long count, long score, List<Long> games) {
+        public String average() {
+            return count == 0 ? "未算出" : java.math.BigDecimal.valueOf(score)
+                    .divide(java.math.BigDecimal.valueOf(count), 1, java.math.RoundingMode.HALF_UP)
+                    .toPlainString() + "点／回戦";
+        }
+    }
+
+    /** Both queries run within the caller's single read transaction. */
+    public static List<PlayerSummary> playerSummaries(Connection c, boolean activeOnly) throws SQLException {
+        var memberships = new HashMap<Long, List<Long>>();
+        try (var statement = c.createStatement(); var rows = statement.executeQuery("""
+                SELECT gp.player_id, gp.game_id FROM game_players gp JOIN games g USING(game_id)
+                WHERE g.status='IN_PROGRESS' ORDER BY gp.player_id, gp.game_id
+                """)) {
+            while (rows.next()) memberships.computeIfAbsent(rows.getLong(1), key -> new ArrayList<>()).add(rows.getLong(2));
+        }
+        return query(c, """
+                SELECT p.*, count(r.round_no) AS rounds, coalesce(sum(r.round_score),0) AS score
+                FROM players p LEFT JOIN round_results r USING(player_id)
+                WHERE (?=0 OR p.is_active=1) GROUP BY p.player_id ORDER BY p.player_id
+                """, r -> new PlayerSummary(playerRow(r), r.getLong("rounds"), r.getLong("score"),
+                        List.copyOf(memberships.getOrDefault(r.getLong("player_id"), List.of()))), activeOnly ? 1 : 0);
     }
 
     /** Current memberships, including substitutes who have never appeared in a saved round. */
@@ -109,20 +142,23 @@ public final class GameService {
     public Game startGame(List<Long> playerIds) throws SQLException, IOException { return startGame(12, playerIds); }
 
     public Game startGame(int totalRounds, List<Long> playerIds) throws SQLException, IOException {
+        return database.transaction(true, c -> startGame(c, totalRounds, playerIds, () -> { }));
+    }
+
+    public static Game startGame(Connection c, int totalRounds, List<Long> playerIds, Runnable beforeInsert) throws SQLException {
         List<Long> ids = List.copyOf(playerIds);
         if (!List.of(3, 6, 9, 12).contains(totalRounds) || ids.size() != 3 || new HashSet<>(ids).size() != 3) {
             throw new IllegalArgumentException("Choose 3 distinct registered players and 3/6/9/12 rounds");
         }
-        return database.transaction(true, c -> {
-            var selected = new ArrayList<Player>();
-            for (long id : ids) selected.add(activePlayer(c, id));
-            long gameId = insert(c, "INSERT INTO games(total_rounds) VALUES(?)", totalRounds);
-            for (int seat = 1; seat <= 3; seat++) {
-                Player p = selected.get(seat - 1);
-                update(c, "INSERT INTO game_players VALUES(?,?,?,?)", gameId, p.playerId(), seat, p.name());
-            }
-            return game(c, gameId);
-        });
+        var selected = new ArrayList<Player>();
+        for (long id : ids) selected.add(activePlayer(c, id));
+        beforeInsert.run();
+        long gameId = insert(c, "INSERT INTO games(total_rounds) VALUES(?)", totalRounds);
+        for (int seat = 1; seat <= 3; seat++) {
+            Player p = selected.get(seat - 1);
+            update(c, "INSERT INTO game_players VALUES(?,?,?,?)", gameId, p.playerId(), seat, p.name());
+        }
+        return game(c, gameId);
     }
 
     public Game registerSubstitute(long gameId, int seatNo, long playerId) throws SQLException, IOException {
@@ -334,7 +370,7 @@ public final class GameService {
         return new RoundContext(game.gameId(), game.totalRounds(), seats);
     }
 
-    private static Player activePlayer(Connection c, long id) throws SQLException {
+    public static Player activePlayer(Connection c, long id) throws SQLException {
         Player player = player(c, id);
         if (!player.active()) throw new IllegalArgumentException("Player is inactive: " + id);
         return player;
@@ -345,7 +381,7 @@ public final class GameService {
     private static Player playerRow(ResultSet row) throws SQLException {
         return new Player(row.getLong("player_id"), row.getString("player_name"), row.getInt("is_active") == 1, row.getString("created_at"));
     }
-    private static String validName(String name) {
+    public static String validName(String name) {
         String normalized = Objects.requireNonNull(name, "name").strip();
         int length = normalized.codePointCount(0, normalized.length());
         if (length < 1 || length > 255 || normalized.indexOf('\0') >= 0) throw new IllegalArgumentException("Name must be 1 to 255 characters");

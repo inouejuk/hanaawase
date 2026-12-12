@@ -54,6 +54,28 @@ public final class FormStore {
         return form(context, entry);
     }
 
+    Form playerConfirmation(Preparation context, Action action, Target target) {
+        context.checkCoordinator(control);
+        if (setup == null) throw new UpdateRejectedException(STALE);
+        var key = new Key(action, target);
+        var entry = new Entry(UUID.randomUUID(), Kind.CONFIRMATION, target, setup.revision(), Set.of(action));
+        var previous = confirmations.put(key, entry);
+        if (previous != null) displayed.remove(previous.id());
+        return form(context, entry);
+    }
+
+    void checkSetup(UUID id, GameSetupInput expected) {
+        control.checkLocked();
+        if (setup == null || !setup.id().equals(id) || !setupInput.equals(expected)) throw new UpdateRejectedException(STALE);
+    }
+
+    void finishSetup(AcceptedUpdate update) {
+        update.checkCommitted();
+        update.checkTarget(setup.revision());
+        setup = null;
+        setupInput = null;
+    }
+
     Form refresh(Preparation context, UUID id) {
         context.checkCoordinator(control);
         return form(context, resolve(id));
@@ -87,6 +109,11 @@ public final class FormStore {
         if (entry != setup) throw new UpdateRejectedException(STALE);
         update.checkTarget(entry.revision());
         setupInput = Objects.requireNonNull(input);
+        confirmations.values().removeIf(confirmation -> {
+            if (confirmation.revision() != setup.revision()) return false;
+            displayed.remove(confirmation.id());
+            return true;
+        });
     }
 
     public void cancelConfirmation(AcceptedUpdate update, UUID id) {

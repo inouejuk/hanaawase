@@ -64,7 +64,15 @@ public class SecurityConfig {
             } else {
                 // Check the same formal gate used by business reads and Java preparation callbacks.
                 if (!readiness.isReady()) { response.sendError(503); return; }
-                response.sendError(503);
+                String path = request.getRequestURI();
+                if (request.getMethod().equals("POST") && (path.equals("/session/start") || path.equals("/session/end")
+                        || path.equals("/session/setup") || path.equals("/players") || path.equals("/games")
+                        || path.matches("/operations/[0-9a-f-]{36}/cancel-unaccepted")
+                        || path.matches("/players/[0-9]+/(rename|deactivate)"))) {
+                    chain.doFilter(request, response);
+                } else {
+                    response.sendError(503);
+                }
             }
         }
     }

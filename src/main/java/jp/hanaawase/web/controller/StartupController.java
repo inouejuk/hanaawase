@@ -18,7 +18,7 @@ public class StartupController {
         return "startup";
     }
 
-    @GetMapping({"/", "/players", "/players/**", "/games", "/games/**",
+    @GetMapping({"/players", "/players/**", "/games/**",
             "/drafts", "/drafts/**", "/session/**"})
     public String unavailable() {
         return "redirect:/startup";

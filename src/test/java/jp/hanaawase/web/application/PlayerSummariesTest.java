@@ -1,0 +1,71 @@
+package jp.hanaawase.web.application;
+
+import java.nio.file.Path;
+import java.util.List;
+import jp.hanaawase.persistence.GameService;
+import jp.hanaawase.persistence.SqliteDatabase;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class PlayerSummariesTest {
+    @TempDir Path work;
+
+    @Test void weightsEveryConfirmedAppearanceAndKeepsZeroOrEmptyRows() throws Exception {
+        var path = work.resolve("statistics.db");
+        var db = SqliteDatabase.initialize(path, Path.of("."));
+        var cli = new GameService(path);
+        for (String name : List.of("正", "負", "零", "未算出")) cli.registerPlayer(name);
+        for (int i = 0; i < 2; i++) cli.startGame(3, List.of(1L,2L,3L));
+        cli.deactivatePlayer(4);
+        // Synthetic aggregate fixture: four appearances across two games, including three identical zeros.
+        db.transaction(true, c -> {
+            try (var rounds = c.prepareStatement("INSERT INTO rounds VALUES(?,?)");
+                    var result = c.prepareStatement("INSERT INTO round_results VALUES(?,?,?,?,0,0,?)")) {
+                for (int n = 0; n < 4; n++) {
+                    int game = n == 0 ? 1 : 2;
+                    int round = n == 0 ? 1 : n;
+                    rounds.setInt(1, game); rounds.setInt(2, round); rounds.executeUpdate();
+                    for (int seat = 1; seat <= 3; seat++) {
+                        result.setInt(1, game); result.setInt(2, round);
+                        result.setInt(3, seat); result.setInt(4, seat);
+                        result.setInt(5, n == 0 ? List.of(5,-5,0).get(seat - 1) : 0);
+                        result.executeUpdate();
+                    }
+                }
+            }
+            return null;
+        });
+        var rows = db.transaction(false, c -> GameService.playerSummaries(c, false));
+        assertThat(rows).extracting(GameService.PlayerSummary::average)
+                .containsExactly("1.3点／回戦","-1.3点／回戦","0.0点／回戦","未算出");
+        assertThat(rows).extracting(GameService.PlayerSummary::count).containsExactly(4L,4L,4L,0L);
+        assertThat(rows.getFirst().games()).containsExactly(1L,2L);
+        assertThat(rows.getLast().player().active()).isFalse();
+        var small = new GameService.PlayerSummary(rows.getFirst().player(),100,-1,List.of());
+        assertThat(small.average()).isEqualTo("0.0点／回戦");
+    }
+
+    @Test void savedScoresAndHistoricNamesSurviveRenameAndDeactivation() throws Exception {
+        Path path = work.resolve("history.db");
+        var db = SqliteDatabase.initialize(path, Path.of("."));
+        var cli = new GameService(path);
+        for (String name : List.of("一", "二", "三")) cli.registerPlayer(name);
+        cli.startGame(3, List.of(1L,2L,3L));
+        var fixture = jp.hanaawase.io.RoundJsonReader.read(Path.of("examples/round-1.json"));
+        for (int n = 1; n <= 3; n++) cli.saveRound(
+                new jp.hanaawase.scoring.ScoreModels.RoundInput(1,n,fixture.capturedCards()), false);
+        var history = cli.summary(1, null);
+        var stats = cli.personalStats(1);
+        assertThat(history.game().status()).isEqualTo("COMPLETED");
+        db.transaction(true, c -> GameService.renamePlayer(c,1,"現在名"));
+        db.transaction(true, c -> GameService.deactivatePlayer(c,1));
+        var rows = db.transaction(false, c -> GameService.playerSummaries(c,false));
+        assertThat(rows.getFirst().player().name()).isEqualTo("現在名");
+        assertThat(rows.getFirst().player().active()).isFalse();
+        assertThat(rows.getFirst().score()).isEqualTo(stats.totalScore());
+        assertThat(rows.getFirst().count()).isEqualTo(stats.confirmedRoundCount());
+        assertThat(cli.summary(1,null)).isEqualTo(history);
+        assertThat(cli.personalStats(1).history()).isEqualTo(stats.history());
+    }
+}

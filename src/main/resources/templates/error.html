@@ -7,6 +7,8 @@
   <p class="eyebrow">エラー <span th:text="${errorStatus}">500</span></p>
   <h1>操作を完了できません</h1>
   <div class="notice error" role="alert"><p th:text="${errorMessage}">処理を完了できませんでした。</p></div>
+  <p th:if="${listRetry != null}"><a th:href="${listRetry}">一覧を再読込する</a></p>
+  <p th:if="${inquiryId != null}"><a th:href="@{/operations/{id}/status(id=${inquiryId})}">操作状況を確認する</a></p>
   <a class="button" th:href="@{/startup}">起動画面へ戻る</a>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>

@@ -81,7 +81,8 @@ class WebReadinessIntegrationTest {
             boot = web.service().view(owner).operation().bootId().toString();
             oldForm = web.service().prepareAction(owner, InputModels.Action.RENAME_PLAYER, InputModels.Target.player(1));
             web.service().issue(owner, oldForm, InputModels.Action.RENAME_PLAYER);
-            assertThat(web.post(browser, "/players", csrf).statusCode()).isEqualTo(503);
+            assertThat(web.post(browser, "/drafts/direct/save", csrf).statusCode()).isEqualTo(503);
+            assertThat(web.post(browser, "/players", csrf).statusCode()).isEqualTo(400);
             byte[] saved = Files.readAllBytes(registry());
             for (int i = 0; i < 3; i++) assertThat(web.get(browser, "/startup").statusCode()).isEqualTo(200);
             assertThat(Files.readAllBytes(registry())).isEqualTo(saved);
