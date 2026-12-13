@@ -111,4 +111,41 @@ class CardSelectionTest {
             assertThat(next(retained, true, List.of(2, 1)).input()).isEqualTo(old);
         }
     }
+
+    @Test void reviewRequiresThisRevisionAndACompletePartitionEvenForAConfirmedStage() {
+        var a = List.of(1, 2);
+        var b = List.of(5, 6);
+        var confirmed = new Input(PLAYERS, a, b, null, Stage.C_CONFIRMED, 9L, true);
+        assertThat(CardSelection.canOpen(confirmed, "confirm", 9)).isTrue();
+        assertThat(CardSelection.canOpen(confirmed, "confirm", 10)).isFalse();
+        for (var unconfirmed : List.of(
+                new Input(PLAYERS, a, b, null, Stage.B_VALID, 9L, true),
+                new Input(PLAYERS, a, b, null, Stage.C_CONFIRMED, null, true),
+                new Input(PLAYERS, a, b, null, Stage.C_CONFIRMED, 9L, false),
+                new Input(PLAYERS, a, b, List.of(), Stage.C_CONFIRMED, 9L, true),
+                new Input(PLAYERS, a, b, null, List.of(), Stage.C_CONFIRMED, 9L, true)))
+            assertThat(CardSelection.canOpen(unconfirmed, "confirm", 9)).isFalse();
+        for (var invalid : List.of(List.of(5), List.of(5,6,7), List.of(5,5), List.of(1,3), List.of(49,50))) {
+            var broken = new Input(PLAYERS, a, invalid, null, Stage.C_CONFIRMED, 9L, true);
+            assertThatThrownBy(() -> CardSelection.complement(master, broken)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test void approvalRevalidatesPendingAAndUsesTheLastBSelectionIncludingExplicitZero() {
+        var a = List.of(1, 2);
+        var b = List.of(5, 6);
+        for (var bad : List.of(List.of(1), List.of(1,1), List.of(49,50), List.of(2,1))) {
+            var invalid = new Input(PLAYERS, a, b, bad, Stage.C_CONFIRMED, 3L, true);
+            assertThatThrownBy(() -> CardSelection.correction(master, invalid))
+                    .isInstanceOfAny(IllegalArgumentException.class, UpdateRejectedException.class);
+        }
+        for (var edit : List.of(List.<Integer>of(), List.of(5,6,7))) {
+            var old = new Input(PLAYERS, a, b, List.of(9,10), edit, Stage.C_CONFIRMED, 3L, true);
+            var effect = CardSelection.correction(master, old);
+            assertThat(effect.updated().bCardIds()).isEqualTo(edit);
+            assertThat(effect.remaining()).hasSize(46 - edit.size()).contains(1,2).doesNotContain(9,10)
+                    .noneMatch(edit::contains);
+            assertThat(CardSelection.canOpen(effect.updated(), "c")).isFalse();
+        }
+    }
 }

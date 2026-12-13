@@ -8,10 +8,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.SqliteDatabase;
+import jp.hanaawase.scoring.Card;
 import jp.hanaawase.web.lifecycle.ApplicationLifecycle;
 import jp.hanaawase.web.lifecycle.ReadinessGuard;
 import org.junit.jupiter.api.*;
@@ -44,9 +49,14 @@ class CardInputServiceTest {
     private CardInputService input;
     private UUID id;
     private byte[] before;
+    private Runnable onSnapshot = () -> { };
+    private Runnable onAdmission = () -> { };
 
     @BeforeEach void setup() throws Exception {
-        rounds = new RoundDraftService(clock);
+        rounds = new RoundDraftService(clock, control -> new OperationStore(control) {
+            @Override void checkIntegrity() { super.checkIntegrity(); onAdmission.run(); }
+            @Override Snapshot snapshot() { onSnapshot.run(); return super.snapshot(); }
+        });
         path = root.resolve("test.db");
         SqliteDatabase.initialize(path, Path.of("."));
         var cli = new GameService(path);
@@ -88,6 +98,248 @@ class CardInputServiceTest {
 
     private CardInputService.Result move(String from, String to, String... ids) throws Exception {
         return input.select(owner, form(), from, to, List.of(ids));
+    }
+
+    private static String[] raw(List<Integer> ids) {
+        return ids.stream().map(String::valueOf).toArray(String[]::new);
+    }
+
+    private CardInputService.Board confirm() throws Exception {
+        var c = input.board(owner, id, "c");
+        var version = form();
+        assertThat(input.confirmC(owner, version, c.confirmToken()).destination()).isEqualTo("confirm");
+        var result = input.board(owner, id, "confirm");
+        assertThat(result.draft().data().input().confirmedRevision()).isEqualTo(result.draft().revision());
+        assertThat(result.hands()).extracting(CardInputService.Hand::seat).containsExactly("A", "B", "C");
+        assertThat(result.hands()).allSatisfy(hand -> {
+            assertThat(hand.months()).hasSize(12).allSatisfy(month -> {
+                assertThat(month.count()).isIn(0, 2, 4);
+                assertThat(month.cards()).hasSize(month.count()).allMatch(card -> card.month() == month.number());
+            });
+            assertThat(hand.months().stream().mapToInt(CardInputService.Month::count).sum()).isEqualTo(hand.total());
+        });
+        assertThat(result.hands().stream().flatMap(hand -> hand.months().stream())
+                .flatMap(month -> month.cards().stream()).map(Card::id))
+                .containsExactlyInAnyOrderElementsOf(IntStream.rangeClosed(1, 48).boxed().toList());
+        assertThatThrownBy(() -> input.confirmC(owner, version, c.confirmToken()))
+                .isInstanceOf(UpdateRejectedException.class);
+        return result;
+    }
+
+    private CardInputService.Impact dialog(List<Integer> nextA) throws Exception {
+        var version = move("a", "b", raw(nextA)).dialogVersion();
+        assertThat(version).isEqualTo(form().version());
+        return input.board(owner, id, "a", version.revision(), version.generation()).impact();
+    }
+
+    private void blocked() {
+        for (String page : List.of("c", "confirm"))
+            assertThatThrownBy(() -> input.board(owner, id, page)).isInstanceOf(UpdateRejectedException.class);
+    }
+
+    @ParameterizedTest @EnumSource(Mode.class)
+    void correctionFixturesKeepEveryNonOverlappingIdAndReconfirm(Mode mode) throws Exception {
+        var a = List.of(1, 2);
+        var b = List.of(5, 6, 7, 8);
+        move("a", "b", raw(a));
+        move("b", "c", raw(b));
+        var origin = confirm().draft();
+        if (mode == Mode.EDIT) edit();
+        record Fixture(String name, List<Integer> oldB, List<Integer> newA, List<Integer> removed,
+                       List<Integer> kept, List<Integer> corrected) { }
+        var none = List.<Integer>of();
+        for (var fixture : List.of(
+                new Fixture("M0", b, List.of(1,2,9,10), none, b, b),
+                new Fixture("M1", List.of(5,6), List.of(1,2,5,7), List.of(5), List.of(6), List.of(6,8)),
+                new Fixture("M2", b, List.of(1,2,5,6), List.of(5,6), List.of(7,8), List.of(7,8)),
+                new Fixture("M3", List.of(5,6,7,8,9,10), List.of(1,2,5,6,9,11), List.of(5,6,9),
+                        List.of(7,8,10), List.of(7,8,10,12)),
+                new Fixture("MALL", b, List.of(1,2,5,6,7,8), b, none, none),
+                new Fixture("MREMOVE", b, none, none, b, b))) {
+            // Prepare each independent confirmed fixture with the target draft's own revision.
+            var start = form();
+            rounds.submit(owner, start, Action.UPDATE_INPUT, null, new byte[0], command -> {
+                var seed = new Input(players, a, fixture.oldB(), null, Stage.C_CONFIRMED,
+                        start.version().revision() + 1, true);
+                rounds.drafts().retainInput(command.update(), id, seed);
+                return new Completion<>(CompletionKind.SUCCESS, null);
+            });
+            var stale = dialog(fixture.newA());
+            var staleForm = form();
+            assertThat(stale.removedB()).as(fixture.name()).extracting(Card::id).isEqualTo(fixture.removed());
+            assertThat(stale.keptB()).extracting(Card::id).isEqualTo(fixture.kept());
+            assertThat(stale.cTotal()).isEqualTo(48 - fixture.newA().size() - fixture.kept().size());
+            // Cancel is the ordinary S02 GET. Neither applied data nor this pending edit changes.
+            var pending = current();
+            var cancelled = input.board(owner, id, "a");
+            assertThat(cancelled.impact()).isNull();
+            assertThat(cancelled.selected()).isEqualTo(fixture.newA());
+            assertThat(current()).isEqualTo(pending);
+            assertThat(pending.data().input().aCardIds()).isEqualTo(a);
+            assertThat(pending.data().input().bCardIds()).isEqualTo(fixture.oldB());
+            assertThat(pending.data().input().stage()).isEqualTo(Stage.C_CONFIRMED);
+            blocked();
+            var effect = dialog(fixture.newA());
+            var latest = form();
+            assertThatThrownBy(() -> input.approve(owner, staleForm, stale.approval())).isInstanceOf(UpdateRejectedException.class);
+            assertThatThrownBy(() -> input.approve(owner, latest, stale.approval())).isInstanceOf(UpdateRejectedException.class);
+            assertThat(input.approve(owner, latest, effect.approval()).destination()).isEqualTo("b");
+            var after = current();
+            assertThat(after.revision()).isEqualTo(latest.version().revision() + 1);
+            var applied = after.data().input();
+            assertThat(applied.stage()).isEqualTo(Stage.A_VALID);
+            assertThat(applied.confirmedRevision()).isNull();
+            assertThat(applied.aCardIds()).isEqualTo(fixture.newA());
+            assertThat(applied.bCardIds()).isEqualTo(fixture.kept());
+            assertThat(applied.pendingACardIds()).isNull();
+            assertThat(applied.pendingBCardIds()).isNull();
+            blocked();
+            if (!fixture.kept().equals(fixture.corrected())) {
+                assertThat(move("b", "c", raw(fixture.kept())).destination()).isEqualTo("b");
+                var board = input.board(owner, id, "b");
+                assertThat(board.selected()).isEqualTo(fixture.kept());
+                assertThat(board.months().stream().filter(CardInputService.Month::odd))
+                        .extracting(CardInputService.Month::number).containsExactly(fixture.name().equals("M1") ? 2 : 3);
+                blocked();
+            }
+            assertThat(move("b", "c", raw(fixture.corrected())).destination()).isEqualTo("c");
+            assertThat(current().data().input().stage()).isEqualTo(Stage.B_VALID);
+            assertThatThrownBy(() -> input.board(owner, id, "confirm")).isInstanceOf(UpdateRejectedException.class);
+            var review = confirm();
+            assertThat(review.selected()).isEqualTo(IntStream.rangeClosed(1,48).boxed().filter(card ->
+                    !fixture.newA().contains(card) && !fixture.corrected().contains(card)).toList());
+            if (mode == Mode.EDIT) assertThat(rounds.view(owner).inputs().fresh()).isEqualTo(origin);
+        }
+        var removeAll = dialog(b);
+        assertThat(removeAll.removedB()).extracting(Card::id).isEqualTo(b);
+        input.approve(owner, form(), removeAll.approval());
+        assertThat(current().data().input().bCardIds()).isEmpty();
+        move("b", "c");
+        assertThat(confirm().selected()).hasSize(44).contains(1, 2);
+        if (mode == Mode.EDIT) assertThat(rounds.view(owner).inputs().fresh()).isEqualTo(origin);
+    }
+
+    @ParameterizedTest @EnumSource(Mode.class)
+    void invalidOrPendingEditsBlockConfirmationAndOrderOnlyPreservesIt(Mode mode) throws Exception {
+        if (mode == Mode.EDIT) edit();
+        move("a", "b", "1", "2");
+        move("b", "c", "5", "6", "7", "8");
+        var original = confirm();
+        for (var bad : List.of(List.of(49, 50), List.of(1, 1), List.of(1), List.of(1, 2, 3))) {
+            var result = move("a", "b", raw(bad));
+            assertThat(result.dialogVersion()).isNull();
+            var board = input.board(owner, id, "a");
+            assertThat(board.pendingError()).isNotBlank();
+            var pending = current().data().input();
+            assertThat(pending.pendingACardIds()).isEqualTo(bad);
+            assertThat(pending.aCardIds()).containsExactly(1, 2);
+            assertThat(pending.bCardIds()).containsExactly(5, 6, 7, 8);
+            assertThat(pending.stage()).isEqualTo(Stage.C_CONFIRMED);
+            assertThat(pending.confirmedRevision()).isEqualTo(original.draft().revision());
+            assertThatThrownBy(() -> move("b", "c")).isInstanceOf(UpdateRejectedException.class);
+            blocked();
+        }
+        assertThat(move("a", "b", "1.0").error()).contains("E04");
+        blocked();
+        assertThat(move("a", "b", "2", "1").dialogVersion()).isNull();
+        var restored = input.board(owner, id, "confirm");
+        assertThat(restored.selected()).isEqualTo(original.selected());
+        assertThat(restored.draft().revision()).isGreaterThan(original.draft().revision());
+        assertThat(restored.draft().data().input().confirmedRevision()).isEqualTo(restored.draft().revision());
+        move("b", "a", "6", "5");
+        blocked();
+        move("b", "c", "8", "7", "6", "5");
+        assertThat(input.board(owner, id, "confirm").hands()).isEqualTo(original.hands());
+        move("b", "c", "5", "6");
+        assertThat(current().data().input().confirmedRevision()).isNull();
+        assertThatThrownBy(() -> input.board(owner, id, "confirm")).isInstanceOf(UpdateRejectedException.class);
+        assertThat(confirm().selected()).hasSize(44).contains(7, 8);
+
+        // Candidate IDs 3/4 and 7/8 are still distinct for a submitted edit.
+        var change = dialog(List.of(1, 3));
+        input.approve(owner, form(), change.approval());
+        move("b", "c", "5", "7");
+        confirm();
+        var swap = dialog(List.of(1, 4));
+        assertThat(swap.addedA()).extracting(Card::id).containsExactly(4);
+        assertThat(swap.removedA()).extracting(Card::id).containsExactly(3);
+        var old = form();
+        move("a", "b", "1", "3");
+        move("b", "c", "5", "8");
+        assertThatThrownBy(() -> input.approve(owner, old, swap.approval())).isInstanceOf(UpdateRejectedException.class);
+        assertThat(current().data().input().stage()).isEqualTo(Stage.B_VALID);
+        assertThat(confirm().selected()).contains(4, 7).doesNotContain(3, 8);
+    }
+
+    @Test void approvalIsBoundToOwnerGenerationInputAndDeadline() throws Exception {
+        move("a", "b", "1", "2");
+        move("b", "c", "5", "6");
+        confirm();
+        var first = dialog(List.of(5, 7));
+        var offered = form();
+        var other = caller(new MockHttpSession());
+        assertThatThrownBy(() -> input.approve(other, offered, first.approval())).isInstanceOf(UpdateRejectedException.class);
+        assertThatThrownBy(() -> input.confirmC(owner, offered, first.approval())).isInstanceOf(UpdateRejectedException.class);
+        var next = dialog(List.of(6, 8));
+        var latest = form();
+        assertThatThrownBy(() -> input.approve(owner, latest, first.approval())).isInstanceOf(UpdateRejectedException.class);
+        var setup = rounds.prepareSetup(owner);
+        rounds.submit(owner, setup, Action.UPDATE_INPUT, null, new byte[0],
+                command -> new Completion<>(CompletionKind.SUCCESS, null));
+        assertThat(current().revision()).isEqualTo(latest.version().revision());
+        assertThatThrownBy(() -> input.approve(owner, latest, next.approval())).isInstanceOf(UpdateRejectedException.class);
+        assertThatThrownBy(() -> input.approve(owner, form(), next.approval())).isInstanceOf(UpdateRejectedException.class);
+        assertThatThrownBy(() -> input.board(owner, id, "a", latest.version().revision(), latest.version().generation()))
+                .isInstanceOf(UpdateRejectedException.class);
+        var last = dialog(List.of(6, 8));
+        var expiring = form();
+        now = now.plusSeconds(1800);
+        assertThatThrownBy(() -> input.approve(owner, expiring, last.approval()))
+                .isInstanceOfSatisfying(UpdateRejectedException.class, e -> assertThat(e.reasonCode()).isEqualTo(EXPIRED));
+        assertThat(rounds.view(owner).inputs().fresh()).isNull();
+    }
+
+    @Test void noIntermediateDraftIsVisibleDuringApproval() throws Exception {
+        move("a", "b", "1", "2");
+        move("b", "c", "5", "6", "7", "8");
+        confirm();
+        var offered = dialog(List.of(1, 2, 5, 6));
+        var version = form();
+        var pending = rounds.view(owner).inputs();
+        var reached = IntStream.range(0, 3).mapToObj(i -> new CountDownLatch(1)).toList();
+        var release = IntStream.range(0, 3).mapToObj(i -> new CountDownLatch(1)).toList();
+        java.util.function.IntConsumer pause = i -> {
+            reached.get(i).countDown();
+            try { assertThat(release.get(i).await(30, TimeUnit.SECONDS)).isTrue(); }
+            catch (InterruptedException ex) { throw new AssertionError(ex); }
+        };
+        // Observe the real coordinator before admission, after validation/version advance,
+        // and after retention and S03 decision but before publishing the new input snapshot.
+        onAdmission = () -> pause.accept(0);
+        var snapshots = new java.util.concurrent.atomic.AtomicInteger();
+        onSnapshot = () -> {
+            int index = snapshots.getAndIncrement();
+            if (index == 1 || index == 2) pause.accept(index);
+        };
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var result = executor.submit(() -> input.approve(owner, version, offered.approval()));
+            try {
+                for (int i = 0; i < 3; i++) {
+                    assertThat(reached.get(i).await(30, TimeUnit.SECONDS)).isTrue();
+                    var view = rounds.view(owner);
+                    assertThat(view.operation().inProgress()).isTrue();
+                    assertThat(view.inputs().fresh()).isEqualTo(pending.fresh());
+                    assertThatThrownBy(() -> input.select(owner, version, "a", "b", List.of()))
+                            .isInstanceOfSatisfying(UpdateRejectedException.class, e -> assertThat(e.reasonCode()).isEqualTo(BUSY));
+                    release.get(i).countDown();
+                }
+            } finally { release.forEach(CountDownLatch::countDown); }
+            assertThat(result.get(30, TimeUnit.SECONDS).destination()).isEqualTo("b");
+        }
+        assertThat(current().revision()).isEqualTo(version.version().revision() + 1);
+        assertThat(current().data().input()).isEqualTo(new Input(players, List.of(1,2,5,6),
+                List.of(7,8), null, Stage.A_VALID, null, true));
+        assertThatThrownBy(() -> input.approve(owner, version, offered.approval())).isInstanceOf(UpdateRejectedException.class);
     }
 
     @ParameterizedTest @EnumSource(Mode.class)

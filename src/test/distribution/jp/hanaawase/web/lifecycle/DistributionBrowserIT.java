@@ -3,9 +3,11 @@ package jp.hanaawase.web.lifecycle;
 import com.microsoft.playwright.*;
 import java.net.URI;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.SqliteDatabase;
 import jp.hanaawase.web.application.InputModels.*;
@@ -62,7 +64,7 @@ class DistributionBrowserIT {
                             () -> page.navigate(web.base() + "/img/cards/01.png"));
                     org.assertj.core.api.Assertions.assertThat(resource.ok()).isTrue();
                     org.assertj.core.api.Assertions.assertThat(resource.headers().get("content-type")).startsWith("image/png");
-                    if (WINDOWS) verifySetup(page, web.base());
+                    if (WINDOWS) verifySetup(page, web.base(), database(home));
                     page.navigate(web.base() + "/players");
                     assertThat(page).hasURL(web.base() + "/startup");
                     page.getByText("札画像の出典・ライセンス").click();
@@ -94,7 +96,7 @@ class DistributionBrowserIT {
         }
     }
 
-    private static void verifySetup(Page page, String base) throws Exception {
+    private static void verifySetup(Page page, String base, Path db) throws Exception {
         page.navigate(base + "/startup");
         page.getByText("プレイヤー一覧・試合開始へ").click();
         assertThat(page.getByText("このPCに保存した記録")).isVisible();
@@ -154,7 +156,9 @@ class DistributionBrowserIT {
         assertThat(page.locator("li").first()).containsText("三郎");
         assertThat(page.locator("main")).containsText("全9回戦");
         page.screenshot(new Page.ScreenshotOptions().setPath(report("s02.png")));
+        var before = Files.readAllBytes(db);
         verifyCardInput(page);
+        org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(db)).isEqualTo(before);
         page.getByText("プレイヤー一覧へ戻る").click();
         assertThat(page.locator("[data-id='1'] button[value^=rename]")).isDisabled();
         for (int id : List.of(1, 2, 3)) page.locator("[data-id='" + id + "'] .select-player").click();
@@ -170,6 +174,8 @@ class DistributionBrowserIT {
         page.locator("[name=approved]").check();
         page.getByText("操作セッションを終了する").click();
         assertThat(page.getByText("操作を開始する")).isVisible();
+        for (String fixture : List.of("ALL-A", "ALL-B", "ALL-C", "SPLIT", "Q"))
+            verifyAllocation(page, base, db, fixture);
     }
 
     private static void verifyCardInput(Page page) throws Exception {
@@ -182,7 +188,11 @@ class DistributionBrowserIT {
         assertThat(page.locator("#selection .card-note")).containsText("全16役");
         org.assertj.core.api.Assertions.assertThat(page.request().get(root + "b").status()).isEqualTo(409);
         org.assertj.core.api.Assertions.assertThat(page.request().get(root + "c").status()).isEqualTo(409);
+        org.assertj.core.api.Assertions.assertThat(page.request().get(root + "confirm").status()).isEqualTo(409);
         String original = formData(page);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "confirm-c",
+                original.replace("from=a", "confirmed=yes").replace("cardIds=present", "operationToken=wrong")))
+                .isEqualTo(409);
         checkPost(page, root, original.replaceFirst("_csrf=[^&]+", ""), "b", 403);
         checkPost(page, root, original.replace("cardIds=present", ""), "b", 400);
         checkPost(page, root, original.replace("from=a", "from=b"), "c", 409);
@@ -246,6 +256,8 @@ class DistributionBrowserIT {
         page.locator("#advance").click();
         assertThat(page.locator("[role=alert]")).containsText("保留");
         org.assertj.core.api.Assertions.assertThat(page.request().get(root + "b").status()).isEqualTo(409);
+        page.locator("#impact [href$='#advance']").click();
+        assertThat(page.locator(".card input:checked")).hasCount(4);
         page.locator(".card").nth(4).click();
         page.locator(".card").nth(5).click();
         page.locator("#advance").click();
@@ -257,12 +269,203 @@ class DistributionBrowserIT {
         assertThat(page.locator("#remaining")).containsText("44枚");
         assertThat(page.locator("#remaining p").last()).containsText("3・4・7・8");
         assertThat(page.locator("#remaining p").last()).containsText("47・48");
-        assertThat(page.locator("form")).hasCount(0);
-        page.navigate(a);
+        assertThat(page.locator("#remaining form")).hasCount(0);
+        assertThat(page.locator("#confirm-c input:not([type=hidden]), [name=cardIds]")).hasCount(0);
+        verifyCorrections(page, root);
+        page.getByText("Cの確認に戻る").click();
+        page.getByText("Aを訂正").click();
+        assertThat(page).hasURL(a);
     }
 
     private static String formData(Page page) {
-        return (String) page.locator("#selection").evaluate("form => new URLSearchParams(new FormData(form)).toString()");
+        return formData(page, "#selection");
+    }
+
+    private static String formData(Page page, String selector) {
+        return (String) page.locator(selector).evaluate("form => new URLSearchParams(new FormData(form)).toString()");
+    }
+
+    private static void verifyCorrections(Page page, String root) throws Exception {
+        String confirm = root + "confirm-c";
+        String review = root + "confirm";
+        org.assertj.core.api.Assertions.assertThat(page.request().get(review).status()).isEqualTo(409);
+        verifyImageRetry(page, "#advance");
+        String body = formData(page, "#confirm-c") + "&confirmed=yes";
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm, body.replaceFirst("_csrf=[^&]+", "")))
+                .isEqualTo(403);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm, body.replaceFirst("operationToken=[^&]+", "")))
+                .isEqualTo(400);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm,
+                body.replaceFirst("operationToken=[^&]+", "operationToken=wrong"))).isEqualTo(409);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm, body + "&cCardIds=1")).isEqualTo(400);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "commit", body)).isEqualTo(503);
+        page.locator("#advance").click();
+        assertThat(page).hasURL(review);
+        verifyImageRetry(page, "#commit");
+        assertThat(page.locator("#commit")).isDisabled();
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm, body)).isEqualTo(409);
+
+        // M1. A picks 5 and 7, leaving only card 6 from B's pair. Cancel before applying.
+        page.getByText("Aを編集").click();
+        checkPost(page, root, formData(page) + "&cardIds=49&cardIds=49", "b", 400);
+        org.assertj.core.api.Assertions.assertThat(page.request().get(review).status()).isEqualTo(409);
+        page.reload();
+        assertThat(page.locator("#selection [role=alert]")).containsText("[1, 2, 49, 49]");
+        assertThat(page.locator("#selection input:checked")).hasCount(2);
+        page.locator(".card").nth(4).click();
+        page.locator(".card").nth(6).click();
+        page.locator("#advance").click();
+        verifyCards(page, "#added-a", List.of(5, 7));
+        verifyCards(page, "#removed-b", List.of(5));
+        verifyCards(page, "#kept-b", List.of(6));
+        assertThat(page.locator("#impact")).containsText("再確認");
+        page.screenshot(new Page.ScreenshotOptions().setFullPage(true).setPath(report("d04-m1.png")));
+        String pending = formData(page, "#impact");
+        checkPost(page, root, pending.replaceFirst("_csrf=[^&]+", ""), "approve", 403);
+        checkPost(page, root, pending.replaceFirst("approval=[^&]+", "approval=wrong"), "approve", 409);
+        checkPost(page, root, pending + "&cardIds=5", "approve", 400);
+        checkPost(page, root, pending + "&removedB=6", "approve", 400);
+        page.locator("#impact [href$='#advance']").click();
+        assertThat(page.locator("#advance")).isFocused();
+        assertThat(page.locator(".card input:checked")).hasCount(4);
+        assertThat(page.locator(".card input").nth(6)).isChecked();
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm, body)).isEqualTo(409);
+        org.assertj.core.api.Assertions.assertThat(page.request().get(review).status()).isEqualTo(409);
+        page.locator("#advance").click();
+        checkPost(page, root, pending, "approve", 409);
+        page.locator("#impact button[value=approve]").click();
+        assertThat(page.locator("#summary a")).hasText("2月（1枚）");
+        assertThat(page.locator(".card input").nth(5)).isChecked();
+        assertThat(page.locator(".card input").nth(4)).isDisabled();
+        org.assertj.core.api.Assertions.assertThat(page.request().get(root + "c").status()).isEqualTo(409);
+        page.locator(".card").nth(7).click();
+        page.locator("#advance").click();
+        org.assertj.core.api.Assertions.assertThat(page.request().get(review).status()).isEqualTo(409);
+        page.locator("#advance").click();
+        verifyHands(page, List.of(1, 2, 5, 7), List.of(6, 8));
+        page.getByText("Bを編集").click();
+        page.locator(".card").nth(5).click();
+        page.locator(".card").nth(7).click();
+        page.locator("#advance").click();
+        org.assertj.core.api.Assertions.assertThat(page.request().get(review).status()).isEqualTo(409);
+        page.locator("#advance").click();
+        verifyHands(page, List.of(1, 2, 5, 7), List.of());
+    }
+
+    private static void verifyImageRetry(Page page, String button) {
+        String path = "**/img/cards/48.png";
+        page.route(path, Route::abort);
+        page.reload();
+        assertThat(page.locator("#image-status")).containsText("札ID 48");
+        assertThat(page.locator(button)).isDisabled();
+        page.unroute(path);
+        page.locator("#retry-images").click();
+        assertThat(page.locator("#retry-images")).isHidden();
+        assertThat(page.locator("#image-status")).isEmpty();
+    }
+
+    private static final List<Integer> ALL = IntStream.rangeClosed(1, 48).boxed().toList();
+
+    private static void verifyAllocation(Page page, String base, Path db, String fixture) throws Exception {
+        List<Integer> a = switch (fixture) {
+            case "ALL-A" -> ALL;
+            case "SPLIT" -> ALL.stream().filter(id -> (id - 1) % 4 < 2).toList();
+            case "Q" -> ALL.subList(0, 16);
+            default -> List.of();
+        };
+        List<Integer> b = switch (fixture) {
+            case "ALL-B" -> ALL;
+            case "SPLIT" -> ALL.stream().filter(id -> !a.contains(id)).toList();
+            case "Q" -> ALL.subList(16, 32);
+            default -> List.of();
+        };
+        page.getByText("操作を開始する").click();
+        for (int id : List.of(1, 2, 3)) page.locator("[data-id='" + id + "'] .select-player").click();
+        page.locator("#start-game").click();
+        page.getByText("試合を開始する").click();
+        var before = Files.readAllBytes(db);
+        for (var ids : List.of(a, b)) {
+            page.locator(".card input:enabled").evaluateAll(
+                    "(cards, ids) => cards.forEach(c => { if (ids.includes(Number(c.value))) c.click() })", ids);
+            assertThat(page.locator("#selected-total")).hasText(String.valueOf(ids.size()));
+            page.locator("#advance").click();
+        }
+        verifyCards(page, "#remaining [data-seat=C]", ALL.stream().filter(id -> !a.contains(id) && !b.contains(id)).toList());
+        assertThat(page.locator("main")).containsText("全16役");
+        assertThat(page.locator("main")).containsText("IDの違いだけなら訂正不要");
+        assertThat(page.locator("main")).containsText("枚数差");
+        if (fixture.equals("Q")) verifyReviewWidths(page, "s04");
+        page.locator("#advance").click();
+        verifyHands(page, a, b);
+        assertThat(page.locator("[data-seat=A]")).containsText("一花");
+        assertThat(page.locator("[data-seat=B]")).containsText("二郎");
+        assertThat(page.locator("[data-seat=C]")).containsText("三郎");
+        if (fixture.equals("Q")) verifyReviewWidths(page, "s05");
+        org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(db)).isEqualTo(before);
+        page.getByText("開始画面へ／操作終了へ").click();
+        assertThat(page).hasURL(base + "/");
+        page.locator("[name=approved]").check();
+        page.getByText("操作セッションを終了する").click();
+    }
+
+    private static void verifyReviewWidths(Page page, String screen) throws Exception {
+        for (int width : List.of(768, 1024, 1280, 1920)) {
+            page.setViewportSize(width, width == 1920 ? 1080 : 800);
+            org.assertj.core.api.Assertions.assertThat(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    .as("%s at %dpx", screen, width).isEqualTo(true);
+            if (screen.equals("s05")) {
+                var columns = page.locator(".captured").evaluateAll(
+                        "panels => new Set(panels.map(p => p.getBoundingClientRect().left)).size");
+                org.assertj.core.api.Assertions.assertThat(columns).isEqualTo(width == 768 ? 1 : 3);
+            }
+            page.screenshot(new Page.ScreenshotOptions().setFullPage(true).setPath(report(screen + "-q-" + width + ".png")));
+        }
+        page.setViewportSize(1280, 800);
+    }
+
+    private static void verifyHands(Page page, List<Integer> a, List<Integer> b) {
+        assertThat(page.locator("#review .captured")).hasCount(3);
+        for (String text : List.of("未保存", "合計48枚", "重複なし", "月別枚数：正常", "未実装", "全16役", "非同等札"))
+            assertThat(page.locator("main")).containsText(text);
+        assertThat(page.locator("#commit")).isDisabled();
+        assertThat(page.locator("[name=cardIds], form[action$='/commit']")).hasCount(0);
+        verifyCards(page, "[data-seat=A]", a);
+        verifyCards(page, "[data-seat=B]", b);
+        verifyCards(page, "[data-seat=C]", ALL.stream().filter(id -> !a.contains(id) && !b.contains(id)).toList());
+    }
+
+    private static void verifyCards(Page page, String selector, List<Integer> ids) {
+        var panel = page.locator(selector);
+        assertThat(panel).isVisible();
+        page.waitForFunction("() => [...document.images].every(img => img.complete)");
+        assertThat(panel.locator("h3")).containsText(ids.size() + "枚");
+        assertThat(page.locator("#image-status")).isEmpty();
+        if (selector.contains("data-seat")) {
+            if (ids.isEmpty()) assertThat(panel).containsText("さんの取り札は0枚です");
+            var months = new ArrayList<String>();
+            var empty = new ArrayList<String>();
+            for (int m = 1; m <= 12; m++) {
+                int count = 0;
+                for (int id : ids) if ((id - 1) / 4 + 1 == m) count++;
+                if (count > 0) months.add(m + "月　" + count + "枚");
+                else empty.add(m + "月");
+            }
+            org.assertj.core.api.Assertions.assertThat(panel.locator(".captured-month h4").allTextContents()).isEqualTo(months);
+            org.assertj.core.api.Assertions.assertThat(panel.locator(".empty-months span").allTextContents()).isEqualTo(empty);
+        }
+        var actual = panel.locator(".captured-card").evaluateAll("""
+                cards => cards.map(card => {
+                  const id = Number(card.dataset.id);
+                  const img = card.querySelector('img');
+                  if (!img.complete || !img.naturalWidth ||
+                      new URL(img.src).pathname !== '/img/cards/' + String(id).padStart(2, '0') + '.png')
+                    throw Error('missing or wrong card image ' + id);
+                  const month = card.closest('.captured-month');
+                  if (month && Number(month.dataset.month) !== Math.ceil(id / 4)) throw Error('wrong month');
+                  return id;
+                })
+                """);
+        org.assertj.core.api.Assertions.assertThat(actual).as(selector).isEqualTo(ids);
     }
 
     /** Test-only EDIT seed. No production edit-start URL is exposed. */
@@ -327,15 +530,56 @@ class DistributionBrowserIT {
             assertThat(page.locator("#remaining")).containsText("48枚");
             org.assertj.core.api.Assertions.assertThat(service.view(owner).inputs().edit().data().input().stage())
                     .isEqualTo(Stage.B_VALID);
+            page.locator("#advance").click();
+            verifyHands(page, List.of(), List.of());
+            assertThat(page.getByText("開始画面へ／操作終了へ")).hasCount(0);
+            verifyPendingB(page, root);
+            var edit = service.view(owner).inputs().edit();
+            org.assertj.core.api.Assertions.assertThat(edit.data().input().stage()).isEqualTo(Stage.C_CONFIRMED);
+            org.assertj.core.api.Assertions.assertThat(edit.data().input().confirmedRevision()).isEqualTo(edit.revision());
         }
         org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(fixture.db)).isEqualTo(before);
     }
 
-    private static void checkPost(Page page, String root, String body, String to, int expected) {
-        var response = page.request().post(root + "selection", com.microsoft.playwright.options.RequestOptions.create()
+    /** P2-C74-02 MODD3 begins with an unfinished B, created by going back in the browser. */
+    private static void verifyPendingB(Page page, String root) throws Exception {
+        page.getByText("Aを編集").click();
+        page.locator(".card").nth(0).click();
+        page.locator(".card").nth(1).click();
+        page.locator("#advance").click();
+        page.locator("#impact button[value=approve]").click();
+        for (int index : List.of(4, 5, 6)) page.locator(".card").nth(index).click();
+        page.locator("button[value=a]").click();
+        page.locator(".card").nth(8).click();
+        page.locator(".card").nth(9).click();
+        page.locator("#advance").click();
+        assertThat(page.locator("#impact")).containsText("Bの選択内容はすべて維持されます");
+        verifyCards(page, "#removed-b", List.of());
+        verifyCards(page, "#kept-b", List.of(5, 6, 7));
+        page.locator("#impact button[value=approve]").click();
+        assertThat(page.locator("#summary a")).hasText("2月（3枚）");
+        checkPost(page, root, formData(page), "c", 303);
+        org.assertj.core.api.Assertions.assertThat(page.request().get(root + "c").status()).isEqualTo(409);
+        page.reload();
+        assertThat(page.locator(".card input:checked")).hasCount(3);
+        assertThat(page.locator("#month-2 .correction")).isVisible();
+        page.screenshot(new Page.ScreenshotOptions().setFullPage(true).setPath(report("s03-edit-modd3.png")));
+        page.locator(".card").nth(7).click();
+        page.locator("#advance").click();
+        assertThat(page.locator("#remaining")).containsText("40枚");
+        page.locator("#advance").click();
+        verifyHands(page, List.of(1, 2, 9, 10), List.of(5, 6, 7, 8));
+    }
+
+    private static int postStatus(Page page, String url, String data) {
+        return page.request().post(url, com.microsoft.playwright.options.RequestOptions.create()
                 .setHeader("Content-Type", "application/x-www-form-urlencoded")
-                .setData(body + "&to=" + to).setMaxRedirects(0));
-        org.assertj.core.api.Assertions.assertThat(response.status()).isEqualTo(expected);
+                .setData(data).setMaxRedirects(0)).status();
+    }
+
+    private static void checkPost(Page page, String root, String body, String to, int expected) {
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "selection", body + "&to=" + to))
+                .isEqualTo(expected);
     }
 
     private static void verifyGrid(Page page) throws Exception {

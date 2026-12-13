@@ -21,7 +21,7 @@ public final class DraftStore {
         final Revision revision;
         final Origin origin;
         DraftSeed data;
-        long publishedRevision;
+        long appliedRevision;
         boolean contentChanged;
 
         Entry(Mode mode, Revision revision, DraftSeed data, Origin origin) {
@@ -185,15 +185,17 @@ public final class DraftStore {
         if (entry == null) return null;
         long revision = control.versionOf(entry.revision).revision();
         Input input = entry.data.input();
-        if (!entry.contentChanged && input.confirmedRevision() != null
-                && input.confirmedRevision() == entry.publishedRevision && revision != entry.publishedRevision) {
-            // An accepted cancel/known failure can advance revision without changing confirmed input.
+        boolean pending = input.pendingACardIds() != null || input.pendingBCardIds() != null;
+        if (!pending && !entry.contentChanged && input.confirmedRevision() != null
+                && input.confirmedRevision() == entry.appliedRevision && revision != entry.appliedRevision) {
+            // Rebind only after the same confirmed allocation is current again. A pending edit
+            // advances the form revision but leaves the original confirmation record untouched.
             Input rebound = new Input(input.playersBySeat(), input.aCardIds(), input.bCardIds(), input.pendingACardIds(),
                     input.pendingBCardIds(), input.stage(), revision, input.participantsConfirmed());
             DraftSeed old = entry.data;
             entry.data = new DraftSeed(old.gameId(), old.roundNo(), old.totalRounds(), rebound, old.baseSnapshot(), old.returnContext());
         }
-        entry.publishedRevision = revision;
+        if (!pending || entry.contentChanged) entry.appliedRevision = revision;
         entry.contentChanged = false;
         return new DraftView(entry.id, entry.mode, revision, entry.data, entry.origin);
     }

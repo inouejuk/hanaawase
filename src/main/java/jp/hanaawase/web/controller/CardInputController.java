@@ -22,16 +22,24 @@ import static jp.hanaawase.web.application.UpdateCoordinator.caller;
 public class CardInputController {
     private static final Set<String> FIELDS = Set.of("bootId", "generation", "revision", "gameId", "roundNo",
             "from", "to", "cardIds", "_csrf");
+    private static final Set<String> APPROVAL = Set.of("bootId", "generation", "revision", "gameId", "roundNo",
+            "from", "to", "cardIds", "approval", "_csrf");
+    private static final Set<String> CONFIRM = Set.of("bootId", "generation", "revision", "gameId", "roundNo",
+            "confirmed", "operationToken", "_csrf");
     private final CardInputService input;
 
     public CardInputController(CardInputService input) { this.input = input; }
 
-    @GetMapping("/{page:a|b|c}")
+    @GetMapping("/{page:a|b|c|confirm}")
     public ModelAndView show(HttpSession session, @PathVariable UUID id, @PathVariable String page,
-            @RequestParam(required = false) Long revision) throws Exception {
-        var board = input.board(caller(session), id, page);
+            @RequestParam(required = false) Long revision, @RequestParam(required = false) Long generation) throws Exception {
+        var board = input.board(caller(session), id, page, revision, generation);
         if (revision != null && revision != board.draft().revision())
             return GameSetupController.redirect("/drafts/" + id + "/" + page);
+        return screen(board);
+    }
+
+    private static ModelAndView screen(CardInputService.Board board) {
         return new ModelAndView("first-round").addObject("board", board).addObject("draft", board.draft())
                 .addObject("editing", board.draft().mode() == Mode.EDIT)
                 .addObject("oddMonths", board.months().stream().filter(CardInputService.Month::odd).toList());
@@ -41,27 +49,52 @@ public class CardInputController {
     public ModelAndView select(HttpSession session, @PathVariable UUID id,
             @RequestParam MultiValueMap<String, String> fields) throws Exception {
         var raw = fields.get("cardIds");
+        boolean approve = "approve".equals(fields.getFirst("to"));
+        var form = form(id, fields, approve ? APPROVAL : FIELDS);
+        String from = fields.getFirst("from");
         // Unchecked boxes are absent from HTML forms. The leading marker distinguishes zero from a missing field.
-        if (!FIELDS.containsAll(fields.keySet()) || raw == null || !"present".equals(raw.getFirst())
-                || FIELDS.stream().filter(key -> !key.equals("cardIds") && !key.equals("_csrf"))
+        if (raw == null || !"present".equals(raw.getFirst()) || approve && (!from.equals("a") || raw.size() != 1))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var owner = caller(session);
+        var result = approve ? input.approve(owner, form, fields.getFirst("approval"))
+                : input.select(owner, form, from, fields.getFirst("to"), raw.subList(1, raw.size()));
+        if (result.error() != null) {
+            if (from.equals("a")) {
+                var view = screen(input.board(owner, id, "a"));
+                view.setStatus(HttpStatus.BAD_REQUEST);
+                return view;
+            }
+            return WebExceptionHandler.errorView(400).addObject("errorMessage", "Bの取り札 " + result.error())
+                    .addObject("inputRetry", "/drafts/" + id + "/b");
+        }
+        if (result.destination().equals("setup")) return GameSetupController.redirect("/");
+        var dialog = result.dialogVersion();
+        String query = dialog == null ? "" : "?revision=" + dialog.revision() + "&generation=" + dialog.generation();
+        return GameSetupController.redirect("/drafts/" + id + "/" + result.destination() + query);
+    }
+
+    @PostMapping(value = "/confirm-c", consumes = "application/x-www-form-urlencoded")
+    public ModelAndView confirmC(HttpSession session, @PathVariable UUID id,
+            @RequestParam MultiValueMap<String, String> fields) throws Exception {
+        var form = form(id, fields, CONFIRM);
+        if (!"yes".equals(fields.getFirst("confirmed"))) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var result = input.confirmC(caller(session), form, fields.getFirst("operationToken"));
+        return GameSetupController.redirect("/drafts/" + id + "/" + result.destination());
+    }
+
+    private static FormStore.Form form(UUID id, MultiValueMap<String, String> fields, Set<String> allowed) {
+        if (!allowed.containsAll(fields.keySet()) || allowed.stream()
+                .filter(key -> !key.equals("cardIds") && !key.equals("_csrf"))
                 .anyMatch(key -> !fields.containsKey(key) || fields.get(key).size() != 1))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        FormStore.Form form;
         try {
             var version = new UpdateCoordinator.Version(UUID.fromString(fields.getFirst("bootId")),
                     Long.parseLong(fields.getFirst("generation")), Long.parseLong(fields.getFirst("revision")));
             var target = Target.round(Long.parseLong(fields.getFirst("gameId")), Integer.parseInt(fields.getFirst("roundNo")));
-            form = new FormStore.Form(id, FormStore.Kind.DRAFT, target, version);
+            return new FormStore.Form(id, FormStore.Kind.DRAFT, target, version);
         } catch (IllegalArgumentException malformed) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        String from = fields.getFirst("from");
-        var result = input.select(caller(session), form, from, fields.getFirst("to"), raw.subList(1, raw.size()));
-        if (result.error() != null) return WebExceptionHandler.errorView(400)
-                .addObject("errorMessage", from.toUpperCase() + "の取り札 " + result.error())
-                .addObject("inputRetry", "/drafts/" + id + "/" + from);
-        return GameSetupController.redirect(result.destination().equals("setup") ? "/"
-                : "/drafts/" + id + "/" + result.destination());
     }
 
     @ExceptionHandler(ResponseStatusException.class)
@@ -71,7 +104,8 @@ public class CardInputController {
         var error = WebExceptionHandler.errorView(failure.getStatusCode().value()).addObject("cardInputError", true);
         if (failure instanceof UpdateRejectedException rejected) {
             error.addObject("errorMessage", rejected.getReason());
-            if (rejected.reasonCode() == UpdateRejectedException.Reason.STALE)
+            if (rejected.reasonCode() == UpdateRejectedException.Reason.STALE
+                    || rejected.reasonCode() == UpdateRejectedException.Reason.INVALID_TOKEN)
                 error.addObject("inputRetry", retry);
         } else if (failure.getStatusCode() == HttpStatus.SERVICE_UNAVAILABLE) {
             error.addObject("errorMessage", failure.getReason()).addObject("inputRetry", retry);

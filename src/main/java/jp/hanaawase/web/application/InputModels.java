@@ -81,7 +81,14 @@ public final class InputModels {
     /** Preserve order, duplicate IDs, and odd pending selections for subsequent validation. */
     public record Input(List<Long> playersBySeat, List<Integer> aCardIds, List<Integer> bCardIds,
             List<Integer> pendingACardIds, List<Integer> pendingBCardIds,
-            Stage stage, Long confirmedRevision, boolean participantsConfirmed) {
+            Stage stage, Long confirmedRevision, boolean participantsConfirmed, String pendingAError) {
+        public Input(List<Long> playersBySeat, List<Integer> aCardIds, List<Integer> bCardIds,
+                List<Integer> pendingACardIds, List<Integer> pendingBCardIds,
+                Stage stage, Long confirmedRevision, boolean participantsConfirmed) {
+            this(playersBySeat, aCardIds, bCardIds, pendingACardIds, pendingBCardIds,
+                    stage, confirmedRevision, participantsConfirmed, null);
+        }
+
         public Input(List<Long> playersBySeat, List<Integer> aCardIds, List<Integer> bCardIds,
                 List<Integer> pendingACardIds, Stage stage, Long confirmedRevision, boolean participantsConfirmed) {
             this(playersBySeat, aCardIds, bCardIds, pendingACardIds, null, stage, confirmedRevision, participantsConfirmed);
@@ -94,6 +101,7 @@ public final class InputModels {
             bCardIds = cards(bCardIds);
             pendingACardIds = pendingACardIds == null ? null : cards(pendingACardIds);
             pendingBCardIds = pendingBCardIds == null ? null : cards(pendingBCardIds);
+            if (pendingAError != null && pendingACardIds == null) throw new IllegalArgumentException("Missing pending A");
             Objects.requireNonNull(stage);
         }
     }

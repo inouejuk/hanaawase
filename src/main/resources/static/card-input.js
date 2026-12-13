@@ -1,13 +1,16 @@
 (() => {
-  const form = document.getElementById('selection');
+  const panel = document.querySelector('[data-image-count]');
+  const expected = Number(panel.dataset.imageCount);
   const summary = document.getElementById('summary');
-  const months = [...form.querySelectorAll('.month')];
-  const images = [...form.querySelectorAll('.card img')];
+  const months = [...panel.querySelectorAll('.month')];
+  const images = [...panel.querySelectorAll('img')];
   const advance = document.getElementById('advance');
   const retry = document.getElementById('retry-images');
   const status = document.getElementById('image-status');
+  let restoreFocus = location.hash === '#advance';
 
   function showCounts() {
+    if (!summary) return;
     summary.querySelectorAll('a').forEach(link => link.remove());
     let total = 0;
     for (const month of months) {
@@ -32,10 +35,16 @@
     const failed = images.filter(img => img.complete && !img.naturalWidth);
     const loading = images.filter(img => !img.complete);
     retry.hidden = failed.length === 0;
-    advance.disabled = images.length !== 48 || failed.length > 0 || loading.length > 0;
+    if (advance) {
+      advance.disabled = images.length !== expected || failed.length > 0 || loading.length > 0;
+      if (restoreFocus && !advance.disabled) {
+        advance.focus();
+        restoreFocus = false;
+      }
+    }
     status.textContent = '';
-    if (images.length !== 48) status.textContent = '全48枚を取得できません。画面を再読込してください。';
-    if (failed.length) status.textContent += '画像の読込に失敗しました。再取得してください。' +
+    if (images.length !== expected) status.textContent = 'E06 札画像をすべて取得できません。画面を再読込してください。';
+    if (failed.length) status.textContent += 'E06 画像の読込に失敗しました。再取得してください。' +
         failed.map(img => img.alt).join('、');
     if (loading.length) status.textContent += ' 読込中 ' + loading.map(img => img.alt).join('、');
   }
@@ -50,14 +59,15 @@
     }
     checkImages();
   });
-  form.addEventListener('change', showCounts);
-  form.addEventListener('submit', event => {
+  panel.addEventListener('change', showCounts);
+  advance?.form.addEventListener('submit', event => {
     if (event.submitter !== advance) return;
     checkImages();
     showCounts();
-    if (advance.disabled || summary.querySelector('a')) {
+    if (advance.disabled || summary?.querySelector('a')) {
       event.preventDefault();
-      summary.focus();
+      if (advance.disabled) retry.focus();
+      else summary.focus();
     }
   });
   window.addEventListener('pageshow', () => { showCounts(); checkImages(); });
