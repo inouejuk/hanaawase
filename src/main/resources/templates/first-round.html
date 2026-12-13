@@ -20,7 +20,11 @@
     <small th:if="${board.savedRounds == 0}">保存済み回戦がありません。</small>
     <small>試合管理の4機能は準備中です。</small>
   </div>
-  <p th:if="${editing and impact == null}"><button disabled>修正を取り消す</button> 修正の取消機能は準備中です。</p>
+  <form th:if="${editing and impact == null}" method="post" th:action="@{/drafts/{id}/cancel-edit(id=${draft.id})}">
+    <th:block th:replace="~{fragments/card-review :: version}"></th:block>
+    <label><input type="checkbox" name="confirmed" value="yes" required>この回戦の未保存の修正を破棄する</label>
+    <button>修正を取り消す</button>
+  </form>
   <div class="round-title">
     <h2 id="round-heading" th:switch="${board.page}">
       <th:block th:case="'c'">Cの取り札確認</th:block>

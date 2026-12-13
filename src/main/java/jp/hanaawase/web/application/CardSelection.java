@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Set;
 import jp.hanaawase.scoring.Card;
 import jp.hanaawase.scoring.CardMaster;
+import jp.hanaawase.scoring.ScoreModels.PlayerCards;
+import jp.hanaawase.scoring.ScoreModels.RoundInput;
 
 import static jp.hanaawase.web.application.InputModels.*;
 
@@ -88,6 +90,23 @@ final class CardSelection {
                 || !complete(master, input.bCardIds()) || !complete(master, c))
             throw new IllegalArgumentException("Incomplete allocation");
         return c;
+    }
+
+    // Pure conversion of the server draft. The caller must resolve the current version and
+    // check the game, membership and base snapshot in the save transaction before use.
+    static RoundInput confirmedRound(CardMaster master, DraftView draft) {
+        var seed = draft.data();
+        var input = seed.input();
+        if (!canOpen(input, "confirm", draft.revision()))
+            throw new UpdateRejectedException(UpdateRejectedException.Reason.STALE);
+        var players = input.playersBySeat();
+        if (players.stream().distinct().count() != 3)
+            throw new UpdateRejectedException(UpdateRejectedException.Reason.PARTICIPANTS_REQUIRED);
+        var c = complement(master, input);
+        return new RoundInput(seed.gameId(), seed.roundNo(), List.of(
+                new PlayerCards(players.get(0), input.aCardIds()),
+                new PlayerCards(players.get(1), input.bCardIds()),
+                new PlayerCards(players.get(2), c)));
     }
 
     private static List<Integer> minus(List<Integer> left, List<Integer> right) {

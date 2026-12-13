@@ -87,11 +87,14 @@ public class GameSetupController {
     @PostMapping("/session/end")
     public ModelAndView endSession(HttpSession session, @RequestParam UUID bootId, @RequestParam long generation,
             @RequestParam UUID id, @RequestParam long revision, @RequestParam(required=false) Long gameId,
+            @RequestParam(required=false) Integer roundNo,
             @RequestParam(defaultValue="false") boolean approved) throws Exception {
+        if ((gameId == null) != (roundNo == null) || roundNo != null && (roundNo < 1 || roundNo > 12 || gameId <= 0))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         if (gameId != null && !approved) throw new UpdateRejectedException(UpdateRejectedException.Reason.APPROVAL_REQUIRED);
         var version = new UpdateCoordinator.Version(bootId, generation, revision);
         var form = gameId == null ? new FormStore.Form(id, FormStore.Kind.SETUP, Target.setup(id), version)
-                : new FormStore.Form(id, FormStore.Kind.DRAFT, Target.round(gameId, 1), version);
+                : new FormStore.Form(id, FormStore.Kind.DRAFT, Target.round(gameId, roundNo), version);
         guard.withUpdateDatabase(db -> drafts.end(caller(session), form, approved));
         return redirect("/");
     }

@@ -9,6 +9,10 @@ RoundDraftServiceTest
 UpdateCoordinatorTest
 PlayerSummariesTest
 CardSelectionTest
+CardCandidateExchangeTest
+NewRoundSaveTest
+NewRoundRejectionTest
+NewRoundRollbackTest
 DatabaseUpdateTest
 DatabaseUpdateMvcTest
 ValidatedDatabaseUpdateTest

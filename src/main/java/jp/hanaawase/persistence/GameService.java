@@ -7,13 +7,16 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiFunction;
 import jp.hanaawase.io.RoundJsonReader;
 import jp.hanaawase.persistence.GameModels.*;
+import jp.hanaawase.scoring.CardMaster;
 import jp.hanaawase.scoring.RoundCalculator;
 import jp.hanaawase.scoring.ScoreModels.*;
 
@@ -181,32 +184,78 @@ public final class GameService {
     public Summary saveRound(RoundInput input, boolean replace) throws SQLException, IOException {
         return database.transaction(true, c -> {
             Game game = game(c, input.gameId());
-            boolean exists = roundNumbers(c, game.gameId()).contains(input.roundNo());
             if (replace) {
-                if (!exists) throw new IllegalArgumentException("Round to replace does not exist");
-            } else if (exists || !Objects.equals(game.nextRoundNo(), input.roundNo())) {
+                if (!roundNumbers(c, game.gameId()).contains(input.roundNo()))
+                    throw new IllegalArgumentException("Round to replace does not exist");
+            } else if (!Objects.equals(game.nextRoundNo(), input.roundNo())) {
                 throw new IllegalArgumentException("Register only the smallest unconfirmed round; use replace for existing rounds");
             }
-            // Re-read master and memberships while holding BEGIN IMMEDIATE, before any changes.
-            var calculated = new RoundCalculator(SqliteDatabase.loadMaster(c)).calculate(input, context(game));
-            if (replace) update(c, "DELETE FROM round_results WHERE game_id=? AND round_no=?", game.gameId(), input.roundNo());
-            else update(c, "INSERT INTO rounds VALUES(?,?)", game.gameId(), input.roundNo());
-            for (PlayerScore score : calculated.results()) {
-                update(c, "INSERT INTO round_results VALUES(?,?,?,?,?,?,?)", game.gameId(), input.roundNo(),
-                        score.playerId(), score.seatNo(), score.cardPoints(), score.yakuPoints(), score.roundScore());
-                for (int card : input.capturedCards().stream().filter(p -> p.playerId() == score.playerId())
-                        .findFirst().orElseThrow().cardIds()) {
-                    update(c, "INSERT INTO captured_cards VALUES(?,?,?,?)", game.gameId(), input.roundNo(), score.playerId(), card);
-                }
-                for (var role : score.yakuResults()) {
-                    update(c, "INSERT INTO round_yaku_results VALUES(?,?,?,?,?,?,?)", game.gameId(), input.roundNo(), score.playerId(),
-                            role.yaku().name(), role.yaku().displayName(), role.yaku().points(), role.applied() ? 1 : 0);
-                }
-            }
-            refreshStatus(c, game.gameId(), game.totalRounds());
-            // Validate persisted individual values/roles as well as sums before committing.
-            return summary(c, game.gameId(), null);
+            return saveRound(c, game, SqliteDatabase.loadMaster(c), input, replace);
         });
+    }
+
+    /** Caller owns BEGIN IMMEDIATE through commit. Convert the draft using this transaction's master. */
+    public static Summary saveNewRound(Connection c, long gameId, int roundNo, int totalRounds,
+            String baseFingerprint, BiFunction<Game, CardMaster, RoundInput> confirmedInput) throws SQLException {
+        if (!GameSnapshot.fingerprint(c, gameId).equals(baseFingerprint))
+            throw new ConcurrentModificationException("Game snapshot changed");
+        Game game;
+        try {
+            game = game(c, gameId);
+        } catch (IllegalArgumentException missing) {
+            throw new ConcurrentModificationException(missing);
+        }
+        if (!game.status().equals("IN_PROGRESS") || game.totalRounds() != totalRounds
+                || !Objects.equals(game.nextRoundNo(), roundNo))
+            throw new ConcurrentModificationException("Game no longer accepts this round");
+        // The snapshot's inner join omits orphan memberships. Existing inactive members
+        // still count: they can be confirmed in their own seat on resumption.
+        int members = one(query(c, "SELECT count(*) FROM game_players JOIN players USING(player_id) WHERE game_id=?",
+                row -> row.getInt(1), gameId), "Missing membership count");
+        if (members != game.participants().size())
+            throw new ConcurrentModificationException("Missing game participant");
+        CardMaster master = SqliteDatabase.loadMaster(c);
+        RoundInput input = confirmedInput.apply(game, master);
+        if (input.gameId() != gameId || input.roundNo() != roundNo)
+            throw new IllegalArgumentException("Unexpected round target");
+        return saveRound(c, game, master, input, false);
+    }
+
+    private static Summary saveRound(Connection c, Game game, CardMaster master, RoundInput input, boolean replace)
+            throws SQLException {
+        var calculated = new RoundCalculator(master).calculate(input, context(game));
+        long id = game.gameId();
+        int number = input.roundNo();
+        if (replace) update(c, "DELETE FROM round_results WHERE game_id=? AND round_no=?", id, number);
+        else update(c, "INSERT INTO rounds VALUES(?,?)", id, number);
+        for (PlayerScore score : calculated.results()) {
+            update(c, "INSERT INTO round_results VALUES(?,?,?,?,?,?,?)", id, number,
+                    score.playerId(), score.seatNo(), score.cardPoints(), score.yakuPoints(), score.roundScore());
+            for (int card : cardsOf(input, score.playerId())) {
+                update(c, "INSERT INTO captured_cards VALUES(?,?,?,?)", id, number, score.playerId(), card);
+            }
+            for (var role : score.yakuResults()) {
+                update(c, "INSERT INTO round_yaku_results VALUES(?,?,?,?,?,?,?)", id, number, score.playerId(),
+                        role.yaku().name(), role.yaku().displayName(), role.yaku().points(), role.applied() ? 1 : 0);
+            }
+        }
+        refreshStatus(c, id, game.totalRounds());
+        // summary recalculates every saved score and checks all role details. Also compare
+        // the exact allocation: exchanging equivalent IDs can leave every score unchanged.
+        Summary saved = summary(c, id, null);
+        var round = saved.rounds().stream().filter(r -> r.roundNo() == number).findFirst()
+                .orElseThrow(() -> new IllegalStateException("Saved round missing"));
+        if (!round.results().stream().map(RoundPlayer::score).toList().equals(calculated.results()))
+            throw new IllegalStateException("Saved results differ from calculated scores");
+        for (var player : round.results()) {
+            if (!player.cardIds().equals(cardsOf(input, player.playerId()).stream().sorted().toList()))
+                throw new IllegalStateException("Saved card IDs differ from input");
+        }
+        return saved;
+    }
+
+    private static List<Integer> cardsOf(RoundInput input, long playerId) {
+        return input.capturedCards().stream().filter(p -> p.playerId() == playerId).findFirst().orElseThrow().cardIds();
     }
 
     public Summary deleteRound(long gameId, int roundNo, boolean confirmed) throws SQLException, IOException {

@@ -1,6 +1,7 @@
 package jp.hanaawase.web.controller;
 
 import jakarta.servlet.http.HttpSession;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import jp.hanaawase.web.application.CardInputService;
@@ -26,9 +27,50 @@ public class CardInputController {
             "from", "to", "cardIds", "approval", "_csrf");
     private static final Set<String> CONFIRM = Set.of("bootId", "generation", "revision", "gameId", "roundNo",
             "confirmed", "operationToken", "_csrf");
+    private static final Set<String> PARTICIPANTS = Set.of("bootId", "generation", "revision", "gameId", "roundNo",
+            "playerAId", "playerBId", "playerCId", "_csrf");
+    private static final Set<String> CANCEL = Set.of("bootId", "generation", "revision", "gameId", "roundNo",
+            "confirmed", "_csrf");
     private final CardInputService input;
 
     public CardInputController(CardInputService input) { this.input = input; }
+
+    @GetMapping("/participants")
+    public ModelAndView participants(HttpSession session, @PathVariable UUID id) throws Exception {
+        var board = input.participants(caller(session), id);
+        return new ModelAndView("participants").addObject("board", board).addObject("draft", board.draft());
+    }
+
+    @PostMapping(value = "/participants", consumes = "application/x-www-form-urlencoded")
+    public ModelAndView participants(HttpSession session, @PathVariable UUID id,
+            @RequestParam MultiValueMap<String, String> fields) throws Exception {
+        var form = form(id, fields, PARTICIPANTS);
+        var ids = List.of("playerAId", "playerBId", "playerCId").stream().map(key -> {
+            var raw = fields.getFirst(key);
+            try {
+                long value = Long.parseLong(raw);
+                if (value > 0 && Long.toString(value).equals(raw)) return value;
+            } catch (NumberFormatException invalid) {
+                // Redisplay the other choices. No database ID can represent a blank selection.
+            }
+            return 0L;
+        }).toList();
+        if (input.confirmParticipants(caller(session), form, ids))
+            return GameSetupController.redirect("/drafts/" + id + "/a");
+        var page = participants(session, id).addObject("submitted", ids);
+        page.setStatus(HttpStatus.BAD_REQUEST);
+        return page;
+    }
+
+    @PostMapping(value = "/cancel-edit", consumes = "application/x-www-form-urlencoded")
+    public ModelAndView cancelEdit(HttpSession session, @PathVariable UUID id,
+            @RequestParam MultiValueMap<String, String> fields) throws Exception {
+        var form = form(id, fields, CANCEL);
+        if (!"yes".equals(fields.getFirst("confirmed"))) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var back = input.cancelEdit(caller(session), form);
+        return GameSetupController.redirect(back.screen() == Screen.S02
+                ? "/drafts/" + back.originDraftId() + "/a" : "/games/" + back.gameId() + "/history");
+    }
 
     @GetMapping("/{page:a|b|c|confirm}")
     public ModelAndView show(HttpSession session, @PathVariable UUID id, @PathVariable String page,
@@ -100,7 +142,7 @@ public class CardInputController {
     @ExceptionHandler(ResponseStatusException.class)
     public ModelAndView refused(ResponseStatusException failure, jakarta.servlet.http.HttpServletRequest request) {
         var path = request.getServletPath();
-        String retry = path.substring(0, path.lastIndexOf('/') + 1) + "a";
+        String retry = path.endsWith("/participants") ? path : path.substring(0, path.lastIndexOf('/') + 1) + "a";
         var error = WebExceptionHandler.errorView(failure.getStatusCode().value()).addObject("cardInputError", true);
         if (failure instanceof UpdateRejectedException rejected) {
             error.addObject("errorMessage", rejected.getReason());

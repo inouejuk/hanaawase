@@ -3,7 +3,9 @@ package jp.hanaawase.web.application;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.imageio.ImageIO;
@@ -56,6 +58,116 @@ public class CardInputService {
     private record Table(CardMaster master, List<Membership> seats, String status, int savedRounds) { }
     public record Result(String destination, String error, Version dialogVersion) { }
 
+    public record Participants(DraftView draft, UpdateView operation, String dealer,
+            List<Membership> members, Set<Long> inactive) {
+        public List<Membership> options(int seat) {
+            return members.stream().filter(p -> p.seatNo() == seat).toList();
+        }
+
+        // A draft creator supplies the preceding round's candidates. With no earlier
+        // round, a seat with multiple members always requires an explicit choice.
+        public Long candidate(int seat) {
+            var choices = options(seat);
+            if (draft.data().roundNo() == 1)
+                return choices.size() == 1 ? choices.getFirst().playerId() : null;
+            return draft.data().input().playersBySeat().get(seat - 1);
+        }
+    }
+
+    private static String dealer(int roundNo) {
+        return List.of("A", "B", "C").get(DealerRotation.seatNo(roundNo) - 1);
+    }
+
+    private static void requireWaiting(Mode mode, Input input) {
+        if (mode != Mode.NEW || input.participantsConfirmed() || input.stage() != Stage.NEW
+                || !input.aCardIds().isEmpty() || !input.bCardIds().isEmpty()
+                || input.pendingACardIds() != null || input.pendingBCardIds() != null)
+            throw new UpdateRejectedException(STALE);
+    }
+
+    private static List<Membership> candidates(ValidatedDatabase db, DraftSeed seed, Set<Long> inactive) {
+        try {
+            return new SqliteDatabase(db).transaction(false, c -> {
+                var game = GameService.game(c, seed.gameId());
+                if (game.totalRounds() != seed.totalRounds() || game.nextRoundNo() == null
+                        || game.nextRoundNo() != seed.roundNo()) throw new UpdateRejectedException(STALE);
+                try (var query = c.prepareStatement("""
+                        SELECT p.player_id, p.is_active FROM game_players gp
+                        JOIN players p USING(player_id) WHERE gp.game_id=?
+                        """)) {
+                    query.setLong(1, game.gameId());
+                    int count = 0;
+                    try (var rows = query.executeQuery()) {
+                        while (rows.next()) {
+                            if (!rows.getBoolean(2)) inactive.add(rows.getLong(1));
+                            count++;
+                        }
+                    }
+                    if (count != game.participants().size()) throw new UpdateRejectedException(STALE);
+                }
+                return game.participants();
+            });
+        } catch (SQLException | IOException | IllegalArgumentException | IllegalStateException unavailable) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "試合と担当者を取得できません。");
+        }
+    }
+
+    public Participants participants(Caller caller, UUID id) throws Exception {
+        return guard.withUpdateDatabase(db -> {
+            var view = service.view(caller);
+            var draft = activeDraft(view, id);
+            requireWaiting(draft.mode(), draft.data().input());
+            Set<Long> inactive = new HashSet<>();
+            var members = candidates(db, draft.data(), inactive);
+            return new Participants(draft, view.operation(), dealer(draft.data().roundNo()), members, Set.copyOf(inactive));
+        });
+    }
+
+    static List<Membership> assigned(List<Membership> members, List<Long> ids) {
+        if (ids.size() != 3 || ids.stream().anyMatch(id -> id <= 0) || ids.stream().distinct().count() != 3)
+            return List.of();
+        return members.stream().filter(p -> ids.get(p.seatNo() - 1) == p.playerId()).toList();
+    }
+
+    public boolean confirmParticipants(Caller caller, FormStore.Form form, List<Long> ids) throws Exception {
+        if (form.kind() != FormStore.Kind.DRAFT) throw new UpdateRejectedException(STALE);
+        var selected = List.copyOf(ids);
+        return guard.withUpdateDatabase(db -> {
+            var drafts = service.drafts();
+            var valid = new boolean[1];
+            return service.submit(caller, form, Action.UPDATE_INPUT, null, new byte[0], () -> {
+                var entry = drafts.find(form.id());
+                requireWaiting(entry.mode, entry.data.input());
+                valid[0] = assigned(candidates(db, entry.data, new HashSet<>()), selected).size() == 3;
+            }, command -> {
+                if (!valid[0]) return new Completion<>(CompletionKind.INPUT_INVALID, false);
+                drafts.retainInput(command.update(), form.id(),
+                        new Input(selected, List.of(), List.of(), null, Stage.NEW, null, true));
+                return new Completion<>(CompletionKind.SUCCESS, true);
+            }).value();
+        });
+    }
+
+    public ReturnContext cancelEdit(Caller caller, FormStore.Form form) throws Exception {
+        if (form.kind() != FormStore.Kind.DRAFT) throw new UpdateRejectedException(STALE);
+        var drafts = service.drafts();
+        return guard.withUpdateDatabase(db ->
+                service.submit(caller, form, Action.CANCEL_EDIT, null, new byte[0], () -> {
+                    var entry = drafts.find(form.id());
+                    var back = entry.data.returnContext();
+                    if (back.screen() == Screen.S02) {
+                        if (entry.origin == null || !entry.origin.draft().id().equals(back.originDraftId()))
+                            throw new UpdateRejectedException(STALE);
+                        drafts.validateNewReference(entry.origin.draft());
+                    } else if (back.screen() != Screen.S10 || back.gameId() == null)
+                        throw new UpdateRejectedException(STALE);
+                }, command -> {
+                    var back = drafts.find(form.id()).data.returnContext();
+                    drafts.cancelEdit(command.update(), form.id());
+                    return new Completion<>(CompletionKind.SUCCESS, back);
+                }).value());
+    }
+
     // The distribution is immutable. Decode each master path once, before enabling input.
     private boolean readable(String path) {
         try (var bytes = resources.getResource("classpath:/static/img/" + path).getInputStream();
@@ -79,9 +191,8 @@ public class CardInputService {
             table = new SqliteDatabase(db).transaction(false, connection -> {
                 var game = GameService.game(connection, seed.gameId());
                 var ids = seed.input().playersBySeat();
-                var seats = game.participants().stream()
-                        .filter(p -> ids.get(p.seatNo() - 1) == p.playerId()).toList();
-                if (game.totalRounds() != seed.totalRounds() || seats.size() != 3 || ids.stream().distinct().count() != 3)
+                var seats = assigned(game.participants(), ids);
+                if (game.totalRounds() != seed.totalRounds() || seats.size() != 3)
                     throw new UpdateRejectedException(PARTICIPANTS_REQUIRED);
                 return new Table(SqliteDatabase.loadMaster(connection), seats,
                         game.status(), game.confirmedRoundCount());
@@ -99,6 +210,19 @@ public class CardInputService {
         return table;
     }
 
+    private static DraftView activeDraft(RoundDraftService.View view, UUID id) {
+        var op = view.operation();
+        if (op.recoveryRequired()) throw new UpdateRejectedException(RECOVERY_REQUIRED);
+        if (op.inProgress()) throw new UpdateRejectedException(BUSY);
+        if (op.ownership() == UpdateView.Ownership.EXPIRED) throw new UpdateRejectedException(EXPIRED);
+        var edit = view.inputs().edit();
+        if (edit != null && view.inputs().fresh() != null && view.inputs().fresh().id().equals(id))
+            throw new UpdateRejectedException(EDIT_BLOCKED);
+        var draft = edit == null ? view.inputs().fresh() : edit;
+        if (draft == null || !draft.id().equals(id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return draft;
+    }
+
     public Board board(Caller caller, UUID id, String page) throws Exception {
         return board(caller, id, page, null, null);
     }
@@ -107,12 +231,7 @@ public class CardInputService {
         return guard.withUpdateDatabase(db -> {
             var view = service.view(caller);
             var op = view.operation();
-            if (op.recoveryRequired()) throw new UpdateRejectedException(RECOVERY_REQUIRED);
-            if (op.inProgress()) throw new UpdateRejectedException(BUSY);
-            if (op.ownership() == UpdateView.Ownership.EXPIRED) throw new UpdateRejectedException(EXPIRED);
-            var edit = view.inputs().edit();
-            var draft = edit == null ? view.inputs().fresh() : edit;
-            if (draft == null || !draft.id().equals(id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            var draft = activeDraft(view, id);
             Input input = draft.data().input();
             if (!input.participantsConfirmed()) throw new UpdateRejectedException(PARTICIPANTS_REQUIRED);
             if (!CardSelection.canOpen(input, page, draft.revision())) throw new UpdateRejectedException(STALE);
@@ -125,7 +244,8 @@ public class CardInputService {
             boolean a = page.equals("a");
             boolean c = page.equals("c");
             boolean review = page.equals("confirm");
-            var selected = c || review ? CardSelection.complement(master, input) : CardSelection.displayed(input, a);
+            var selected = review ? CardSelection.confirmedRound(master, draft).capturedCards().get(2).cardIds()
+                    : c ? CardSelection.complement(master, input) : CardSelection.displayed(input, a);
             if (a && input.pendingAError() != null) {
                 // Render only checkable cards. The rejected sequence remains intact in the draft and error.
                 var rejected = selected;
@@ -149,7 +269,7 @@ public class CardInputService {
                         effect.remaining().size(), service.issue(caller, form, Action.UPDATE_INPUT));
             }
             var confirmation = c ? service.issue(caller, form, Action.UPDATE_INPUT) : null;
-            String dealer = List.of("A", "B", "C").get(DealerRotation.seatNo(draft.data().roundNo()) - 1);
+            String dealer = dealer(draft.data().roundNo());
             return new Board(draft, op, page, dealer, table.seats(), table.status(), table.savedRounds(),
                     months, selected, unavailable, a && input.pendingACardIds() != null
                     && input.pendingAError() == null && CardSelection.hasDependentInput(input),

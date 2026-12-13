@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('3人の担当者確認')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main class="round" th:with="round=${draft.data.roundNo}">
+  <h1 th:text="|第${round}回戦の担当者確認|"></h1>
+  <p class="eyebrow" th:text="|試合番号 ${draft.data.gameId} · 全${draft.data.totalRounds}回戦 · 親 ${board.dealer}|"></p>
+  <h2>担当者の候補（未確認）</h2>
+  <p>各枠の担当者を固定名と登録番号で確認してください。候補のまま進む場合も確認が必要です。</p>
+  <p th:if="${submitted != null}" role="alert">各枠に所属する異なる3人を選んでください。</p>
+  <form method="post" th:action="@{/drafts/{id}/participants(id=${draft.id})}">
+    <th:block th:replace="~{fragments/card-review :: version}"></th:block>
+    <p th:each="seat : ${#numbers.sequence(1,3)}"
+       th:with="letter=${'ABC'.substring(seat - 1, seat)}, chosen=${submitted == null ? board.candidate(seat) : submitted[seat - 1]}">
+      <label><strong th:text="|${letter}枠|"></strong>
+        <select required th:name="|player${letter}Id|">
+          <option value="">担当者を選択してください</option>
+          <option th:each="p : ${board.options(seat)}" th:value="${p.playerId}" th:selected="${p.playerId == chosen}"
+                  th:text="|登録番号 ${p.playerId}${board.inactive.contains(p.playerId) ? '（無効化済み・既存所属者）' : ''}　${p.nameAtGame}|"></option>
+        </select>
+      </label>
+      <small th:each="p : ${board.options(seat)}" th:if="${p.nameAtGame.length() > 24}">
+        <br><span th:text="|登録番号 ${p.playerId} の固定名　${p.nameAtGame}|"></span>
+      </small>
+    </p>
+    <div class="navigation">
+      <button class="button">この3人で入力へ</button>
+      <a th:href="@{/}">開始画面へ／操作終了へ</a>
+    </div>
+  </form>
+  <p class="card-note">サーバーへの入力操作が30分間ない場合、操作セッションが終了します。</p>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+</body></html>

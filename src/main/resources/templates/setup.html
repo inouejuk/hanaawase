@@ -23,6 +23,7 @@
       <input type="hidden" name="bootId" th:value="${op.bootId}"><input type="hidden" name="generation" th:value="${op.generation}">
       <input type="hidden" name="id" th:value="${fresh == null ? setup.setupId : fresh.id}"><input type="hidden" name="revision" th:value="${fresh == null ? setup.revision : fresh.revision}">
       <input th:if="${fresh != null}" type="hidden" name="gameId" th:value="${fresh.data.gameId}">
+      <input th:if="${fresh != null}" type="hidden" name="roundNo" th:value="${fresh.data.roundNo}">
       <label th:if="${fresh != null}"><input type="checkbox" name="approved" value="true" required>試合<span th:text="${fresh.data.gameId}"></span>の未保存入力を破棄して終了する</label>
       <button>操作セッションを終了する</button>
     </form>
@@ -56,7 +57,13 @@
       <button id="start-game" name="command" value="start" disabled>この3人で試合を始める</button>
     </form>
   </section>
-  <p th:if="${fresh != null}"><a th:href="@{/drafts/{id}/a(id=${fresh.id})}">第1回戦の入力状態に戻る</a></p>
+  <p th:if="${writable and fresh != null}">
+    <a th:href="@{/drafts/{id}/{page}(id=${fresh.id},page=${fresh.data.input.participantsConfirmed ? 'a' : 'participants'})}"
+       th:text="|第${fresh.data.roundNo}回戦の入力状態に戻る|"></a>
+  </p>
+  <p th:if="${edit != null and !op.inProgress and !op.recoveryRequired}">
+    <a th:href="@{/drafts/{id}/a(id=${edit.id})}" th:text="|第${edit.data.roundNo}回戦の修正に戻る|"></a>
+  </p>
   <p><a th:href="@{/games}">保存した試合を再開（準備中）</a></p>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>

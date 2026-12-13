@@ -55,6 +55,27 @@ class CardSelectionTest {
         }
     }
 
+    @Test void handoffRequiresCurrentConfirmationAndNoPendingSelectionEvenWhenEmpty() {
+        var a = List.of(1, 2);
+        var b = List.of(5, 6);
+        for (var invalid : List.of(
+                new Input(PLAYERS, a, b, null, Stage.C_CONFIRMED, 6L, true),
+                new Input(PLAYERS, a, b, null, Stage.C_CONFIRMED, null, true),
+                new Input(PLAYERS, a, b, null, Stage.C_CONFIRMED, 7L, false),
+                new Input(PLAYERS, a, b, null, Stage.B_VALID, 7L, true),
+                new Input(PLAYERS, a, b, List.of(), null, Stage.C_CONFIRMED, 7L, true),
+                new Input(PLAYERS, a, b, null, List.of(), Stage.C_CONFIRMED, 7L, true),
+                new Input(List.of(2L, 1L, 2L), a, b, null, Stage.C_CONFIRMED, 7L, true))) {
+            var data = new DraftSeed(5, 2, 6, invalid, new BaseSnapshot("f".repeat(64)),
+                    new ReturnContext(Screen.S01, null, null, null, 0));
+            for (Mode mode : Mode.values()) {
+                var draft = new DraftView(java.util.UUID.randomUUID(), mode, 7L, data, null);
+                assertThatThrownBy(() -> CardSelection.confirmedRound(master, draft))
+                        .isInstanceOf(UpdateRejectedException.class);
+            }
+        }
+    }
+
     @Test void evenTotalDoesNotHideOddMonths() {
         for (boolean a : List.of(true, false)) {
             var input = next(a ? EMPTY : next(EMPTY, true, List.of()).input(), a, List.of(1, 5)).input();

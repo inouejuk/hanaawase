@@ -9,8 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
 import jp.hanaawase.persistence.GameService;
+import jp.hanaawase.persistence.GameSnapshot;
 import jp.hanaawase.persistence.SqliteDatabase;
+import jp.hanaawase.scoring.ScoreModels.PlayerCards;
+import jp.hanaawase.scoring.ScoreModels.RoundInput;
 import jp.hanaawase.web.application.InputModels.*;
+import jp.hanaawase.web.application.RoundDraftService;
 import jp.hanaawase.web.application.UpdateCoordinator;
 import org.junit.jupiter.api.Test;
 
@@ -77,6 +81,23 @@ class DistributionBrowserIT {
                 }
                 assertThatThrownBy(() -> page.navigate(startupStatusUrl)).isInstanceOf(PlaywrightException.class)
                         .hasMessageContaining("ERR_CONNECTION_REFUSED");
+                if (WINDOWS) {
+                    // The fixture has finished all five allocations and stopped the application.
+                    var counts = new SqliteDatabase(database(home)).transaction(false, connection -> {
+                        try (var statement = connection.createStatement();
+                             var rows = statement.executeQuery("""
+                                     SELECT (SELECT COUNT(*) FROM games), (SELECT COUNT(*) FROM rounds),
+                                         (SELECT COUNT(*) FROM round_results), (SELECT COUNT(*) FROM captured_cards),
+                                         (SELECT COUNT(*) FROM round_yaku_results)
+                                     """)) {
+                            org.assertj.core.api.Assertions.assertThat(rows.next()).isTrue();
+                            return List.of(rows.getInt(1), rows.getInt(2), rows.getInt(3), rows.getInt(4), rows.getInt(5));
+                        }
+                    });
+                    org.assertj.core.api.Assertions.assertThat(counts).containsExactly(7, 0, 0, 0, 0);
+                    Files.writeString(report("browser-round-counts.txt"),
+                            "games, rounds, round_results, captured_cards, round_yaku_results: " + counts + "\n");
+                }
                 org.assertj.core.api.Assertions.assertThat(seen).contains("/startup", "/startup/status",
                         "/css/common.css", "/img/cards/01.png", "/card-credits.html");
                 org.assertj.core.api.Assertions.assertThat(external).isEmpty();
@@ -249,6 +270,16 @@ class DistributionBrowserIT {
         page.locator(".card").nth(4).click();
         page.locator("#advance").click();
         assertThat(page.locator("#summary a")).hasText("2月（1枚）");
+        page.locator("button[value=setup]").click();
+        page.locator("[data-id='1'] a[href$='/stats']").click();
+        assertThat(page.locator("main")).containsText("この画面は準備中です");
+        page.getByText("プレイヤー一覧へ戻る").click();
+        page.getByText("第1回戦の入力状態に戻る").click();
+        assertThat(page).hasURL(a);
+        page.locator("#advance").click();
+        assertThat(page).hasURL(root + "b");
+        assertThat(page.locator("#summary a")).hasText("2月（1枚）");
+        assertThat(page.locator(".card input").nth(4)).isChecked();
         page.locator("button[value=a]").click();
         assertThat(page.locator(".card input:checked")).hasCount(2);
         page.locator(".card").nth(4).click();
@@ -473,11 +504,15 @@ class DistributionBrowserIT {
         if (!WINDOWS) return; // Formal READY requires the Windows provider.
         var fixture = new WebReadinessIntegrationTest();
         fixture.setup();
-        SqliteDatabase.initialize(fixture.db, ROOT);
+        var database = SqliteDatabase.initialize(fixture.db, ROOT);
         var cli = new GameService(fixture.db);
         for (String name : List.of("甲", "乙", "丙")) cli.registerPlayer(name);
         var players = List.of(1L, 2L, 3L);
         cli.startGame(6, players);
+        cli.startGame(6, players);
+        cli.saveRound(new RoundInput(2, 1, List.of(new PlayerCards(1, ALL.subList(0, 16)),
+                new PlayerCards(2, ALL.subList(16, 32)), new PlayerCards(3, ALL.subList(32, 48)))), false);
+        var snapshot = database.transaction(false, c -> new BaseSnapshot(GameSnapshot.fingerprint(c, 2)));
         var before = Files.readAllBytes(fixture.db);
         var temp = Files.createDirectory(fixture.root.resolve("browser-tmp")).toString();
         try (var web = fixture.new Web(new ApplicationLifecycle(fixture.home, fixture.db.toString()));
@@ -492,6 +527,8 @@ class DistributionBrowserIT {
             page.navigate(base + "/__readiness_csrf");
             var owner = UpdateCoordinator.caller(web.probe().session);
             var service = web.service();
+            verifyNewAndEdit(page, base, service, owner, players, snapshot);
+            org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(fixture.db)).isEqualTo(before);
             service.coordinator().start(owner);
             var start = service.prepareAction(owner, Action.START_EDIT, Target.round(1, 2));
             var seed = new DraftSeed(1, 2, 6, new Input(players, List.of(), List.of(), null, Stage.NEW, null, true),
@@ -503,8 +540,7 @@ class DistributionBrowserIT {
             page.navigate(root + "a");
             assertThat(page.locator("h1")).hasText("第2回戦を修正中");
             assertThat(page.locator("main")).containsText("親 B");
-            assertThat(page.locator(".round-actions, button[value=setup]")).hasCount(0);
-            assertThat(page.getByText("修正を取り消す")).isDisabled();
+            assertCancelNeedsConfirmation(page);
             try (var second = browser.newContext()) {
                 var other = second.newPage();
                 other.navigate(base + "/__readiness_csrf");
@@ -537,8 +573,193 @@ class DistributionBrowserIT {
             var edit = service.view(owner).inputs().edit();
             org.assertj.core.api.Assertions.assertThat(edit.data().input().stage()).isEqualTo(Stage.C_CONFIRMED);
             org.assertj.core.api.Assertions.assertThat(edit.data().input().confirmedRevision()).isEqualTo(edit.revision());
+            page.locator(CANCEL + " [name=confirmed]").check();
+            var cancelled = page.request().post(root + "cancel-edit", com.microsoft.playwright.options.RequestOptions.create()
+                    .setHeader("Content-Type", "application/x-www-form-urlencoded")
+                    .setData(formData(page, CANCEL)).setMaxRedirects(0));
+            org.assertj.core.api.Assertions.assertThat(cancelled.status()).isEqualTo(303);
+            // S10 itself is a later step. Only check the server-selected return destination.
+            org.assertj.core.api.Assertions.assertThat(URI.create(base).resolve(cancelled.headers().get("location")).toString())
+                    .isEqualTo(base + "/games/1/history");
+            org.assertj.core.api.Assertions.assertThat(service.view(owner).inputs().edit()).isNull();
         }
         org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(fixture.db)).isEqualTo(before);
+    }
+
+    /** G6 with Q saved. Only the creation of NEW and EDIT is fixture code. */
+    private static void verifyNewAndEdit(Page page, String base, RoundDraftService service,
+            UpdateCoordinator.Caller owner, List<Long> players, BaseSnapshot snapshot) throws Exception {
+        service.coordinator().start(owner);
+        var resume = service.prepareAction(owner, Action.RESUME_GAME, Target.game(2));
+        var waiting = new DraftSeed(2, 2, 6, new Input(players, List.of(), List.of(), null, Stage.NEW, null, false),
+                snapshot, new ReturnContext(Screen.S01, null, null, null, 0));
+        var id = service.submit(owner, resume, Action.RESUME_GAME, null, new byte[0], command ->
+                new UpdateCoordinator.Completion<>(UpdateCoordinator.CompletionKind.SUCCESS,
+                        service.drafts().createNew(command.update(), () -> waiting))).value();
+        String root = base + "/drafts/" + id + "/";
+        page.navigate(base + "/");
+        var untouched = service.view(owner);
+        page.locator("a[href$='/participants']").click();
+        assertThat(page).hasURL(root + "participants");
+        assertThat(page.locator("main")).containsText("未確認");
+        assertThat(page.locator("main")).containsText("親 B");
+        assertThat(page.locator("[name=playerAId]")).hasValue("1");
+        assertThat(page.locator("[name=playerBId]")).hasValue("2");
+        assertThat(page.locator("[name=playerCId]")).hasValue("3");
+        for (var path : List.of("a", "b", "c", "confirm"))
+            org.assertj.core.api.Assertions.assertThat(page.request().get(root + path).status()).isEqualTo(409);
+        String participants = "form[action$='/participants']";
+        assertThat(page.locator(participants + " button")).hasText("この3人で入力へ");
+        String unchanged = formData(page, participants);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "participants",
+                unchanged.replaceFirst("_csrf=[^&]+", ""))).isEqualTo(403);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "commit", unchanged)).isEqualTo(503);
+        String version = unchanged.replaceAll("&?player[ABC]Id=[0-9]+", "");
+        checkPost(page, root, version + "&from=a&cardIds=present&cardIds=1&cardIds=2", "b", 409);
+        org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(untouched);
+        for (String wrong : List.of(unchanged.replace("roundNo=2", "roundNo=1"),
+                unchanged.replace("gameId=2", "gameId=1"))) {
+            org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "participants", wrong)).isEqualTo(409);
+        }
+        var invalid = page.request().post(root + "participants", com.microsoft.playwright.options.RequestOptions.create()
+                .setHeader("Content-Type", "application/x-www-form-urlencoded")
+                .setData(unchanged.replace("playerBId=2", "playerBId=1")).setMaxRedirects(0));
+        org.assertj.core.api.Assertions.assertThat(invalid.status()).isEqualTo(400);
+        org.assertj.core.api.Assertions.assertThat(invalid.text()).contains("各枠に所属する異なる3人");
+        org.assertj.core.api.Assertions.assertThat(service.view(owner).inputs().fresh().data()).isEqualTo(waiting);
+        page.reload();
+        page.screenshot(new Page.ScreenshotOptions().setPath(report("participants.png")));
+        var posted = page.waitForResponse(r -> r.url().equals(root + "participants") && r.request().method().equals("POST"),
+                () -> page.locator(participants + " button").click());
+        org.assertj.core.api.Assertions.assertThat(posted.status()).isEqualTo(303);
+        assertThat(page).hasURL(root + "a");
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "participants", unchanged)).isEqualTo(409);
+        for (int width : List.of(768, 1024, 1280)) {
+            page.setViewportSize(width, 800);
+            assertThat(page.locator("h1")).hasText("第2回戦");
+            assertThat(page.locator("main")).containsText("試合番号 2");
+            assertThat(page.locator("main")).containsText("親 B");
+            assertThat(page.locator(".assigned li")).hasText(new String[]{
+                    "A　甲（登録番号 1）", "B　乙（登録番号 2）", "C　丙（登録番号 3）"});
+            assertThat(page.locator(".round-actions button:disabled")).hasText(new String[]{"履歴", "再開", "修正", "代打"});
+            assertThat(page.locator("main")).containsText("4機能は準備中");
+            var columns = page.locator(".round-actions button").evaluateAll("""
+                    buttons => {
+                      if (buttons.some(b => b.offsetHeight < 44 || b.offsetWidth < 44)) throw Error('small button');
+                      return new Set(buttons.map(b => b.offsetLeft)).size;
+                    }
+                    """);
+            org.assertj.core.api.Assertions.assertThat(columns).isEqualTo(width == 768 ? 2 : 4);
+            page.screenshot(new Page.ScreenshotOptions().setPath(report("s02-round2-" + width + ".png")));
+        }
+        // N. Local selection and read-only navigation cannot renew the operation lease.
+        var initial = service.view(owner);
+        page.locator(".card").nth(0).click();
+        page.locator(".card").nth(1).click();
+        org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(initial);
+        page.locator("#advance").click();
+        for (int i = 4; i < 8; i++) page.locator(".card").nth(i).click();
+        page.locator("#advance").click();
+        assertThat(page.locator("#remaining")).containsText("42枚");
+        var atC = service.view(owner);
+        page.getByText("開始画面へ／操作終了へ").click();
+        assertThat(page).hasURL(base + "/");
+        page.locator("a[href$='/a']").click();
+        assertThat(page).hasURL(root + "a");
+        org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(atC);
+        page.locator("#advance").click();
+        page.locator("#advance").click();
+        page.locator("#advance").click();
+        verifyHands(page, List.of(1, 2), List.of(5, 6, 7, 8));
+        var confirmed = service.view(owner).inputs().fresh();
+        page.getByText("Aを編集").click();
+        page.locator(".card").nth(2).click();
+        page.locator("button[value=setup]").click();
+        assertThat(page).hasURL(base + "/");
+        var origin = service.view(owner).inputs().fresh();
+        var expected = new Input(players, List.of(1, 2), List.of(5, 6, 7, 8), List.of(1, 2, 3),
+                Stage.C_CONFIRMED, confirmed.revision(), true);
+        org.assertj.core.api.Assertions.assertThat(origin.data()).isEqualTo(
+                new DraftSeed(2, 2, 6, expected, snapshot, waiting.returnContext()));
+        // Cancel both replacement and end by leaving without consent.
+        for (int player = 1; player <= 3; player++)
+            page.locator("[data-id='" + player + "'] .select-player").click();
+        page.locator("#start-game").click();
+        assertThat(page.locator("[name=approved]")).not().isChecked();
+        page.getByText("取り消して戻る").click();
+        assertThat(page.locator("form[action$='/session/end'] [name=approved]")).not().isChecked();
+        page.getByText("操作セッションを終了する").click();
+        page.locator("a[href$='/a']").click();
+        assertThat(page).hasURL(root + "a");
+        assertThat(page.locator("#summary a")).hasText("1月（3枚）");
+        org.assertj.core.api.Assertions.assertThat(service.view(owner).inputs().fresh()).isEqualTo(origin);
+        org.assertj.core.api.Assertions.assertThat(page.request().get(root + "confirm").status()).isEqualTo(409);
+        verifyOriginProtection(page, base, service, owner, origin);
+        page.locator("button[value=setup]").click();
+        page.locator("[name=approved]").check();
+        page.getByText("操作セッションを終了する").click();
+        assertThat(page.getByText("操作を開始する")).isVisible();
+        org.assertj.core.api.Assertions.assertThat(service.view(owner).inputs().fresh()).isNull();
+    }
+
+    private static final String CANCEL = "form[action$='/cancel-edit']";
+
+    private static void assertCancelNeedsConfirmation(Page page) {
+        assertThat(page.locator(".round-actions, button[value=setup]")).hasCount(0);
+        assertThat(page.locator(CANCEL + " button")).hasText("修正を取り消す");
+        assertThat(page.locator(CANCEL + " [name=confirmed]")).not().isChecked();
+        org.assertj.core.api.Assertions.assertThat(page.locator(CANCEL).evaluate("form => form.checkValidity()"))
+                .isEqualTo(false);
+    }
+
+    private static void verifyOriginProtection(Page page, String base, RoundDraftService service,
+            UpdateCoordinator.Caller owner, DraftView origin) {
+        String originUrl = page.url();
+        String stale = formData(page);
+        var action = service.prepareAction(owner, Action.START_EDIT, Target.round(2, 1));
+        var input = new Input(origin.data().input().playersBySeat(), ALL.subList(0, 16), ALL.subList(16, 32),
+                null, Stage.B_VALID, null, true);
+        var seed = new DraftSeed(2, 1, 6, input, origin.data().baseSnapshot(),
+                new ReturnContext(Screen.S02, origin.id(), 2L, 2, 0));
+        var edit = service.submit(owner, action, Action.START_EDIT, null, new byte[0], command ->
+                new UpdateCoordinator.Completion<>(UpdateCoordinator.CompletionKind.SUCCESS,
+                        service.drafts().createEdit(command.update(), new DraftRef(origin.id(), origin.revision()),
+                                () -> seed))).value();
+        String root = base + "/drafts/" + edit + "/";
+        checkPost(page, base + "/drafts/" + origin.id() + "/", stale, "b", 409);
+        page.navigate(root + "a");
+        assertCancelNeedsConfirmation(page);
+        checkPost(page, root, formData(page), "setup", 409);
+        page.locator(CANCEL + " [name=confirmed]").check();
+        String prior = formData(page, CANCEL);
+        page.locator(".card").nth(16).click();
+        page.locator(".card").nth(17).click();
+        page.locator("#advance").click();
+        page.locator("#impact button[value=approve]").click();
+        assertCancelNeedsConfirmation(page);
+        assertThat(page.locator(".card input:checked")).hasCount(14);
+        page.locator("#advance").click();
+        assertCancelNeedsConfirmation(page);
+        page.locator("#advance").click();
+        verifyHands(page, ALL.subList(0, 18), ALL.subList(18, 32));
+        assertCancelNeedsConfirmation(page);
+        var current = service.view(owner);
+        org.assertj.core.api.Assertions.assertThat(current.inputs().fresh()).isEqualTo(origin);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "cancel-edit", prior)).isEqualTo(409);
+        page.locator(CANCEL + " [name=confirmed]").check();
+        String cancel = formData(page, CANCEL);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "cancel-edit",
+                cancel.replace("confirmed=yes", "confirmed=no"))).isEqualTo(400);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "cancel-edit",
+                cancel.replaceFirst("_csrf=[^&]+", ""))).isEqualTo(403);
+        org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(current);
+        page.locator(CANCEL + " button").click();
+        assertThat(page).hasURL(originUrl);
+        assertThat(page.locator("#summary a")).hasText("1月（3枚）");
+        var after = service.view(owner).inputs();
+        org.assertj.core.api.Assertions.assertThat(after.fresh()).isEqualTo(origin);
+        org.assertj.core.api.Assertions.assertThat(after.edit()).isNull();
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "cancel-edit", cancel)).isEqualTo(409);
     }
 
     /** P2-C74-02 MODD3 begins with an unfinished B, created by going back in the browser. */
