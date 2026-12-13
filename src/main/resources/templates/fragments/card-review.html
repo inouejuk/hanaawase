@@ -84,11 +84,28 @@
       <noscript><button name="confirmed" value="yes">実物と一致したので3人の取り札を確認</button></noscript>
     </form>
     <a th:if="${review}" th:href="@{/drafts/{id}/c(id=${draft.id})}">Cの確認に戻る</a>
-    <button th:if="${review}" class="button" type="button" id="commit" disabled
-            th:text="${editing ? '第' + round + '回戦を更新する' : 'この内容で確定して計算'}"></button>
+    <form th:if="${review and !editing and commitToken != null}" id="commit-round" method="post"
+          th:action="@{/drafts/{id}/commit(id=${draft.id})}">
+      <th:block th:replace="~{:: version}"></th:block>
+      <input type="hidden" name="operationToken" th:value="${commitToken.value()}">
+      <input type="hidden" name="inquiryId" th:value="${commitToken.inquiryId()}">
+      <button class="button" id="commit" type="submit" disabled>この内容で確定して計算</button>
+      <noscript><button type="submit">この内容で確定して計算</button></noscript>
+    </form>
+    <button th:if="${review and editing}" class="button" type="button" id="commit" disabled
+            th:text="|第${round}回戦を更新する（準備中）|"></button>
     <a th:unless="${editing}" th:href="@{/}">開始画面へ／操作終了へ</a>
   </nav>
-  <p th:if="${review}" class="verify-question">得点計算と回戦の保存・更新は未実装です。まだ確定できません。</p>
+  <p th:if="${review and editing}" class="verify-question">回戦の修正保存は未実装です。</p>
+  <section th:if="${review and !editing and commitToken != null}" aria-label="保存状況">
+    <p id="commit-progress" role="status">確定すると、この回戦の取り札と得点を保存します。</p>
+    <p>応答が途切れたときは再送せず、保存状況を確認してください。受付後は開始画面からも直近の操作を確認できます。</p>
+    <nav class="navigation" aria-label="保存状況の確認">
+      <a id="commit-status" target="_blank" rel="noopener"
+         th:href="@{/operations/{id}/status(id=${commitToken.inquiryId()})}">保存状況を確認（別タブ）</a>
+      <a target="_blank" rel="noopener" th:href="@{/operations/{id}/recovery(id=${commitToken.inquiryId()})}">復旧手順（別タブ）</a>
+    </nav>
+  </section>
 </th:block>
 </body>
 </html>

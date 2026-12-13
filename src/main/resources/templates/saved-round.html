@@ -1,15 +1,58 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/common :: head('保存済みの回戦')}"></head>
+<head th:replace="~{fragments/common :: head('回戦結果')}"></head>
 <body>
 <header th:replace="~{fragments/common :: header}"></header>
-<main id="main">
-  <h1>保存済みの回戦</h1>
-  <p th:text="|試合番号 ${round.gameId}　第${round.roundNo}回戦|"></p>
-  <ul>
-    <li th:each="player : ${round.results}" th:text="|${player.nameAtGame}　${player.score.roundScore}点|"></li>
-  </ul>
-  <a th:href="@{/}">プレイヤー一覧へ戻る</a>
+<main id="main" class="round">
+  <div class="round-title">
+    <h1>回戦結果</h1>
+    <p class="eyebrow" th:text="|試合番号 ${round.gameId}　第${round.roundNo}回戦／${totalRounds}|"></p>
+    <strong class="validated" th:unless="${stopped or processing}">保存済み</strong>
+  </div>
+  <p th:if="${stopped}" role="alert">更新を停止しています。現在の記録を表示していますが、この画面だけでは操作の成否は判定できません。再送せず、操作状況を確認してサーバーを再起動してください。</p>
+  <p th:if="${processing and !stopped}" role="status">更新処理中です。現在の記録を表示しています。再送せず、操作状況を確認してください。</p>
+  <p id="current-dealer" th:text="|今回の親　${'ABC'.substring(dealer.seatNo - 1, dealer.seatNo)}　${dealer.nameAtGame}|"></p>
+  <div id="saved-round">
+    <section class="result-seat" th:each="player : ${round.results}"
+             th:with="seat=${'ABC'.substring(player.seatNo - 1, player.seatNo)}, score=${player.score}"
+             th:attr="data-seat=${seat}">
+      <h2><span th:text="${seat}"></span>　<span class="player-name" th:text="${player.nameAtGame}"></span>
+        <small th:text="|登録番号 ${player.playerId}|"></small>
+      </h2>
+      <dl>
+        <dt>取り札枚数</dt><dd class="card-count" th:text="|${score.cardCount}枚|"></dd>
+        <dt>札点</dt><dd class="card-points" th:text="|${score.cardPoints}点|"></dd>
+        <dt>役点</dt><dd class="yaku-points" th:text="|${score.yakuPoints}点|"></dd>
+        <dt>回戦得点</dt>
+        <dd class="round-score" th:text="${(score.roundScore > 0 ? '+' : '') + score.roundScore + '点'}"></dd>
+      </dl>
+      <div class="roles">
+        <h3>成立役の内訳</h3>
+        <p th:if="${player.roles.empty}">成立役なし</p>
+        <ul th:unless="${player.roles.empty}">
+          <li th:each="role : ${player.roles}" th:classappend="${!role.applied} ? 'excluded'">
+            <span th:text="${role.name}"></span>
+            <span th:text="|${role.points}点|"></span>
+            <span th:text="${role.applied ? '加算' : '加算対象外'}"></span>
+          </li>
+        </ul>
+        <details th:unless="${player.cardIds.empty}">
+          <summary>取り札IDを確認</summary>
+          <p th:text="${#strings.listJoin(player.cardIds, '・')}"></p>
+        </details>
+      </div>
+    </section>
+  </div>
+  <p id="round-total" class="validated" th:text="|3人の回戦得点合計　${scoreTotal}点|"></p>
+  <p id="next-dealer">
+    <strong th:if="${nextDealer == null}">次回戦なし</strong>
+    <strong th:if="${nextDealer != null}"
+            th:text="|次回戦　第${nextDealer.roundNo}回戦 · 親 ${'ABC'.substring(nextDealer.seatNo - 1, nextDealer.seatNo)}（担当者未確認）|"></strong>
+  </p>
+  <nav class="navigation" aria-label="回戦結果からの移動">
+    <button id="standings" class="button" type="button" disabled>累計得点を見る（準備中）</button>
+    <a th:href="@{/}">プレイヤー一覧へ戻る</a>
+  </nav>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>
 </body>

@@ -358,7 +358,8 @@ public final class GameService {
 
     private record StoredScore(long playerId, int seatNo, long cardPoints, long yakuPoints, long roundScore) { }
 
-    private static RoundView round(Connection c, Game game, int roundNo) throws SQLException {
+    /** Read with the Game loaded by game(c, gameId) in this same transaction. */
+    public static RoundView round(Connection c, Game game, int roundNo) throws SQLException {
         if (!roundNumbers(c, game.gameId()).contains(roundNo)) throw new IllegalArgumentException("Round does not exist");
         List<StoredScore> saved = query(c, "SELECT * FROM round_results WHERE game_id=? AND round_no=? ORDER BY seat_no",
                 r -> new StoredScore(r.getLong("player_id"), r.getInt("seat_no"), r.getLong("card_points"),

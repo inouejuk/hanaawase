@@ -104,3 +104,24 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .round-actions { grid-template-columns: repeat(2, 1fr); }
   .months { grid-template-columns: 1fr; }
 }
+
+#saved-round { display: grid; column-gap: 1rem; margin: 1rem 0; font-variant-numeric: tabular-nums; }
+.result-seat { border: 1px solid #b5b9aa; border-radius: .4rem; background: white; min-width: 0; }
+.result-seat h2 { margin: 0; padding: .6rem 1rem; background: #e2ecdf; color: #213f2a; }
+.result-seat small { display: block; font-size: .9rem; font-weight: normal; }
+.result-seat dl { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: .3rem;
+  margin: .75rem 1rem 0; border-bottom: 1px solid #c4c8bd; padding-bottom: .6rem; }
+.result-seat dd { text-align: right; margin: 0; white-space: nowrap; }
+.round-score { font-size: 1.45rem; font-weight: bold; }
+.roles { padding: .75rem 1rem; }
+.roles h3, .roles ul { font-size: 1rem; list-style: none; padding: 0; margin: 0; }
+.roles li { display: grid; grid-template-columns: 1fr 3.2rem 5.2rem; gap: .4rem; padding: .25rem 0; }
+.roles li span:not(:first-child) { text-align: right; }
+.roles .excluded { color: #654a0f; background: #fbf3db; }
+.roles summary { padding: .65rem 0; color: #234b38; cursor: pointer; }
+#next-dealer { margin-top: 1rem; text-align: center; }
+@media (min-width: 60rem) {
+  #saved-round { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .result-seat { display: grid; grid-template-rows: subgrid; grid-row: span 3; }
+}
+@media (max-width: 60rem) { #saved-round { row-gap: 1rem; } }

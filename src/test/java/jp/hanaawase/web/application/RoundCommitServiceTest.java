@@ -264,6 +264,20 @@ class RoundCommitServiceTest extends RoundSaveFixture {
         assertThat(games.game(gameId).confirmedRoundCount()).isOne();
     }
 
+    @Test void lastSaveLinkIsOwnerOnlyAndReadingItDoesNotExtendTheLease() throws Exception {
+        var token = ready();
+        assertThat(rounds.lastRoundInquiry(owner)).isNull();
+        assertResult(submit(token), 1);
+        var saved = rounds.view(owner);
+        clock.now = clock.now.plusSeconds(1799);
+        assertThat(rounds.lastRoundInquiry(other)).isNull();
+        assertThat(rounds.lastRoundInquiry(owner)).isEqualTo(token.inquiryId());
+        assertThat(rounds.view(owner)).isEqualTo(saved);
+        clock.now = clock.now.plusSeconds(1);
+        assertThat(rounds.lastRoundInquiry(owner)).isNull();
+        assertThat(rounds.view(owner).operation().ownership()).isEqualTo(UpdateView.Ownership.EXPIRED);
+    }
+
     @Test void issuanceInquiryAndOwnerRejectionDoNotExtendTheThirtyMinuteLease() throws Exception {
         var token = ready();
         var before = rounds.view(owner);

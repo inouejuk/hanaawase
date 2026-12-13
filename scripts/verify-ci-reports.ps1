@@ -42,11 +42,17 @@ Write-Output $summary
 if ($totals.failures -or $totals.errors -or $totals.tests -eq $totals.skipped) { throw 'JUnit verification failed' }
 
 if ($Distribution) {
+    if ('packagedRoundCommitAndRestart' -notin $byName['DistributionBrowserIT'].testcase.name) {
+        throw 'Missing S05/S06 packaged browser check'
+    }
     if (($byName['DistributionBrowserIT'] | ForEach-Object { [int]$_.tests } | Measure-Object -Sum).Sum -lt 1) {
         throw 'No Playwright tests executed'
     }
     Get-Content -LiteralPath 'target/distribution-reports/browser-version.txt','target/distribution-reports/jar.sha256'
 } else {
+    if ('lastSaveLinkIsOwnerOnlyAndReadingItDoesNotExtendTheLease' -notin $byName['RoundCommitServiceTest'].testcase.name) {
+        throw 'Missing SAVE_NEW inquiry regression'
+    }
     if (!$Suites -and $totals.tests -lt 632) { throw 'JUnit regression count fell below the STEP05-5 baseline' }
     $phase1 = $byName['Phase1RegressionTest']
     if ([int]$phase1.tests -ne 3 -or [int]$phase1.skipped -ne 0) { throw 'Phase1 bridge did not run all three verifications' }

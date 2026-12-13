@@ -12,6 +12,7 @@ import jp.hanaawase.lifecycle.DatabaseProcessLock;
 import jp.hanaawase.lifecycle.LifecycleProcessLock;
 import jp.hanaawase.persistence.DatabaseVerifier;
 import jp.hanaawase.persistence.ExistingDatabaseConnections;
+import jp.hanaawase.persistence.GameService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -57,6 +58,12 @@ class WindowsDistributionIT {
             var blocked = cli("updated-cli-blocked", latestWork, home, latest, db, "player-add", "blocked");
             assertThat(blocked.exit()).isEqualTo(1);
             assertThat(cli("updated-cli-read", latestWork, home, latest, db, "round", "1", "1").exit()).isZero();
+            var result = web.get("/games/1/rounds/1");
+            assertThat(result.statusCode()).isEqualTo(200);
+            assertThat(result.body()).contains("保存済み", "第2回戦", "担当者未確認")
+                    .containsSubsequence("data-seat=\"A\"", ">A<", "登録番号 1", ">+140点<", "1・2・3・4",
+                            "data-seat=\"B\"", ">B<", "登録番号 2", ">-135点<", "17・18・19・20",
+                            "data-seat=\"C\"", ">C<", "登録番号 3", ">-5点<", "45・46・47・48");
             var refused = recovery("repair-conflict", latestWork, home, latest, db, "repair-registry");
             assertThat(refused.exit()).isEqualTo(3);
         }
@@ -139,6 +146,11 @@ class WindowsDistributionIT {
         var backup = work.resolve("backup.db");
         assertThat(cli("restore-fixture", work, home, jar, backup, "init", ROOT.toString()).exit()).isZero();
         assertThat(cli("restore-player", work, home, jar, backup, "player-add", "restore fixture").exit()).isZero();
+        var fixture = new GameService(backup);
+        fixture.registerPlayer("B");
+        fixture.registerPlayer("C");
+        fixture.startGame(6, List.of(1L, 2L, 3L));
+        fixture.saveJson(ROOT.resolve("examples/round-1.json"), false);
         var restored = Files.copy(backup, work.resolve("restored.db"));
         var evidence = Files.createDirectory(work.resolve("evidence"));
         UUID id = UUID.randomUUID();
@@ -164,7 +176,12 @@ class WindowsDistributionIT {
         assertThat(RecoveryFiles.digest(restored)).isEqualTo(hash);
         try (var web = new PackagedApplication("restore-ready", work, home, jar, 0, "--hanaawase.database-path=" + restored)) {
             web.await("READY");
+            var round = web.get("/games/1/rounds/1");
+            assertThat(round.statusCode()).isEqualTo(200);
+            assertThat(round.body()).contains("restore fixture", "第1回戦／6", "+140点", "-135点", "-5点", "第2回戦");
         }
+        assertThat(RecoveryFiles.digest(backup)).isEqualTo(hash);
+        assertThat(RecoveryFiles.digest(restored)).isEqualTo(hash);
         assertThat(cli("restore-preserved-player", work, home, jar, restored, "players").output()).contains("restore fixture");
     }
 

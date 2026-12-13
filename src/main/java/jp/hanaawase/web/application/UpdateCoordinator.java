@@ -170,6 +170,9 @@ public final class UpdateCoordinator {
     /** Pure read: no lock, expiry cleanup, lease renewal, or mutable business data. */
     public boolean recoveryRequired() { return published.get().recoveryRequired(); }
 
+    /** S06 may be opened without a session, including between COMMIT and publication. */
+    public boolean inProgress() { return published.get().inProgress(); }
+
     /** Pure read: no lock, expiry cleanup, lease renewal, or mutable business data. */
     public UpdateView view(Caller caller) {
         return readState(caller).operation();

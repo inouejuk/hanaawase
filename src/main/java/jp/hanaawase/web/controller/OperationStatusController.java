@@ -22,8 +22,9 @@ public class OperationStatusController {
     @GetMapping({"/operations/{id}/status", "/operations/{id}/recovery"})
     public ModelAndView status(@PathVariable UUID id, HttpServletRequest request) {
         var session = request.getSession(false);
-        var status = session == null ? new OperationStore.Status(id, OperationStore.State.RECORD_UNKNOWN, null, null, null, false)
-                : service.status(UpdateCoordinator.caller(session), id);
+        var inquiry = session == null ? null : service.inquiry(UpdateCoordinator.caller(session), id);
+        var status = inquiry == null ? new OperationStore.Status(id, OperationStore.State.RECORD_UNKNOWN, null, null, null, false)
+                : inquiry.status();
         String label = switch (status.state()) {
             case UNACCEPTED -> "発行済み・未受付";
             case REJECTED_BEFORE_EXECUTION -> "実行前の拒否";
@@ -40,23 +41,37 @@ public class OperationStatusController {
             case COMMITTED -> "保存済みの結果を確認してください。表示に失敗した場合は表示だけを再取得し、DB更新を繰り返さないでください。";
             case ROLLED_BACK -> "rollbackと処理の終了を確認しました。入力は保持しています。最新の対象・基準を確認した新しい画面と新しい操作トークンでのみ、明示的にやり直してください。";
             case UNKNOWN -> "成否を確認できません。再送せず、サーバーの終了・再起動後に保存済みデータを確認してください。";
-            case RECORD_UNKNOWN -> "未実行や失敗を意味しません。旧要求を再送せず、現在の保存済みデータを確認し、必要に応じてサーバーを再起動してください。";
+            case RECORD_UNKNOWN -> "操作記録を確認できません。未保存とは限りません。旧要求を再送せず、現在の保存済みデータを確認し、必要に応じてサーバーを再起動してください。";
         };
         var view = new ModelAndView("operation-status");
         if (status.action() == Action.SAVE_NEW && status.target().subject() == Subject.ROUND) {
+            var state = inquiry.view();
+            var fresh = state.inputs().fresh();
+            boolean sameDraft = fresh != null && fresh.data().target().equals(status.target());
             if (status.state() == OperationStore.State.COMMITTED) {
-                var saved = status.result().destination();
-                view.addObject("savedRound", RoundCommitController.resultPath(saved.gameId(), saved.roundNo()));
+                if (sameDraft && state.operation().inProgress() && !status.recoveryRequired()) {
+                    label = "処理中";
+                    guidance = "DBへの保存を確認しました。更新処理が終了するまで再送せず、手動で状況を再確認してください。";
+                } else {
+                    var saved = status.result().destination();
+                    view.addObject("savedRound", RoundCommitController.resultPath(saved.gameId(), saved.roundNo()));
+                    if (status.recoveryRequired()) {
+                        label = "保存成功・更新停止";
+                        guidance = "DBへの保存は成功しました。入力状態への反映は再実行せず、記録の参照と再起動だけを行ってください。";
+                    }
+                }
             } else if (status.state() == OperationStore.State.UNKNOWN) {
-                // The server-held target is available even if no result was recorded.
-                var target = status.target().id().split(":");
-                view.addObject("currentRound", RoundCommitController.resultPath(
-                        Long.parseLong(target[0]), Integer.parseInt(target[1])));
+                view.addObject("currentRound", RoundCommitController.resultPath(status.target()));
+            } else if (status.state() == OperationStore.State.ROLLED_BACK
+                    || status.state() == OperationStore.State.REJECTED_BEFORE_EXECUTION) {
+                if (!state.operation().inProgress() && !state.operation().recoveryRequired()
+                        && state.inputs().edit() == null && sameDraft)
+                    view.addObject("retryDraft", fresh.id());
             }
         }
         if (session != null && status.result() != null && status.action() == Action.START_GAME
                 && !status.recoveryRequired()) {
-            var fresh = service.view(UpdateCoordinator.caller(session)).inputs().fresh();
+            var fresh = inquiry.view().inputs().fresh();
             if (fresh != null && Long.toString(fresh.data().gameId()).equals(status.result().id()))
                 view.addObject("resultDraft", fresh.id());
         }

@@ -6,8 +6,10 @@ import java.util.Set;
 import java.util.UUID;
 import jp.hanaawase.web.application.CardInputService;
 import jp.hanaawase.web.application.FormStore;
+import jp.hanaawase.web.application.RoundCommitService;
 import jp.hanaawase.web.application.UpdateCoordinator;
 import jp.hanaawase.web.application.UpdateRejectedException;
+import jp.hanaawase.web.lifecycle.ReadinessGuard;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
 import org.springframework.util.MultiValueMap;
@@ -32,8 +34,14 @@ public class CardInputController {
     private static final Set<String> CANCEL = Set.of("bootId", "generation", "revision", "gameId", "roundNo",
             "confirmed", "_csrf");
     private final CardInputService input;
+    private final RoundCommitService commits;
+    private final ReadinessGuard guard;
 
-    public CardInputController(CardInputService input) { this.input = input; }
+    public CardInputController(CardInputService input, RoundCommitService commits, ReadinessGuard guard) {
+        this.input = input;
+        this.commits = commits;
+        this.guard = guard;
+    }
 
     @GetMapping("/participants")
     public ModelAndView participants(HttpSession session, @PathVariable UUID id) throws Exception {
@@ -75,10 +83,25 @@ public class CardInputController {
     @GetMapping("/{page:a|b|c|confirm}")
     public ModelAndView show(HttpSession session, @PathVariable UUID id, @PathVariable String page,
             @RequestParam(required = false) Long revision, @RequestParam(required = false) Long generation) throws Exception {
-        var board = input.board(caller(session), id, page, revision, generation);
+        var owner = caller(session);
+        var board = input.board(owner, id, page, revision, generation);
         if (revision != null && revision != board.draft().revision())
             return GameSetupController.redirect("/drafts/" + id + "/" + page);
-        return screen(board);
+        var view = screen(board);
+        var draft = board.draft();
+        if (page.equals("confirm") && draft.mode() == Mode.NEW) {
+            // Issue against exactly the hands being rendered, even if another tab just edited them.
+            var op = board.operation();
+            var form = new FormStore.Form(draft.id(), FormStore.Kind.DRAFT, draft.data().target(),
+                    new UpdateCoordinator.Version(op.bootId(), op.generation(), draft.revision()));
+            try {
+                view.addObject("commitToken", guard.withUpdateDatabase(db -> commits.issue(owner, db, form)));
+            } catch (UpdateRejectedException rejected) {
+                if (rejected.reasonCode() != UpdateRejectedException.Reason.STALE) throw rejected;
+                return RoundCommitController.conflict(guard, form.target(), id);
+            }
+        }
+        return view;
     }
 
     private static ModelAndView screen(CardInputService.Board board) {
@@ -149,7 +172,8 @@ public class CardInputController {
             if (rejected.reasonCode() == UpdateRejectedException.Reason.STALE
                     || rejected.reasonCode() == UpdateRejectedException.Reason.INVALID_TOKEN)
                 error.addObject("inputRetry", retry);
-        } else if (failure.getStatusCode() == HttpStatus.SERVICE_UNAVAILABLE) {
+        } else if (failure.getStatusCode() == HttpStatus.SERVICE_UNAVAILABLE
+                || (failure.getStatusCode() == HttpStatus.BAD_REQUEST && failure.getReason() != null)) {
             error.addObject("errorMessage", failure.getReason()).addObject("inputRetry", retry);
         }
         return error;

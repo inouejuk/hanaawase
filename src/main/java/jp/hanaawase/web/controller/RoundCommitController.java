@@ -8,8 +8,10 @@ import java.util.Set;
 import java.util.UUID;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.SqliteDatabase;
+import jp.hanaawase.web.application.InputModels.Target;
 import jp.hanaawase.web.application.OperationStore;
 import jp.hanaawase.web.application.RoundCommitService;
+import jp.hanaawase.web.application.RoundDraftService;
 import jp.hanaawase.web.application.UpdateRejectedException;
 import jp.hanaawase.web.lifecycle.ReadinessGuard;
 import org.springframework.http.HttpStatus;
@@ -27,10 +29,12 @@ public class RoundCommitController {
             "roundNo", "operationToken", "inquiryId", "_csrf");
     private final ReadinessGuard guard;
     private final RoundCommitService commits;
+    private final RoundDraftService drafts;
 
-    public RoundCommitController(ReadinessGuard guard, RoundCommitService commits) {
+    public RoundCommitController(ReadinessGuard guard, RoundCommitService commits, RoundDraftService drafts) {
         this.guard = guard;
         this.commits = commits;
+        this.drafts = drafts;
     }
 
     @PostMapping(value = "/drafts/{id}/commit", consumes = "application/x-www-form-urlencoded")
@@ -49,15 +53,22 @@ public class RoundCommitController {
             status = guard.withUpdateDatabase(db -> commits.commit(caller(session), db, form,
                     fields.getFirst("operationToken"), inquiry));
         } catch (RuntimeException failure) {
-            if (guard.recoveryRequired())
-                return error(409, inquiry, "E09 更新を停止しました。再送せず、操作状況を確認してサーバーを再起動してください。");
+            if (guard.recoveryRequired()) {
+                var record = drafts.status(caller(session), inquiry);
+                String reason = switch (record.state()) {
+                    case COMMITTED -> "DBへの保存成功後、入力状態への反映を確認できません。";
+                    case UNKNOWN -> "保存結果不明です。";
+                    default -> "操作状況を確認してください。";
+                };
+                return error(409, inquiry, "E09 " + reason + "更新を停止しました。再送せず、復旧手順を確認してください。");
+            }
             if (failure instanceof UpdateRejectedException rejected) {
                 if (rejected.reasonCode() == UpdateRejectedException.Reason.STALE)
-                    return error(409, inquiry, "E08 入力または試合の状態が変わりました。最新の入力、保存済み回戦と次の番号を確認してください。");
+                    return conflict(guard, form.target(), id).addObject("inquiryId", inquiry);
                 return error(409, inquiry, rejected.getReason());
             }
             if (failure instanceof ResponseStatusException invalid && invalid.getStatusCode() == HttpStatus.BAD_REQUEST)
-                return error(400, inquiry, invalid.getReason());
+                return error(400, inquiry, invalid.getReason()).addObject("inputRetry", "/drafts/" + id + "/a");
             throw failure;
         }
         if (status.state() == OperationStore.State.COMMITTED) {
@@ -65,8 +76,10 @@ public class RoundCommitController {
             return GameSetupController.redirect(resultPath(destination.gameId(), destination.roundNo()));
         }
         if (status.state() == OperationStore.State.ROLLED_BACK)
-            return error(503, inquiry, "E07 保存を取り消し、入力を保持しました。最新の画面で保存対象を確認してください。");
-        return error(503, inquiry, "DB更新の開始前に拒否されました。最新の画面で入力を確認してください。");
+            return error(503, inquiry, "E07 保存を取り消し、入力を保持しました。最新の画面で保存対象を確認してください。")
+                    .addObject("inputRetry", "/drafts/" + id + "/confirm");
+        return error(503, inquiry, "DB更新の開始前に拒否されました。最新の画面で入力を確認してください。")
+                .addObject("inputRetry", "/drafts/" + id + "/confirm");
     }
 
     private static ModelAndView error(int code, UUID inquiry, String message) {
@@ -77,14 +90,54 @@ public class RoundCommitController {
         return "/games/" + gameId + "/rounds/" + roundNo;
     }
 
-    /** Minimal saved-result destination. No draft, token preparation or session needed. */
-    @GetMapping("/games/{gameId}/rounds/{roundNo}")
-    public ModelAndView result(@PathVariable long gameId, @PathVariable int roundNo) throws Exception {
-        if (gameId < 1 || roundNo < 1 || roundNo > 12) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    static String resultPath(Target round) {
+        var parts = round.id().split(":");
+        return resultPath(Long.parseLong(parts[0]), Integer.parseInt(parts[1]));
+    }
+
+    /** Read only after rejection. Never use the current row to infer the outcome of this POST. */
+    static ModelAndView conflict(ReadinessGuard guard, Target target, UUID draftId) throws Exception {
+        var error = WebExceptionHandler.errorView(409).addObject("currentRound", resultPath(target));
+        var parts = target.id().split(":");
         try {
-            var round = guard.withDatabase(db -> new SqliteDatabase(db).transaction(false,
-                    c -> GameService.round(c, gameId, roundNo)));
-            return new ModelAndView("saved-round", "round", round);
+            guard.withDatabase(db -> new SqliteDatabase(db).transaction(false, c ->
+                    GameService.round(c, Long.parseLong(parts[0]), Integer.parseInt(parts[1]))));
+            if (!guard.inProgress() && !guard.recoveryRequired())
+                return error.addObject("errorMessage", "E08 この回戦は保存済みです。上書きせず、保存済み結果を確認してください。");
+        } catch (IllegalArgumentException | IOException | SQLException | IllegalStateException unavailable) {
+            // A missing or unreadable result is not evidence of success.
+        }
+        return error.addObject("errorMessage", "E08 入力または試合の状態が変わりました。最新の入力、保存済み回戦と次の番号を確認してください。")
+                .addObject("inputRetry", "/drafts/" + draftId + "/a");
+    }
+
+    /** S06 reads one SQLite snapshot, independently of the original form or draft. */
+    @GetMapping("/games/{gameId}/rounds/{roundNo}")
+    public ModelAndView result(@PathVariable("gameId") String id, @PathVariable("roundNo") String number) throws Exception {
+        long gameId;
+        int roundNo;
+        try {
+            gameId = Long.parseLong(id);
+            roundNo = Integer.parseInt(number);
+        } catch (NumberFormatException invalid) {
+            return WebExceptionHandler.errorView(400);
+        }
+        if (gameId < 1 || roundNo < 1 || roundNo > 12
+                || !Long.toString(gameId).equals(id) || !Integer.toString(roundNo).equals(number))
+            return WebExceptionHandler.errorView(400);
+        try {
+            var page = guard.withDatabase(db -> new SqliteDatabase(db).transaction(false, c -> {
+                var game = GameService.game(c, gameId);
+                var round = GameService.round(c, game, roundNo);
+                return new ModelAndView("saved-round", "round", round)
+                        .addObject("totalRounds", game.totalRounds())
+                        .addObject("dealer", round.dealer())
+                        .addObject("nextDealer", game.nextDealer())
+                        .addObject("scoreTotal", round.results().stream().mapToInt(p -> p.score().roundScore()).sum());
+            }));
+            // A visible row alone cannot resolve a pending or uncertain save.
+            return page.addObject("processing", guard.inProgress())
+                    .addObject("stopped", guard.recoveryRequired());
         } catch (IllegalArgumentException missing) {
             return WebExceptionHandler.errorView(404);
         } catch (IOException | SQLException | IllegalStateException failure) {

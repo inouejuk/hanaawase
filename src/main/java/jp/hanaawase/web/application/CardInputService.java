@@ -244,8 +244,13 @@ public class CardInputService {
             boolean a = page.equals("a");
             boolean c = page.equals("c");
             boolean review = page.equals("confirm");
-            var selected = review ? CardSelection.confirmedRound(master, draft).capturedCards().get(2).cardIds()
-                    : c ? CardSelection.complement(master, input) : CardSelection.displayed(input, a);
+            List<Integer> selected;
+            try {
+                selected = review ? CardSelection.confirmedRound(master, draft).capturedCards().get(2).cardIds()
+                        : c ? CardSelection.complement(master, input) : CardSelection.displayed(input, a);
+            } catch (IllegalArgumentException invalid) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "取り札の割当を確認してください。");
+            }
             if (a && input.pendingAError() != null) {
                 // Render only checkable cards. The rejected sequence remains intact in the draft and error.
                 var rejected = selected;

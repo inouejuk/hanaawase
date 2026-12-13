@@ -22,6 +22,7 @@ public final class ReadinessGuard {
         if (!isReady()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "保存データの利用準備が完了していません");
     }
     public boolean recoveryRequired() { return coordinator.recoveryRequired(); }
+    public boolean inProgress() { return coordinator.inProgress(); }
     /** Read-only work is permitted during update recovery; never issue forms/tokens in this scope. */
     public <T> T withDatabase(ApplicationLifecycle.DatabaseWork<T> work) throws Exception {
         requireReady();

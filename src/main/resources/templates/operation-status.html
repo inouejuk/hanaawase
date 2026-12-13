@@ -11,11 +11,14 @@
     <p th:if="${operation.result != null}">結果ID：<span th:text="${operation.result.id}"></span></p>
     <p th:if="${resultDraft != null}"><a th:href="@{/drafts/{id}/a(id=${resultDraft})}">作成済みの試合へ</a></p>
     <p th:if="${savedRound != null}"><a th:href="${savedRound}">保存済みの回戦を確認する</a></p>
+    <p th:if="${retryDraft != null}">
+      <a id="retry-round" th:href="@{/drafts/{id}/confirm(id=${retryDraft})}">最新の入力と保存対象を再確認する</a>
+    </p>
     <p th:if="${currentRound != null}">
       <a th:href="${currentRound}">対象回戦の現在の保存内容を確認する</a>
       回戦の有無だけでは、この操作の成否は判定できません。
     </p>
-    <p th:if="${operation.recoveryRequired}">更新を停止しています。別のタブや操作セッションでも再送・取消・更新を行わないでください。サーバーを終了し、旧プロセス・DB接続・ロックの終了を確認してから再起動してください。</p>
+    <p role="alert" th:if="${operation.recoveryRequired}">E09 更新を停止しています。別のタブや操作セッションでも再送・取消・更新を行わないでください。</p>
     <p>この照会では入力・操作記録・期限・操作トークンを変更しません。</p>
     <form th:if="${operation.state.name() == 'UNACCEPTED'}" method="post" th:action="@{/operations/{id}/cancel-unaccepted(id=${operation.inquiryId})}">
       <button>未受付の操作を取り消す</button>
@@ -23,12 +26,20 @@
     <p><a th:href="@{/operations/{id}/status(id=${operation.inquiryId})}">状況を手動で再確認する</a></p>
   </section>
   <nav aria-label="保存済みデータの確認先">
-    <p><a th:href="@{/(includeInactive=true)}">人物一覧（無効化済みを含む）</a> · <a th:href="@{/games}">試合一覧（準備中）</a></p>
-    <p th:if="${operation.result != null and operation.result.destination.gameId != null}">
-      <span>対象試合の保存済み履歴は準備中です。</span>
-    </p>
+    <p><a th:href="@{/(includeInactive=true)}">人物一覧（無効化済みを含む）</a></p>
+    <p>試合一覧・履歴からの検索は準備中です。試合番号と回戦番号が分かる場合は、起動中のアプリの
+      <code>/games/試合番号/rounds/回戦番号</code> で現在の回戦結果を確認できます。</p>
     <p><a th:href="@{/startup}">起動画面</a></p>
   </nav>
+  <section aria-labelledby="recovery-heading">
+    <h2 id="recovery-heading">結果不明・更新停止時の復旧手順</h2>
+    <ol>
+      <li>再送や更新をせず、保存状況と対象の試合番号・回戦番号を確認します。処理中の場合は終了を待ちます。</li>
+      <li>起動したターミナルで Ctrl+C を押してアプリ本体を終了します。旧プロセスの終了とDB接続・ロックの解放を確認します。</li>
+      <li>同じDBで再起動し、起動画面で利用可能になったことを確認します。</li>
+      <li>人物一覧と回戦結果を確認します。再起動前の操作記録は残りません。回戦の有無から過去の操作の成否を断定しないでください。</li>
+    </ol>
+  </section>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>
 </body>

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.IntStream;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.GameSnapshot;
@@ -337,7 +338,7 @@ class DistributionBrowserIT {
         page.locator("#advance").click();
         assertThat(page).hasURL(review);
         verifyImageRetry(page, "#commit");
-        assertThat(page.locator("#commit")).isDisabled();
+        assertThat(page.locator("#commit")).isEnabled();
         org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm, body)).isEqualTo(409);
 
         // M1. A picks 5 and 7, leaving only card 6 from B's pair. Cancel before applying.
@@ -419,13 +420,7 @@ class DistributionBrowserIT {
         page.locator("#start-game").click();
         page.getByText("試合を開始する").click();
         var before = Files.readAllBytes(db);
-        for (var ids : List.of(a, b)) {
-            page.locator(".card input:enabled").evaluateAll(
-                    "(cards, ids) => cards.forEach(c => { if (ids.includes(Number(c.value))) c.click() })", ids);
-            assertThat(page.locator("#selected-total")).hasText(String.valueOf(ids.size()));
-            page.locator("#advance").click();
-        }
-        verifyCards(page, "#remaining [data-seat=C]", ALL.stream().filter(id -> !a.contains(id) && !b.contains(id)).toList());
+        selectHands(page, a, b);
         assertThat(page.locator("main")).containsText("全16役");
         assertThat(page.locator("main")).containsText("IDの違いだけなら訂正不要");
         assertThat(page.locator("main")).containsText("枚数差");
@@ -441,6 +436,17 @@ class DistributionBrowserIT {
         assertThat(page).hasURL(base + "/");
         page.locator("[name=approved]").check();
         page.getByText("操作セッションを終了する").click();
+    }
+
+    private static void selectHands(Page page, List<Integer> a, List<Integer> b) {
+        for (var ids : List.of(a, b)) {
+            assertThat(page.locator("#advance")).isEnabled();
+            page.locator(".card input:enabled").evaluateAll(
+                    "(cards, ids) => cards.forEach(c => { if (ids.includes(Number(c.value))) c.click() })", ids);
+            assertThat(page.locator("#selected-total")).hasText(String.valueOf(ids.size()));
+            page.locator("#advance").click();
+        }
+        verifyCards(page, "#remaining [data-seat=C]", ALL.stream().filter(id -> !a.contains(id) && !b.contains(id)).toList());
     }
 
     private static void verifyReviewWidths(Page page, String screen) throws Exception {
@@ -459,11 +465,27 @@ class DistributionBrowserIT {
     }
 
     private static void verifyHands(Page page, List<Integer> a, List<Integer> b) {
+        verifyHands(page, a, b, Mode.NEW);
+    }
+
+    private static void verifyHands(Page page, List<Integer> a, List<Integer> b, Mode mode) {
         assertThat(page.locator("#review .captured")).hasCount(3);
-        for (String text : List.of("未保存", "合計48枚", "重複なし", "月別枚数：正常", "未実装", "全16役", "非同等札"))
+        for (String text : List.of("未保存", "合計48枚", "重複なし", "月別枚数：正常", "全16役", "非同等札"))
             assertThat(page.locator("main")).containsText(text);
-        assertThat(page.locator("#commit")).isDisabled();
-        assertThat(page.locator("[name=cardIds], form[action$='/commit']")).hasCount(0);
+        assertThat(page.locator("[name=cardIds]")).hasCount(0);
+        if (mode == Mode.EDIT) {
+            assertThat(page.locator("main")).containsText("未実装");
+            assertThat(page.locator("#commit")).isDisabled();
+            assertThat(page.locator("form[action$='/commit']")).hasCount(0);
+        } else {
+            assertThat(page.locator("#commit-round[action$='/commit'] #commit")).isEnabled();
+            assertThat(page.locator("#commit")).hasText("この内容で確定して計算");
+            var fields = page.locator("#commit-round").evaluate("form => [...new FormData(form).keys()].sort()");
+            org.assertj.core.api.Assertions.assertThat(fields).isEqualTo(List.of("_csrf", "bootId", "gameId",
+                    "generation", "inquiryId", "operationToken", "revision", "roundNo"));
+            String inquiry = page.locator("#commit-round [name=inquiryId]").inputValue();
+            assertThat(page.locator("#commit-status")).hasAttribute("href", "/operations/" + inquiry + "/status");
+        }
         verifyCards(page, "[data-seat=A]", a);
         verifyCards(page, "[data-seat=B]", b);
         verifyCards(page, "[data-seat=C]", ALL.stream().filter(id -> !a.contains(id) && !b.contains(id)).toList());
@@ -571,7 +593,7 @@ class DistributionBrowserIT {
             org.assertj.core.api.Assertions.assertThat(service.view(owner).inputs().edit().data().input().stage())
                     .isEqualTo(Stage.B_VALID);
             page.locator("#advance").click();
-            verifyHands(page, List.of(), List.of());
+            verifyHands(page, List.of(), List.of(), Mode.EDIT);
             assertThat(page.getByText("開始画面へ／操作終了へ")).hasCount(0);
             verifyPendingB(page, root);
             var edit = service.view(owner).inputs().edit();
@@ -746,7 +768,7 @@ class DistributionBrowserIT {
         page.locator("#advance").click();
         assertCancelNeedsConfirmation(page);
         page.locator("#advance").click();
-        verifyHands(page, ALL.subList(0, 18), ALL.subList(18, 32));
+        verifyHands(page, ALL.subList(0, 18), ALL.subList(18, 32), Mode.EDIT);
         assertCancelNeedsConfirmation(page);
         var current = service.view(owner);
         org.assertj.core.api.Assertions.assertThat(current.inputs().fresh()).isEqualTo(origin);
@@ -794,10 +816,10 @@ class DistributionBrowserIT {
         page.locator("#advance").click();
         assertThat(page.locator("#remaining")).containsText("40枚");
         page.locator("#advance").click();
-        verifyHands(page, List.of(1, 2, 9, 10), List.of(5, 6, 7, 8));
+        verifyHands(page, List.of(1, 2, 9, 10), List.of(5, 6, 7, 8), Mode.EDIT);
     }
 
-    /** Isolated confirmed NEW. Send the production POST without exposing a save form on S05. */
+    /** Isolated confirmed NEW. Send the production POST directly and inspect read-only recovery. */
     @Test void confirmedNewFixtureSavesOnceAndOpensTheResultFromManualInquiry() throws Exception {
         if (!WINDOWS) return;
         var fixture = new WebReadinessIntegrationTest();
@@ -847,8 +869,256 @@ class DistributionBrowserIT {
             assertThat(page.locator("main")).containsText("140点");
             org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(saved);
             page.screenshot(new Page.ScreenshotOptions().setPath(report("saved-round-fixture.png")));
+            // A real S06 read failure on this disposable fixture must not change the saved operation.
+            var result = page.url();
+            try {
+                setFixtureImage(database, "broken");
+                org.assertj.core.api.Assertions.assertThat(page.reload().status()).isEqualTo(503);
+                assertThat(page.locator("[role=alert]")).containsText("表示だけを再取得");
+                assertThat(page.locator("#saved-round, form[action$='/commit']")).hasCount(0);
+                page.screenshot(new Page.ScreenshotOptions().setPath(report("s06-unavailable.png")));
+            } finally {
+                setFixtureImage(database, "cards/01.png");
+            }
+            page.locator("main a[href='/games/1/rounds/1']").click();
+            assertThat(page).hasURL(result);
+            assertThat(page.locator(".round-score")).hasText(new String[]{"+140点", "-135点", "-5点"});
+            org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(saved);
         }
         org.assertj.core.api.Assertions.assertThat(cli.game(1).confirmedRoundCount()).isOne();
+    }
+
+    private static void setFixtureImage(SqliteDatabase database, String path) throws Exception {
+        database.transaction(true, c -> {
+            try (var update = c.prepareStatement("UPDATE cards SET image_path=? WHERE card_id=1")) {
+                update.setString(1, path);
+                org.assertj.core.api.Assertions.assertThat(update.executeUpdate()).isOne();
+            }
+            return null;
+        });
+    }
+
+    // P2-C14/16/17/18. Use different games because starting the next round belongs to STEP09.
+    private record Allocation(String label, List<Integer> a, List<Integer> b, String... scores) { }
+    private static final List<Allocation> SAVES = List.of(
+            new Allocation("Q", ALL.subList(0, 16), ALL.subList(16, 32), "+140点", "-135点", "-5点"),
+            new Allocation("ALL-A", ALL, List.of(), "+1116点", "-558点", "-558点"),
+            new Allocation("ALL-B", List.of(), ALL, "-558点", "+1116点", "-558点"),
+            new Allocation("ALL-C", List.of(), List.of(), "-558点", "-558点", "+1116点"),
+            // No roles. A takes January, March, May and June (27+27+17+17). B and C
+            // each take two in every other month (143 and 33 points respectively).
+            new Allocation("ZERO", List.of(1,2,3,4,9,10,11,12,17,18,19,20,21,22,23,24),
+                    List.of(5,6,13,14,25,26,29,30,35,36,37,38,41,42,45,46), "0点", "+55点", "-55点"));
+
+    @Test void packagedRoundCommitAndRestart() throws Exception {
+        var work = work("round-save");
+        var home = home(work, "home");
+        var jar = stage(work, JAR);
+        var db = database(home);
+        var temp = Files.createDirectory(work.resolve("browser-tmp")).toString();
+        var external = new ArrayList<String>();
+        var evidence = new ArrayList<String>();
+        try (var playwright = Playwright.create(new Playwright.CreateOptions()
+                     .setEnv(Map.of("TEMP", temp, "TMP", temp, "TMPDIR", temp)));
+             var browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
+                     .setArgs(List.of("--disable-background-networking", "--proxy-server=http://127.0.0.1:1")))) {
+            for (boolean restart : List.of(false, true)) {
+                try (var web = new PackagedApplication(restart ? "round-restart" : "round-web", work, home, jar, 0);
+                     var context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1280, 800)
+                             .setServiceWorkers(com.microsoft.playwright.options.ServiceWorkerPolicy.BLOCK))) {
+                    web.await(WINDOWS ? "READY" : "FAILED");
+                    context.route("**/*", route -> {
+                        String url = route.request().url();
+                        if (url.startsWith(web.base() + "/")) route.resume();
+                        else {
+                            external.add(URI.create(url).getAuthority());
+                            route.abort();
+                        }
+                    });
+                    var page = context.newPage();
+                    try {
+                        if (!WINDOWS) {
+                            // No first-run provider on Ubuntu. Neither direct route can bypass S00.
+                            for (String path : List.of("/games/1/rounds/1", "/drafts/" + UUID.randomUUID() + "/confirm")) {
+                                page.navigate(web.base() + path);
+                                assertThat(page).hasURL(web.base() + "/startup");
+                                assertThat(page.locator("[data-startup-state]")).hasAttribute("data-startup-state", "FAILED");
+                                assertThat(page.locator("#saved-round, #commit-round")).hasCount(0);
+                            }
+                            org.assertj.core.api.Assertions.assertThat(db).doesNotExist();
+                            evidence.add("First-run blocked S05 and S06");
+                            break;
+                        }
+                        page.navigate(web.base() + "/startup");
+                        assertThat(page.locator("[data-startup-state]")).hasAttribute("data-startup-state", "READY");
+                        if (!restart) {
+                            page.getByText("プレイヤー一覧・試合開始へ").click();
+                            page.getByText("操作を開始する").click();
+                            for (String name : List.of("乙", "丙", "甲")) {
+                                page.getByText("プレイヤーを登録").click();
+                                page.locator("input[name=name]").fill(name);
+                                page.getByText("登録する", new Page.GetByTextOptions().setExact(true)).click();
+                                assertThat(page.locator("#players")).containsText(name);
+                            }
+                        }
+                        for (int i = 0; i < SAVES.size(); i++) {
+                            var allocation = SAVES.get(i);
+                            String result = web.base() + "/games/" + (i + 1) + "/rounds/1";
+                            if (restart) page.navigate(result);
+                            else page = saveFromReview(page, web.base(), result, allocation);
+                            assertThat(page).hasURL(result);
+                            var before = Files.readAllBytes(db);
+                            verifySavedRound(page, db, i + 1, allocation);
+                            var reload = page.reload();
+                            org.assertj.core.api.Assertions.assertThat(reload.status()).isEqualTo(200);
+                            org.assertj.core.api.Assertions.assertThat(reload.headers().get("cache-control")).contains("no-store");
+                            assertThat(page.locator(".round-score")).hasText(allocation.scores());
+                            org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(db)).isEqualTo(before);
+                            evidence.add((restart ? "Restart " : "Save ") + allocation.label() + " "
+                                    + page.locator(".round-score").allTextContents());
+                            if (restart) continue;
+                            page.screenshot(new Page.ScreenshotOptions().setFullPage(true)
+                                    .setPath(report("s06-" + allocation.label() + ".png")));
+                            page.getByText("プレイヤー一覧へ戻る").click();
+                            assertThat(page.locator("a[href^='/drafts/'], [name=approved]")).hasCount(0);
+                            if (i == SAVES.size() - 1) {
+                                for (var row : Map.of(3, "28.0", 1, "-16.0", 2, "-12.0").entrySet())
+                                    assertThat(page.locator("[data-id='" + row.getKey() + "'] strong"))
+                                            .hasText(row.getValue() + "点／回戦");
+                            }
+                            if (i == 0) {
+                                for (var row : Map.of(3, "140.0", 1, "-135.0", 2, "-5.0").entrySet())
+                                    assertThat(page.locator("[data-id='" + row.getKey() + "'] strong"))
+                                            .hasText(row.getValue() + "点／回戦");
+                                var blocked = cli("round-cli-blocked", work, home, jar, db, "player-add", "blocked");
+                                org.assertj.core.api.Assertions.assertThat(blocked.exit()).isEqualTo(1);
+                                org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(db)).isEqualTo(before);
+                            }
+                        }
+                    } catch (Exception | AssertionError failure) {
+                        try { page.screenshot(new Page.ScreenshotOptions().setPath(report("round-failure.png"))); }
+                        catch (Exception captureFailure) { failure.addSuppressed(captureFailure); }
+                        throw failure;
+                    }
+                }
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(external).isEmpty();
+        evidence.add("External requests: " + external);
+        Files.write(report("round-results.txt"), evidence);
+    }
+
+    private static Page saveFromReview(Page page, String base, String result, Allocation allocation) {
+        for (int id : List.of(3, 1, 2)) page.locator("[data-id='" + id + "'] .select-player").click();
+        page.locator("[name=totalRounds]").selectOption("3");
+        page.locator("#start-game").click();
+        page.getByText("試合を開始する").click();
+        String commit = URI.create(page.url()).resolve("commit").toString();
+        boolean q = allocation.label().equals("Q");
+        if (q) {
+            selectHands(page, ALL.subList(0, 14), ALL.subList(16, 30));
+            page.locator("#advance").click();
+            assertThat(page.locator("#commit")).isEnabled();
+            String old = formData(page, "#commit-round");
+            page.getByText("Aを編集").click();
+            for (int id : List.of(15, 16)) page.locator(".card input[value='" + id + "']").check();
+            page.locator("#advance").click();
+            page.locator("#impact button[value=approve]").click();
+            for (int id : List.of(31, 32)) page.locator(".card input[value='" + id + "']").check();
+            page.locator("#advance").click();
+            org.assertj.core.api.Assertions.assertThat(postStatus(page, commit, old)).isEqualTo(409);
+        } else selectHands(page, allocation.a(), allocation.b());
+        page.locator("#advance").click();
+        verifyHands(page, allocation.a(), allocation.b());
+        String review = page.url();
+        String body = formData(page, "#commit-round");
+        if (allocation.label().equals("ZERO")) {
+            // Drop only the browser's reply after observing the real server's 303.
+            String status = page.locator("#commit-status").getAttribute("href");
+            var failures = new ArrayList<String>();
+            var responses = new ArrayList<Integer>();
+            page.onRequestFailed(request -> { if (request.url().equals(commit)) failures.add(request.failure()); });
+            page.route(commit, route -> {
+                var response = route.fetch(new Route.FetchOptions().setMaxRedirects(0));
+                responses.add(response.status());
+                response.dispose();
+                route.abort("connectionreset");
+            });
+            page.locator("#commit").click(new Locator.ClickOptions().setNoWaitAfter(true));
+            page.waitForCondition(() -> !failures.isEmpty());
+            page.unroute(commit);
+            org.assertj.core.api.Assertions.assertThat(responses).containsExactly(303);
+            var recovery = page.context().newPage();
+            recovery.navigate(base + "/");
+            assertThat(recovery.locator("#last-round-status")).hasAttribute("href", status);
+            recovery.locator("#last-round-status").click();
+            assertThat(recovery.locator("main")).containsText("保存成功");
+            recovery.getByText("保存済みの回戦を確認する").click();
+            org.assertj.core.api.Assertions.assertThat(recovery.request().get(review).status()).isEqualTo(404);
+            return recovery;
+        } else {
+            var accepted = page.waitForResponse(commit, () -> {
+                if (q) page.locator("#commit").evaluate("""
+                        button => {
+                          button.click();
+                          if (!button.disabled || !document.querySelector('#commit-progress').textContent.includes('処理中'))
+                            throw Error('repeated submit not blocked');
+                          button.click();
+                        }
+                        """);
+                else page.locator("#commit").press("Enter");
+            });
+            org.assertj.core.api.Assertions.assertThat(accepted.status()).isEqualTo(303);
+            assertThat(page).hasURL(result);
+            if (q) org.assertj.core.api.Assertions.assertThat(postStatus(page, commit, body)).isEqualTo(303);
+        }
+        org.assertj.core.api.Assertions.assertThat(page.request().get(review).status()).isEqualTo(404);
+        return page;
+    }
+
+    private static void verifySavedRound(Page page, Path db, int game, Allocation allocation) throws Exception {
+        var service = new GameService(db);
+        var summary = service.summary(game, null); // rechecks saved assignments, points and roles via Phase1
+        org.assertj.core.api.Assertions.assertThat(summary.rounds()).hasSize(1);
+        var players = summary.rounds().getFirst().results();
+        var c = ALL.stream().filter(id -> !allocation.a().contains(id) && !allocation.b().contains(id)).toList();
+        org.assertj.core.api.Assertions.assertThat(players).extracting(p -> p.cardIds()).containsExactly(allocation.a(), allocation.b(), c);
+        assertThat(page.locator(".round-title .validated")).hasText("保存済み");
+        assertThat(page.locator(".round-title .eyebrow")).hasText("試合番号 " + game + "　第1回戦／3");
+        assertThat(page.locator("#current-dealer")).containsText("甲");
+        assertThat(page.locator("#next-dealer")).containsText("B");
+        assertThat(page.locator("#round-total")).containsText("0点");
+        assertThat(page.locator("#standings")).isDisabled();
+        assertThat(page.locator(".player-name")).hasText(new String[]{"甲", "乙", "丙"});
+        assertThat(page.locator(".round-score")).hasText(allocation.scores());
+        for (var player : players) {
+            var seat = page.locator(".result-seat[data-seat='" + "ABC".charAt(player.seatNo() - 1) + "']");
+            var score = player.score();
+            assertThat(seat.locator(".player-name")).hasText(player.nameAtGame());
+            assertThat(seat.locator(".card-count")).hasText(score.cardCount() + "枚");
+            assertThat(seat.locator(".card-points")).hasText(score.cardPoints() + "点");
+            assertThat(seat.locator(".yaku-points")).hasText(score.yakuPoints() + "点");
+            assertThat(seat.locator(".round-score")).hasText((score.roundScore() > 0 ? "+" : "") + score.roundScore() + "点");
+            if (!player.cardIds().isEmpty()) {
+                seat.locator("summary").click();
+                assertThat(seat.locator("details p")).hasText(String.join("・",
+                        player.cardIds().stream().map(String::valueOf).toList()));
+            }
+            if (player.roles().isEmpty()) assertThat(seat).containsText("成立役なし");
+            else {
+                assertThat(seat.locator(".roles li")).hasCount(player.roles().size());
+                for (var role : player.roles()) {
+                    var row = seat.locator(".roles li" + (role.applied() ? ":not(.excluded)" : ".excluded"))
+                            .filter(new Locator.FilterOptions().setHasText(role.name()));
+                    assertThat(row).containsText(role.points() + "点");
+                    assertThat(row).containsText(role.applied() ? "加算" : "加算対象外");
+                }
+            }
+        }
+        if (allocation.label().startsWith("ALL")) {
+            assertThat(page.locator(".roles li")).hasCount(16);
+            assertThat(page.locator(".roles li.excluded")).hasCount(5);
+        }
     }
 
     private static int postStatus(Page page, String url, String data) {

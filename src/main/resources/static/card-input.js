@@ -4,7 +4,9 @@
   const summary = document.getElementById('summary');
   const months = [...panel.querySelectorAll('.month')];
   const images = [...panel.querySelectorAll('img')];
-  const advance = document.getElementById('advance');
+  const commit = document.querySelector('#commit-round #commit');
+  const advance = commit || document.getElementById('advance');
+  let sending = false;
   const retry = document.getElementById('retry-images');
   const status = document.getElementById('image-status');
   let restoreFocus = location.hash === '#advance';
@@ -36,7 +38,7 @@
     const loading = images.filter(img => !img.complete);
     retry.hidden = failed.length === 0;
     if (advance) {
-      advance.disabled = images.length !== expected || failed.length > 0 || loading.length > 0;
+      advance.disabled = sending || images.length !== expected || failed.length > 0 || loading.length > 0;
       if (restoreFocus && !advance.disabled) {
         advance.focus();
         restoreFocus = false;
@@ -61,13 +63,21 @@
   });
   panel.addEventListener('change', showCounts);
   advance?.form.addEventListener('submit', event => {
-    if (event.submitter !== advance) return;
+    if (!commit && event.submitter !== advance) return;
+    if (sending) {
+      event.preventDefault();
+      return;
+    }
     checkImages();
     showCounts();
     if (advance.disabled || summary?.querySelector('a')) {
       event.preventDefault();
       if (advance.disabled) retry.focus();
       else summary.focus();
+    } else if (commit) {
+      sending = true;
+      commit.disabled = true;
+      document.getElementById('commit-progress').textContent = '保存処理中です。再送せず、応答が途切れた場合は保存状況を確認してください。';
     }
   });
   window.addEventListener('pageshow', () => { showCounts(); checkImages(); });

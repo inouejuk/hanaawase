@@ -5,13 +5,18 @@
 <header th:replace="~{fragments/common :: header}"></header>
 <main id="main">
   <p class="eyebrow">エラー <span th:text="${errorStatus}">500</span></p>
-  <h1>操作を完了できません</h1>
+  <h1 th:text="${resultRetry != null ? '回戦結果を表示できません' : '操作を完了できません'}">操作を完了できません</h1>
   <div class="notice error" role="alert"><p th:text="${errorMessage}">処理を完了できませんでした。</p></div>
   <p th:if="${listRetry != null}"><a th:href="${listRetry}">一覧を再読込する</a></p>
-  <p th:if="${resultRetry != null}"><a th:href="${resultRetry}">保存済みの回戦を再表示する</a></p>
+  <p th:if="${resultRetry != null}"><a th:href="${resultRetry}">回戦結果を再表示する</a></p>
+  <p th:if="${currentRound != null}"><a th:href="${currentRound}">対象回戦の現在の保存内容を確認する</a></p>
   <p th:if="${inputRetry != null}"><a th:href="${inputRetry}">最新の入力状態を確認する</a></p>
   <p th:if="${cardInputError != null}"><a th:href="@{/}">プレイヤー一覧へ戻る</a></p>
-  <p th:if="${inquiryId != null}"><a th:href="@{/operations/{id}/status(id=${inquiryId})}">操作状況を確認する</a></p>
+  <p th:if="${inquiryId != null}">
+    <a th:href="@{/operations/{id}/status(id=${inquiryId})}">操作状況を確認する</a> ·
+    <a th:href="@{/operations/{id}/recovery(id=${inquiryId})}">復旧手順</a>
+  </p>
+  <p th:if="${inquiryId != null or resultRetry != null}"><a th:href="@{/}">開始画面で直近の操作を確認する</a></p>
   <a class="button" th:href="@{/startup}">起動画面へ戻る</a>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>

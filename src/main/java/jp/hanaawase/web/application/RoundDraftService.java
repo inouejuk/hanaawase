@@ -21,6 +21,7 @@ public final class RoundDraftService {
         public Inputs { unaccepted = List.copyOf(unaccepted); }
     }
     public record View(UpdateView operation, Inputs inputs) { }
+    public record Inquiry(OperationStore.Status status, View view) { }
     public record Command(AcceptedUpdate update, OperationTokens.Receipt receipt) { }
     private static final Inputs EMPTY = new Inputs(null, null, null, List.of());
     private final UpdateCoordinator control;
@@ -67,8 +68,17 @@ public final class RoundDraftService {
 
     /** Pure manual inquiry: no locks, DB inference, cleanup, issuance, or lease renewal. */
     public OperationStore.Status status(Caller caller, UUID inquiryId) {
-        Objects.requireNonNull(inquiryId);
+        return status(control.readState(caller), inquiryId);
+    }
+
+    /** Read the record and its publication state together, even across a failed reflection. */
+    public Inquiry inquiry(Caller caller, UUID inquiryId) {
         var state = control.readState(caller);
+        return new Inquiry(status(state, inquiryId), view(state));
+    }
+
+    private static OperationStore.Status status(UpdateCoordinator.ReadState state, UUID inquiryId) {
+        Objects.requireNonNull(inquiryId);
         var snapshot = (PublishedInputs) state.resources();
         boolean recovery = state.operation().recoveryRequired();
         if (state.operation().ownership() == UpdateView.Ownership.OWNER) {
@@ -84,9 +94,23 @@ public final class RoundDraftService {
         return new OperationStore.Status(inquiryId, OperationStore.State.RECORD_UNKNOWN, null, null, null, recovery);
     }
 
+    /** S01 can recover the inquiry link after a lost POST response, even after draft release. */
+    public UUID lastRoundInquiry(Caller caller) {
+        var state = control.readState(caller);
+        if (state.operation().ownership() != UpdateView.Ownership.OWNER) return null;
+        var records = ((PublishedInputs) state.resources()).operations();
+        var record = records.running() != null ? records.running() : records.last();
+        if (record == null || record.action() != Action.SAVE_NEW) return null;
+        return records.find(state.ownerLease(), record.inquiryId(), state.operation().recoveryRequired()) == null
+                ? null : record.inquiryId();
+    }
+
     /** Pure read, no issuance or expiry cleanup. Other owners receive no input or inquiry IDs. */
     public View view(Caller caller) {
-        UpdateCoordinator.ReadState state = control.readState(caller);
+        return view(control.readState(caller));
+    }
+
+    private static View view(UpdateCoordinator.ReadState state) {
         PublishedInputs snapshot = (PublishedInputs) state.resources();
         UpdateView operation = state.operation();
         Inputs visible = operation.ownership() == UpdateView.Ownership.OWNER

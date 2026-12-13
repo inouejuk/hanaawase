@@ -78,6 +78,8 @@ class DistributionProcessIT {
                         : "この保存データは現在のアプリでは使用できません";
                 assertThat(web.await("FAILED")).contains(title);
                 assertThat(web.get("/games").statusCode()).isEqualTo(302);
+                assertThat(web.get("/games/1/rounds/1").statusCode()).isEqualTo(302);
+                assertThat(web.get("/drafts/" + java.util.UUID.randomUUID() + "/confirm").statusCode()).isEqualTo(302);
             }
             assertThat(Files.readAllBytes(db)).isEqualTo(original);
             assertThat(Files.getLastModifiedTime(db)).isEqualTo(modified);
