@@ -2,6 +2,8 @@ package jp.hanaawase.web.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
+import jp.hanaawase.web.application.InputModels.Action;
+import jp.hanaawase.web.application.InputModels.Subject;
 import jp.hanaawase.web.application.OperationStore;
 import jp.hanaawase.web.application.RoundDraftService;
 import jp.hanaawase.web.application.UpdateCoordinator;
@@ -41,7 +43,18 @@ public class OperationStatusController {
             case RECORD_UNKNOWN -> "未実行や失敗を意味しません。旧要求を再送せず、現在の保存済みデータを確認し、必要に応じてサーバーを再起動してください。";
         };
         var view = new ModelAndView("operation-status");
-        if (session != null && status.result() != null && status.action() == jp.hanaawase.web.application.InputModels.Action.START_GAME
+        if (status.action() == Action.SAVE_NEW && status.target().subject() == Subject.ROUND) {
+            if (status.state() == OperationStore.State.COMMITTED) {
+                var saved = status.result().destination();
+                view.addObject("savedRound", RoundCommitController.resultPath(saved.gameId(), saved.roundNo()));
+            } else if (status.state() == OperationStore.State.UNKNOWN) {
+                // The server-held target is available even if no result was recorded.
+                var target = status.target().id().split(":");
+                view.addObject("currentRound", RoundCommitController.resultPath(
+                        Long.parseLong(target[0]), Integer.parseInt(target[1])));
+            }
+        }
+        if (session != null && status.result() != null && status.action() == Action.START_GAME
                 && !status.recoveryRequired()) {
             var fresh = service.view(UpdateCoordinator.caller(session)).inputs().fresh();
             if (fresh != null && Long.toString(fresh.data().gameId()).equals(status.result().id()))

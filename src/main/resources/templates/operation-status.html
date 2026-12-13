@@ -10,6 +10,11 @@
     <p th:text="${guidance}"></p>
     <p th:if="${operation.result != null}">結果ID：<span th:text="${operation.result.id}"></span></p>
     <p th:if="${resultDraft != null}"><a th:href="@{/drafts/{id}/a(id=${resultDraft})}">作成済みの試合へ</a></p>
+    <p th:if="${savedRound != null}"><a th:href="${savedRound}">保存済みの回戦を確認する</a></p>
+    <p th:if="${currentRound != null}">
+      <a th:href="${currentRound}">対象回戦の現在の保存内容を確認する</a>
+      回戦の有無だけでは、この操作の成否は判定できません。
+    </p>
     <p th:if="${operation.recoveryRequired}">更新を停止しています。別のタブや操作セッションでも再送・取消・更新を行わないでください。サーバーを終了し、旧プロセス・DB接続・ロックの終了を確認してから再起動してください。</p>
     <p>この照会では入力・操作記録・期限・操作トークンを変更しません。</p>
     <form th:if="${operation.state.name() == 'UNACCEPTED'}" method="post" th:action="@{/operations/{id}/cancel-unaccepted(id=${operation.inquiryId})}">

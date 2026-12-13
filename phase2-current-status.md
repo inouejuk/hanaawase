@@ -1,19 +1,19 @@
 # Phase2 最新状態
 
-2026-12-13（JST）。`main 4e52da8` ＋STEP07-C・08-A差分。**STEP01～07と08-A完了。次は08-B（未着手）。** [08-A成果・受渡し](phase2-step08-a-results.md)・[STEP07全体](phase2-step07-results.md)・[07-Cの受渡し](phase2-step07-c-results.md#8-step08への受渡し)。仕様は[要件](phase2-requirements.md)・[画面設計](phase2-screen-design.md)・[システム設計](phase2-design.md)・[テストケース](phase2-test-cases.md)を参照。
+2026-12-13（JST）。`main f496cde` ＋STEP08-B差分。**STEP01～07、08-A・08-B完了。次は08-C（未着手）。** [08-B成果と受渡し](phase2-step08-b-results.md)・[08-Aの保存処理](phase2-step08-a-results.md)・[07-Cの確認状態](phase2-step07-c-results.md#8-step08への受渡し)。仕様は[要件](phase2-requirements.md)・[画面設計](phase2-screen-design.md)・[システム設計](phase2-design.md)・[テストケース](phase2-test-cases.md)を参照。
 
 ## 到達点と検証
 
-- S00の正式READYからS01で試合を開始し、S02～S05でA/B入力、補集合Cと3人の確認、訂正、D04、S01保留移動まで利用可能。NEW・EDIT各1件、担当者確認待ちNEW、起点凍結・EDIT取消に対応。S02通常の4ボタンは準備中。**S05は未保存。確定・計算ボタンは無効で保存POSTはない。**
-- 08-Aは確認済みNEWを同一書込みTX内で再検証し、Phase1の計算・一括保存・個人別検算を行う内部処理を専用DBで検証した。全試合情報の指紋照合、最小未登録番号、枠と実担当者、無効化済み同枠所属者、札ID別照合、欠番・完了判定、競合拒否・rollbackを確認。CLI、得点計算、8テーブルは維持。
-- Windowsの `All` は `build/phase2-verification/runs/20261213-115359-569-All/` でPASS。通常1,037件（新規141件含む）、配布9件（Playwright 2件含む）、Phase1単独8,004件、Node 2本とCIレポート検査に合格。最終Checkで入力一致。Ubuntu・リモートActionsは今回未実施。
-- [AGENTS.md](AGENTS.md)と[検証環境](ci-setup.md)を参照。切替時はWindowsで `powershell.exe -NoProfile -File .\scripts\verify.ps1 Check`。DB・home・tmpは専用領域を使い、実利用homeを参照する開発起動は使わない。
+- 正式READYからS01で試合開始、S02～S05で取り札入力・訂正・担当確認・D04とC確認が可能。NEW・EDIT各1枠、起点凍結・EDIT取消に対応。**通常のS05は未保存で確定・計算ボタンは無効。** S02の通常4ボタンは準備中。
+- NEW専用の保存POSTを共通制御と08-Aの同一TX保存へ接続。直近同一再送、結果記録、保存対象解放、rollback時の入力保持、UNKNOWN・反映失敗時の更新停止、手動照会を確認。結果GETは番号と担当者別得点の最小表示。通常画面からの保存・正式S06は未実装。
+- Windowsの最終Allは `build/phase2-verification/runs/20261213-160604-619-All/` でPASS。通常1,067件、配布10件（Chromium 3件含む）、CIレポート検査、Phase1単独8,004件、Node 2本合格。最終Checkで入力一致。保存は専用DB・MockMvcとChromium用fixtureで検証。Ubuntu・リモートActionsは今回未実施。
+- 切替時は[AGENTS.md](AGENTS.md)と[共通検証環境](ci-setup.md)に従い、Windowsで `powershell.exe -NoProfile -File .\scripts\verify.ps1 Check`。DB・home・tmpは専用領域を使い、実利用homeを参照する開発起動は使わない。
 
-## 08-Bへの契約
+## 08-Cへの契約
 
-- [08-A第8節](phase2-step08-a-results.md#8-08-bへの受渡し)と設計6・7・9章を参照。正式ReadinessGuard、CSRF、操作セッション、DRAFT専用SAVE_NEWトークン、RoundDraftService.updateDatabaseを使用。D04・C確認用トークンを流用しない。直近同一再送を共通制御で先に判定し、初回は所有・bootId・generation・draftId・対象・revision・モード・段階・状態を照合する。
-- 共通ロック下で受付により改訂が進む前の最新NEWを特定し、JdbcUpdateTransactionのworkから `NewRoundSave.save(connection, admittedDraft)` を呼ぶ。表示値・古いViewを使わない。返るSummaryはTX内の検算済み値で、まだCOMMIT前。例外理由の案内と共通のDB終了状態を区別する。
-- COMMIT観測→接続終了→操作結果記録→保存対象解放・反映→公開→ロック解放を維持。rollback確認時は入力・旧基準保持、UNKNOWN・反映失敗は全更新停止。08-CでS06結果表示・統合検証、STEP09で次回戦・再開・履歴・成績・代打・正式EDIT・修正削除・起点NEWのnextBaseSnapshotとS10復帰を結合する。STEP10で実物・実戦を含む全76条件の最終判定を行う。
+- [08-B第8節](phase2-step08-b-results.md#8-08-cへの受渡し)参照。S05に表示する現在のNEWと同じ版のDRAFTフォームで、正式ReadinessGuard内から `RoundCommitService.issue` を呼ぶ。専用SAVE_NEWと照会IDを使い、CSRF付き `POST /drafts/{id}/commit` を結合する。C確認トークン・画面上の札や得点・任意の戻り先は送らない。
+- 303先の `GET /games/{gameId}/rounds/{roundNo}` を正式S06に拡張し、DBの保存済み結果から再表示する。応答中断は手動照会、表示失敗は読取り再取得。自動再送・自動照会・保存済みdraft復元は行わない。通常S05からの操作と異常系を実ブラウザで統合検証する。
+- STEP09で次回戦・再開・履歴・成績・代打・正式EDIT・修正削除・起点NEWのnextBaseSnapshotとS10復帰を結合する。STEP10で実物・実戦を含む全76条件を最終判定する。
 
 ## 残る検証と環境制限
 

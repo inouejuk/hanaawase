@@ -197,6 +197,17 @@ public final class GameService {
     /** Caller owns BEGIN IMMEDIATE through commit. Convert the draft using this transaction's master. */
     public static Summary saveNewRound(Connection c, long gameId, int roundNo, int totalRounds,
             String baseFingerprint, BiFunction<Game, CardMaster, RoundInput> confirmedInput) throws SQLException {
+        Game game = requireNewRoundTarget(c, gameId, roundNo, totalRounds, baseFingerprint);
+        CardMaster master = SqliteDatabase.loadMaster(c);
+        RoundInput input = confirmedInput.apply(game, master);
+        if (input.gameId() != gameId || input.roundNo() != roundNo)
+            throw new IllegalArgumentException("Unexpected round target");
+        return saveRound(c, game, master, input, false);
+    }
+
+    /** Also used before issuing a fresh form. The write transaction always checks again. */
+    public static Game requireNewRoundTarget(Connection c, long gameId, int roundNo, int totalRounds,
+            String baseFingerprint) throws SQLException {
         if (!GameSnapshot.fingerprint(c, gameId).equals(baseFingerprint))
             throw new ConcurrentModificationException("Game snapshot changed");
         Game game;
@@ -214,11 +225,7 @@ public final class GameService {
                 row -> row.getInt(1), gameId), "Missing membership count");
         if (members != game.participants().size())
             throw new ConcurrentModificationException("Missing game participant");
-        CardMaster master = SqliteDatabase.loadMaster(c);
-        RoundInput input = confirmedInput.apply(game, master);
-        if (input.gameId() != gameId || input.roundNo() != roundNo)
-            throw new IllegalArgumentException("Unexpected round target");
-        return saveRound(c, game, master, input, false);
+        return game;
     }
 
     private static Summary saveRound(Connection c, Game game, CardMaster master, RoundInput input, boolean replace)
@@ -287,7 +294,11 @@ public final class GameService {
     }
 
     public RoundView round(long gameId, int roundNo) throws SQLException, IOException {
-        return database.transaction(false, c -> round(c, game(c, gameId), roundNo));
+        return database.transaction(false, c -> round(c, gameId, roundNo));
+    }
+
+    public static RoundView round(Connection c, long gameId, int roundNo) throws SQLException {
+        return round(c, game(c, gameId), roundNo);
     }
 
     public PersonalStats personalStats(long playerId) throws SQLException, IOException {

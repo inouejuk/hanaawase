@@ -179,6 +179,12 @@ public final class RoundDraftService {
         cancelUnaccepted(caller, issued);
     }
 
+    /** Admission only, after validation of the token against the current form and action. */
+    void checkInquiry(UUID inquiryId, String operationToken) {
+        if (!tokens.pendingInquiry(inquiryId).value().equals(operationToken))
+            throw new UpdateRejectedException(INVALID_TOKEN);
+    }
+
     public void cancelUnaccepted(Caller caller, OperationTokens.Issued issued) {
         Objects.requireNonNull(issued);
         cancelUnaccepted(caller, issued.form(), issued.action(), issued.value());

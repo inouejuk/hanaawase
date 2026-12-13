@@ -13,6 +13,8 @@ CardCandidateExchangeTest
 NewRoundSaveTest
 NewRoundRejectionTest
 NewRoundRollbackTest
+RoundCommitServiceTest
+RoundCommitFailureTest
 DatabaseUpdateTest
 DatabaseUpdateMvcTest
 ValidatedDatabaseUpdateTest

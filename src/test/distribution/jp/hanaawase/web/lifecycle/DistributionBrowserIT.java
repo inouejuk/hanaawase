@@ -14,6 +14,7 @@ import jp.hanaawase.persistence.SqliteDatabase;
 import jp.hanaawase.scoring.ScoreModels.PlayerCards;
 import jp.hanaawase.scoring.ScoreModels.RoundInput;
 import jp.hanaawase.web.application.InputModels.*;
+import jp.hanaawase.web.application.RoundCommitService;
 import jp.hanaawase.web.application.RoundDraftService;
 import jp.hanaawase.web.application.UpdateCoordinator;
 import org.junit.jupiter.api.Test;
@@ -329,7 +330,10 @@ class DistributionBrowserIT {
         org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm,
                 body.replaceFirst("operationToken=[^&]+", "operationToken=wrong"))).isEqualTo(409);
         org.assertj.core.api.Assertions.assertThat(postStatus(page, confirm, body + "&cCardIds=1")).isEqualTo(400);
-        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "commit", body)).isEqualTo(503);
+        // The route now exists. Neither a missing CSRF token nor the C confirmation form can save.
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "commit",
+                body.replaceFirst("_csrf=[^&]+", ""))).isEqualTo(403);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "commit", body)).isEqualTo(409);
         page.locator("#advance").click();
         assertThat(page).hasURL(review);
         verifyImageRetry(page, "#commit");
@@ -613,7 +617,8 @@ class DistributionBrowserIT {
         String unchanged = formData(page, participants);
         org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "participants",
                 unchanged.replaceFirst("_csrf=[^&]+", ""))).isEqualTo(403);
-        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "commit", unchanged)).isEqualTo(503);
+        org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "commit", unchanged)).isEqualTo(409);
+        org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(untouched);
         String version = unchanged.replaceAll("&?player[ABC]Id=[0-9]+", "");
         checkPost(page, root, version + "&from=a&cardIds=present&cardIds=1&cardIds=2", "b", 409);
         org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(untouched);
@@ -790,6 +795,60 @@ class DistributionBrowserIT {
         assertThat(page.locator("#remaining")).containsText("40枚");
         page.locator("#advance").click();
         verifyHands(page, List.of(1, 2, 9, 10), List.of(5, 6, 7, 8));
+    }
+
+    /** Isolated confirmed NEW. Send the production POST without exposing a save form on S05. */
+    @Test void confirmedNewFixtureSavesOnceAndOpensTheResultFromManualInquiry() throws Exception {
+        if (!WINDOWS) return;
+        var fixture = new WebReadinessIntegrationTest();
+        fixture.setup();
+        var database = SqliteDatabase.initialize(fixture.db, ROOT);
+        var cli = new GameService(fixture.db);
+        for (String name : List.of("甲", "乙", "丙")) cli.registerPlayer(name);
+        var players = List.of(1L, 2L, 3L);
+        cli.startGame(3, players);
+        var snapshot = database.transaction(false, c -> new BaseSnapshot(GameSnapshot.fingerprint(c, 1)));
+        var temp = Files.createDirectory(fixture.root.resolve("browser-tmp")).toString();
+        try (var web = fixture.new Web(new ApplicationLifecycle(fixture.home, fixture.db.toString()));
+             var playwright = Playwright.create(new Playwright.CreateOptions()
+                     .setEnv(Map.of("TEMP", temp, "TMP", temp, "TMPDIR", temp)));
+             var browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
+                     .setArgs(List.of("--disable-background-networking", "--proxy-server=http://127.0.0.1:1")));
+             var context = browser.newContext()) {
+            web.await("READY");
+            String base = "http://127.0.0.1:" + web.port;
+            Page page = context.newPage();
+            page.navigate(base + "/__readiness_csrf");
+            String csrf = page.locator("body").innerText().trim();
+            var owner = UpdateCoordinator.caller(web.probe().session);
+            var service = web.service();
+            service.coordinator().start(owner);
+            var seed = new DraftSeed(1, 1, 3, new Input(players, ALL.subList(0, 16), ALL.subList(16, 32),
+                    null, Stage.C_CONFIRMED, 0L, true), snapshot, new ReturnContext(Screen.S01, null, null, null, 0));
+            var start = service.prepareAction(owner, Action.RESUME_GAME, Target.game(1));
+            var id = service.submit(owner, start, Action.RESUME_GAME, null, new byte[0], command ->
+                    new UpdateCoordinator.Completion<>(UpdateCoordinator.CompletionKind.SUCCESS,
+                            service.drafts().createNew(command.update(), () -> seed))).value();
+            var commits = web.context.getBean(RoundCommitService.class);
+            var issued = web.probe().guard.withUpdateDatabase(db -> commits.issue(owner, db, service.prepareForm(owner, id)));
+            var version = issued.form().version();
+            String body = "_csrf=" + csrf + "&bootId=" + version.bootId() + "&generation=" + version.generation()
+                    + "&revision=" + version.revision() + "&gameId=1&roundNo=1&operationToken=" + issued.value()
+                    + "&inquiryId=" + issued.inquiryId();
+            String url = base + "/drafts/" + id + "/commit";
+            org.assertj.core.api.Assertions.assertThat(postStatus(page, url, body)).isEqualTo(303);
+            var saved = service.view(owner);
+            org.assertj.core.api.Assertions.assertThat(saved.inputs().fresh()).isNull();
+            org.assertj.core.api.Assertions.assertThat(postStatus(page, url, body)).isEqualTo(303);
+            page.navigate(base + "/operations/" + issued.inquiryId() + "/status");
+            assertThat(page.locator("main")).containsText("保存成功");
+            page.getByText("保存済みの回戦を確認する").click();
+            assertThat(page).hasURL(base + "/games/1/rounds/1");
+            assertThat(page.locator("main")).containsText("140点");
+            org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(saved);
+            page.screenshot(new Page.ScreenshotOptions().setPath(report("saved-round-fixture.png")));
+        }
+        org.assertj.core.api.Assertions.assertThat(cli.game(1).confirmedRoundCount()).isOne();
     }
 
     private static int postStatus(Page page, String url, String data) {

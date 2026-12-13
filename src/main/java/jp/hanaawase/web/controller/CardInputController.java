@@ -124,7 +124,7 @@ public class CardInputController {
         return GameSetupController.redirect("/drafts/" + id + "/" + result.destination());
     }
 
-    private static FormStore.Form form(UUID id, MultiValueMap<String, String> fields, Set<String> allowed) {
+    static FormStore.Form form(UUID id, MultiValueMap<String, String> fields, Set<String> allowed) {
         if (!allowed.containsAll(fields.keySet()) || allowed.stream()
                 .filter(key -> !key.equals("cardIds") && !key.equals("_csrf"))
                 .anyMatch(key -> !fields.containsKey(key) || fields.get(key).size() != 1))
