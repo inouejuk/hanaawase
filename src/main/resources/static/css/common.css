@@ -27,6 +27,13 @@ footer { border-top: 1px solid #c4c8bd; padding-top: 1.2rem; color: #4f5b53; }
 .player-row { padding: .8rem 0 1rem; border-bottom: 1px solid #b5b9aa; }
 .player-row h3, .player-row p { margin: .35rem 0; }
 .player-row small { font-weight: normal; }
+.game-row { border-top: 1px solid #b5b9aa; padding: 1rem 0; }
+.game-row h2, .game-row p { margin: .35rem 0; }
+.game-row .assigned li { background: #fff; padding: .6rem .9rem; border-radius: .35rem; }
+.game-row .navigation { justify-content: flex-start; padding: .5rem 0; }
+.navigation dialog { max-width: min(32rem, 92%); border: 1px solid #294f3e; border-radius: .5rem; padding: 1.5rem; color: #242e2a; }
+.navigation dialog h2 { margin-top: 0; }
+.navigation dialog::backdrop { background: rgb(15 32 25 / 55%); }
 button, select, input[name="name"] { min-height: 44px; max-width: 100%; font: inherit; }
 button { padding: .2rem .75rem; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #95510e; outline-offset: 2px; }
@@ -125,3 +132,42 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .result-seat { display: grid; grid-template-rows: subgrid; grid-row: span 3; }
 }
 @media (max-width: 60rem) { #saved-round { row-gap: 1rem; } }
+
+.navigation a.primary { background: #294f3e; color: white; text-decoration: none; }
+.navigation a.primary:hover { background: #183c2d; }
+.game-results { max-width: 64rem; }
+.game-results table { width: 100%; border-spacing: 0; background: white; font-variant-numeric: tabular-nums; }
+.game-results caption { text-align: left; font-size: 1.2rem; font-weight: bold; margin: .9rem 0 .5rem; }
+.game-results caption small { display: block; font-size: .95rem; font-weight: normal; }
+.game-results th, .game-results td { padding: .55rem .8rem; border-bottom: 1px solid #c4c8bd; }
+.game-results thead { color: white; background: #294f3e; }
+.game-results th { text-align: left; }
+.game-results small { color: #405348; }
+.game-results section { margin-top: 1.5rem; }
+#rankings .rank, #rankings th, #rankings .total-score { white-space: nowrap; }
+#rankings th:nth-child(3) { white-space: normal; }
+#rankings thead th:nth-child(3) { width: 100%; }
+#rankings .rank, #rankings .total-score { font-weight: bold; }
+#rankings th:last-child, #rankings .total-score { text-align: right; }
+#rankings .total-score { font-size: 1.35rem; }
+#rankings .leader { color: #183c2d; background: #e2ecdf; }
+.assignment small { display: inline-block; margin-left: .4rem; }
+.changed, .dealer { color: #584211; background: #f2e8c9; padding: .1rem .35rem; border-radius: .25rem; }
+#winners { margin-top: 1rem; padding: 1rem; text-align: center; color: #584211; background: #f2e8c9;
+  border-block: 1px solid #b79748; font-size: 1.6rem; font-weight: bold; }
+#rounds { table-layout: fixed; }
+#rounds th:first-child { width: 7.5rem; }
+#rounds tbody th a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: #234b38; }
+#rounds th, #rounds td { vertical-align: top; }
+#rounds td small { display: inline-block; }
+#rounds .round-score { font-size: 1.2rem; }
+#rounds .running { border-top: 1px solid #d7dbd3; padding-top: .3rem; margin-top: .35rem; }
+#rounds .running span { display: inline-block; font-weight: bold; }
+#rounds .unplayed { color: #4f5b53; background: #eeeee8; }
+@media (max-width: 40rem) {
+  .game-results.round { width: calc(100% - 1rem); }
+  .game-results th, .game-results td { padding: .45rem .25rem; }
+  #rankings .total-score, #rounds .round-score { font-size: 1rem; }
+  #rounds th:first-child { width: 18%; }
+  .assignment small { display: block; margin-left: 0; }
+}

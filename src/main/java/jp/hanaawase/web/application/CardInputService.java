@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
+import jp.hanaawase.persistence.GameModels.Game;
 import jp.hanaawase.persistence.GameModels.Membership;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.SqliteDatabase;
@@ -29,6 +30,7 @@ import static jp.hanaawase.web.application.UpdateRejectedException.Reason.*;
 
 @Service
 public class CardInputService {
+    private static final Set<String> NEW_NAVIGATION = Set.of("setup", "history", "games");
     private final ReadinessGuard guard;
     private final RoundDraftService service;
     private final ResourceLoader resources;
@@ -55,7 +57,7 @@ public class CardInputService {
         public String confirmToken() { return confirmation.value(); }
         public String pendingError() { return draft.data().input().pendingAError(); }
     }
-    private record Table(CardMaster master, List<Membership> seats, String status, int savedRounds) { }
+    private record Table(CardMaster master, List<Membership> seats, Game game) { }
     public record Result(String destination, String error, Version dialogVersion) { }
 
     public record Participants(DraftView draft, UpdateView operation, String dealer,
@@ -74,8 +76,11 @@ public class CardInputService {
         }
     }
 
-    private static String dealer(int roundNo) {
-        return List.of("A", "B", "C").get(DealerRotation.seatNo(roundNo) - 1);
+    private static String dealer(Game game, int roundNo) {
+        var next = game.nextDealer();
+        // An EDIT targets its own saved round, independent of the next missing number.
+        int seat = next != null && next.roundNo() == roundNo ? next.seatNo() : DealerRotation.seatNo(roundNo);
+        return List.of("A", "B", "C").get(seat - 1);
     }
 
     private static void requireWaiting(Mode mode, Input input) {
@@ -85,7 +90,7 @@ public class CardInputService {
             throw new UpdateRejectedException(STALE);
     }
 
-    private static List<Membership> candidates(ValidatedDatabase db, DraftSeed seed, Set<Long> inactive) {
+    private static Game candidates(ValidatedDatabase db, DraftSeed seed, Set<Long> inactive) {
         try {
             return new SqliteDatabase(db).transaction(false, c -> {
                 var game = GameService.game(c, seed.gameId());
@@ -105,7 +110,7 @@ public class CardInputService {
                     }
                     if (count != game.participants().size()) throw new UpdateRejectedException(STALE);
                 }
-                return game.participants();
+                return game;
             });
         } catch (SQLException | IOException | IllegalArgumentException | IllegalStateException unavailable) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "試合と担当者を取得できません。");
@@ -118,8 +123,9 @@ public class CardInputService {
             var draft = activeDraft(view, id);
             requireWaiting(draft.mode(), draft.data().input());
             Set<Long> inactive = new HashSet<>();
-            var members = candidates(db, draft.data(), inactive);
-            return new Participants(draft, view.operation(), dealer(draft.data().roundNo()), members, Set.copyOf(inactive));
+            var game = candidates(db, draft.data(), inactive);
+            return new Participants(draft, view.operation(), dealer(game, draft.data().roundNo()),
+                    game.participants(), Set.copyOf(inactive));
         });
     }
 
@@ -138,7 +144,8 @@ public class CardInputService {
             return service.submit(caller, form, Action.UPDATE_INPUT, null, new byte[0], () -> {
                 var entry = drafts.find(form.id());
                 requireWaiting(entry.mode, entry.data.input());
-                valid[0] = assigned(candidates(db, entry.data, new HashSet<>()), selected).size() == 3;
+                var game = candidates(db, entry.data, new HashSet<>());
+                valid[0] = assigned(game.participants(), selected).size() == 3;
             }, command -> {
                 if (!valid[0]) return new Completion<>(CompletionKind.INPUT_INVALID, false);
                 drafts.retainInput(command.update(), form.id(),
@@ -194,8 +201,7 @@ public class CardInputService {
                 var seats = assigned(game.participants(), ids);
                 if (game.totalRounds() != seed.totalRounds() || seats.size() != 3)
                     throw new UpdateRejectedException(PARTICIPANTS_REQUIRED);
-                return new Table(SqliteDatabase.loadMaster(connection), seats,
-                        game.status(), game.confirmedRoundCount());
+                return new Table(SqliteDatabase.loadMaster(connection), seats, game);
             });
         } catch (SQLException | IOException | IllegalArgumentException | IllegalStateException unavailable) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "試合と札を取得できません。再取得してください。");
@@ -274,8 +280,8 @@ public class CardInputService {
                         effect.remaining().size(), service.issue(caller, form, Action.UPDATE_INPUT));
             }
             var confirmation = c ? service.issue(caller, form, Action.UPDATE_INPUT) : null;
-            String dealer = dealer(draft.data().roundNo());
-            return new Board(draft, op, page, dealer, table.seats(), table.status(), table.savedRounds(),
+            String dealer = dealer(table.game(), draft.data().roundNo());
+            return new Board(draft, op, page, dealer, table.seats(), table.game().status(), table.game().confirmedRoundCount(),
                     months, selected, unavailable, a && input.pendingACardIds() != null
                     && input.pendingAError() == null && CardSelection.hasDependentInput(input),
                     List.copyOf(hands), impact, confirmation);
@@ -301,10 +307,12 @@ public class CardInputService {
     }
 
     public Result select(Caller caller, FormStore.Form form, String from, String to, List<String> ids) throws Exception {
-        boolean a = from.equals("a");
-        if (!(a || from.equals("b"))
-                || !(to.equals("setup") || (a ? to.equals("b") : to.equals("a") || to.equals("c"))))
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        boolean allowed = switch (from) {
+            case "a" -> to.equals("b") || NEW_NAVIGATION.contains(to);
+            case "b" -> to.equals("a") || to.equals("c") || to.equals("setup");
+            default -> false;
+        };
+        if (!allowed) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         return update(caller, form, from, to, ids, null);
     }
 
@@ -327,10 +335,13 @@ public class CardInputService {
             return service.submit(caller, form, Action.UPDATE_INPUT, token, new byte[0], () -> {
                 var entry = service.drafts().find(form.id());
                 var input = entry.data.input();
-                if (entry.mode == Mode.EDIT && to.equals("setup")) throw new UpdateRejectedException(EDIT_BLOCKED);
+                if (entry.mode == Mode.EDIT && NEW_NAVIGATION.contains(to)) throw new UpdateRejectedException(EDIT_BLOCKED);
                 if (!input.participantsConfirmed()) throw new UpdateRejectedException(PARTICIPANTS_REQUIRED);
                 if (!CardSelection.canOpen(input, from)) throw new UpdateRejectedException(STALE);
-                var master = load(db, entry.data).master();
+                var table = load(db, entry.data);
+                if (to.equals("history") && table.game().confirmedRoundCount() == 0)
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "保存済み回戦がありません。");
+                var master = table.master();
                 if (from.equals("c")) {
                     CardSelection.complement(master, input);
                     changes[0] = new CardSelection.Change(input, to, null);

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('保存した試合')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main id="main">
+  <h1>保存した試合</h1>
+  <p>このPCに保存した記録</p>
+  <th:block th:replace="~{fragments/common :: resultStatus}"></th:block>
+  <th:block th:replace="~{fragments/common :: access}"></th:block>
+  <p th:each="id : ${unavailable}" role="alert" th:text="|試合${id}の保存内容を確認できません。別の試合を選んでください。|"></p>
+  <p th:if="${games.empty and unavailable.empty}">保存済みの試合はありません。</p>
+  <p th:unless="${games.empty}">再開すると、最初の未登録回戦の担当者を確認できます。アプリ終了前の未保存入力は復元されません。</p>
+  <nav class="navigation" aria-label="試合一覧からの移動">
+    <a th:href="${back}">戻る</a>
+    <a th:if="${back != '/'}" th:href="@{/}">開始画面へ</a>
+  </nav>
+  <article class="game-row" th:each="row : ${games}" th:with="g=${row.game},done=${g.nextRoundNo == null}" th:attr="data-game-id=${g.gameId}">
+    <div class="round-title">
+      <h2 th:text="|試合${g.gameId}|"></h2>
+      <strong th:class="${done ? 'validated' : 'status'}" th:text="${done ? '終了' : '進行中'}"></strong>
+      <span th:text="|${g.confirmedRoundCount}／${g.totalRounds}回戦確定|"></span>
+    </div>
+    <p>開始日時 <time th:datetime="${g.startedAt}" th:text="${g.startedAt.replace('T', ' ').replace('Z', ' UTC')}"></time></p>
+    <ul class="assigned">
+      <li th:each="seat : ${ {1,2,3} }">
+        <strong th:text="${'ABC'.substring(seat - 1,seat)}"></strong>
+        <div th:each="m : ${g.participants}" th:if="${m.seatNo == seat}">
+          <span class="player-name" th:text="${m.nameAtGame}"></span>
+          <small th:text="|（登録番号 ${m.playerId}）|"></small>
+        </div>
+      </li>
+    </ul>
+    <p th:unless="${done}" th:text="|次の入力：第${g.nextRoundNo}回戦 · 親 ${'ABC'.substring(g.nextDealer().seatNo - 1,g.nextDealer().seatNo)}|"></p>
+    <div class="navigation">
+      <a th:href="@{/games/{id}/history(id=${g.gameId})}">履歴を見る</a>
+      <a th:if="${done}" class="primary" th:href="@{/games/{id}/final(id=${g.gameId})}">最終結果を見る</a>
+      <th:block th:unless="${done}">
+        <th:block th:replace="~{fragments/common :: openGame(${g},${row.form},true)}"></th:block>
+      </th:block>
+    </div>
+  </article>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+</body>
+</html>

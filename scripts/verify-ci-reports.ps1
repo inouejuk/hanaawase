@@ -42,14 +42,35 @@ Write-Output $summary
 if ($totals.failures -or $totals.errors -or $totals.tests -eq $totals.skipped) { throw 'JUnit verification failed' }
 
 if ($Distribution) {
+    if ('editBrowserUsesTheSameInputWithoutNormalNavigation' -notin $byName['DistributionBrowserIT'].testcase.name) {
+        throw 'Missing browser coverage for EDIT cancellation and game results'
+    }
     if ('packagedRoundCommitAndRestart' -notin $byName['DistributionBrowserIT'].testcase.name) {
         throw 'Missing S05/S06 packaged browser check'
+    }
+    if ($windows -and 'packagedFullGameAndResume' -notin $byName['DistributionBrowserIT'].testcase.name) {
+        throw 'Missing packaged 12-round game and restart check'
     }
     if (($byName['DistributionBrowserIT'] | ForEach-Object { [int]$_.tests } | Measure-Object -Sum).Sum -lt 1) {
         throw 'No Playwright tests executed'
     }
     Get-Content -LiteralPath 'target/distribution-reports/browser-version.txt','target/distribution-reports/jar.sha256'
 } else {
+    if ('historyUsesOnlyTheSuppliedTransactionAndNeverCommitsIt' -notin $byName['GameHistoryTest'].testcase.name) {
+        throw 'Missing game history transaction regression'
+    }
+    if ('membershipChangeDuringCandidateReadIsInvisibleUntilSave' -notin $byName['GameResumeTest'].testcase.name) {
+        throw 'Missing next-round snapshot regression'
+    }
+    if ($windows -and 'fillingTwoBeforeFiveUsesTheFourthRoundsActualPlayerAndRequiresConfirmation' -notin $byName['GameResumeMvcTest'].testcase.name) {
+        throw 'Missing gap and resumption regression'
+    }
+    if ($windows -and 'corruptEarlierRoundCannotCostTheOwnerTheirConfirmedInput' -notin $byName['GameResumeMvcTest'].testcase.name) {
+        throw 'Missing draft protection on resumption failure'
+    }
+    if ($windows -and 'firstRoundAndHistoryKeepThePendingNewInputAndTheDatabaseIntact' -notin $byName['GameResultsMvcTest'].testcase.name) {
+        throw 'Missing read-only game results regression'
+    }
     if ('lastSaveLinkIsOwnerOnlyAndReadingItDoesNotExtendTheLease' -notin $byName['RoundCommitServiceTest'].testcase.name) {
         throw 'Missing SAVE_NEW inquiry regression'
     }

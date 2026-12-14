@@ -157,6 +157,31 @@ class CardInputControlTest {
         rejects(STALE, () -> input.select(owner, cancel, "a", "b", List.of()));
     }
 
+    @ParameterizedTest @ValueSource(strings = {"history", "games"})
+    void leavingAForGameRecordsRetainsAnOddPendingSelectionOnlyOnNew(String destination) throws Exception {
+        var selection = List.of("1", "2", "3");
+        var editing = rounds.prepareForm(owner, edit);
+        rejects(EDIT_BLOCKED, () -> input.select(owner, editing, "a", destination, selection));
+        input.cancelEdit(owner, editing);
+        var form = rounds.prepareForm(owner, origin.id());
+        assertThatThrownBy(() -> input.select(owner, form, "b", destination, selection))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+        var result = input.select(owner, form, "a", destination, selection);
+        assertThat(result.destination()).isEqualTo(destination);
+        assertThat(result.dialogVersion()).isNull();
+        var board = input.board(owner, origin.id(), "a");
+        assertThat(board.selected()).containsExactly(1, 2, 3);
+        assertThat(board.dealer()).isEqualTo("B");
+        var retained = board.draft().data();
+        assertThat(retained.baseSnapshot()).isEqualTo(origin.data().baseSnapshot());
+        assertThat(retained.input().aCardIds()).containsExactly(1, 2);
+        assertThat(retained.input().bCardIds()).containsExactly(5, 6, 7, 8);
+        assertThat(retained.input().confirmedRevision()).isEqualTo(origin.revision());
+        rejects(STALE, () -> input.select(owner, form, "a", destination, List.of()));
+        rejects(STALE, () -> input.board(owner, origin.id(), "confirm"));
+        assertThat(rounds.view(owner).inputs().fresh()).isEqualTo(board.draft());
+    }
+
     @Test void editApprovalCannotCrossToOriginOrSurviveExplicitInvalidation() throws Exception {
         var c = input.board(owner, edit, "c").confirmation();
         input.confirmC(owner, c.form(), c.value());

@@ -9,8 +9,7 @@
     <p class="eyebrow" th:text="|試合番号 ${round.gameId}　第${round.roundNo}回戦／${totalRounds}|"></p>
     <strong class="validated" th:unless="${stopped or processing}">保存済み</strong>
   </div>
-  <p th:if="${stopped}" role="alert">更新を停止しています。現在の記録を表示していますが、この画面だけでは操作の成否は判定できません。再送せず、操作状況を確認してサーバーを再起動してください。</p>
-  <p th:if="${processing and !stopped}" role="status">更新処理中です。現在の記録を表示しています。再送せず、操作状況を確認してください。</p>
+  <th:block th:replace="~{fragments/common :: resultStatus}"></th:block>
   <p id="current-dealer" th:text="|今回の親　${'ABC'.substring(dealer.seatNo - 1, dealer.seatNo)}　${dealer.nameAtGame}|"></p>
   <div id="saved-round">
     <section class="result-seat" th:each="player : ${round.results}"
@@ -44,13 +43,10 @@
     </section>
   </div>
   <p id="round-total" class="validated" th:text="|3人の回戦得点合計　${scoreTotal}点|"></p>
-  <p id="next-dealer">
-    <strong th:if="${nextDealer == null}">次回戦なし</strong>
-    <strong th:if="${nextDealer != null}"
-            th:text="|次回戦　第${nextDealer.roundNo}回戦 · 親 ${'ABC'.substring(nextDealer.seatNo - 1, nextDealer.seatNo)}（担当者未確認）|"></strong>
-  </p>
+  <p th:replace="~{fragments/common :: nextDealer}"></p>
   <nav class="navigation" aria-label="回戦結果からの移動">
-    <button id="standings" class="button" type="button" disabled>累計得点を見る（準備中）</button>
+    <a id="standings" class="primary" th:href="@{/games/{id}/summary(id=${round.gameId})}">累計得点を見る</a>
+    <a id="history-link" th:href="@{/games/{id}/history(id=${round.gameId})}">履歴を見る</a>
     <a th:href="@{/}">プレイヤー一覧へ戻る</a>
   </nav>
 </main>

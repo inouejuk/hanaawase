@@ -13,7 +13,6 @@
       <span th:case="'EXPIRED'">操作セッションの有効期限が切れました。未保存の入力は失われました。保存済みの試合から再開してください。</span>
       <span th:case="*">読取り専用です。</span>
     </p>
-    <p th:if="${op.ownership.name() == 'EXPIRED'}">Webでの試合再開は準備中です。保存済みの回戦は結果画面から確認できます。</p>
     <p th:if="${op.recoveryRequired}" role="alert">更新停止中です。操作状況を確認し、アプリ本体を終了・再起動してください。</p>
     <p th:if="${op.inProgress}">更新処理中です。</p>
     <p th:if="${roundInquiry != null}">
@@ -68,7 +67,7 @@
   <p th:if="${edit != null and !op.inProgress and !op.recoveryRequired}">
     <a th:href="@{/drafts/{id}/a(id=${edit.id})}" th:text="|第${edit.data.roundNo}回戦の修正に戻る|"></a>
   </p>
-  <p><a th:href="@{/games}">保存した試合を再開（準備中）</a></p>
+  <p><a class="button" th:href="@{/games}">保存した試合を再開</a></p>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>
 <script defer th:src="@{/setup.js}"></script>

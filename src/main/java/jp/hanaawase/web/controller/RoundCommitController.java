@@ -113,7 +113,8 @@ public class RoundCommitController {
 
     /** S06 reads one SQLite snapshot, independently of the original form or draft. */
     @GetMapping("/games/{gameId}/rounds/{roundNo}")
-    public ModelAndView result(@PathVariable("gameId") String id, @PathVariable("roundNo") String number) throws Exception {
+    public ModelAndView result(HttpSession session, @PathVariable("gameId") String id,
+            @PathVariable("roundNo") String number) throws Exception {
         long gameId;
         int roundNo;
         try {
@@ -126,6 +127,7 @@ public class RoundCommitController {
                 || !Long.toString(gameId).equals(id) || !Integer.toString(roundNo).equals(number))
             return WebExceptionHandler.errorView(400);
         try {
+            var view = drafts.view(caller(session));
             var page = guard.withDatabase(db -> new SqliteDatabase(db).transaction(false, c -> {
                 var game = GameService.game(c, gameId);
                 var round = GameService.round(c, game, roundNo);
@@ -133,6 +135,7 @@ public class RoundCommitController {
                         .addObject("totalRounds", game.totalRounds())
                         .addObject("dealer", round.dealer())
                         .addObject("nextDealer", game.nextDealer())
+                        .addObject("nextDealerName", GameResultsController.confirmedDealerName(game, view))
                         .addObject("scoreTotal", round.results().stream().mapToInt(p -> p.score().roundScore()).sum());
             }));
             // A visible row alone cannot resolve a pending or uncertain save.

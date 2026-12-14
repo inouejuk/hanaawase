@@ -1029,7 +1029,12 @@ P2-C42-04→P2-C42-02は、参照画像[バックアップ検証の修正指示]
 | STEP08-A | NEW保存前再検証・競合・Phase1計算一致・全結果保存・検算・rollbackを専用DBで確認 |
 | STEP08-B | 保存受付・二重送信・保存draft解放と結果照会・rollback時の入力保持・反映失敗・UNKNOWN |
 | STEP08-C | S06の結果表示・表示失敗・STEP08の統合検証・STEP09への接続 |
-| STEP09 | 履歴・修正・削除・再開・代打／復帰・nextBaseSnapshot、累計・順位・最終結果、継続NEWとEDIT分離 |
+| STEP09-A | 累計得点・順位・回戦履歴・最終結果。S06からS07・S08・S10の参照とPhase1集計の一致 |
+| STEP09-B | 次回戦・試合一覧・試合再開。最小未登録番号・候補と基準の同時取得、NEWの保護と切替 |
+| STEP09-C | 代打・担当者変更・担当者再確認。同枠復帰と所属検証、変更なしと再確認の区別、同一更新TXのnextBaseSnapshotと失敗時の保護 |
+| STEP09-D | 過去回戦の修正・修正保存。EDITと起点NEWの分離、修正結果と基準の反映、同一更新TXのnextBaseSnapshotと失敗時の保護 |
+| STEP09-E | 回戦削除・欠番・試合状態の復元。削除確認・入力保護、再開後の所属と最小未登録番号、同一更新TXのnextBaseSnapshotと失敗時の保護 |
+| STEP09-F | 個人成績・履歴・画面統合・総合回帰。枠別と個人別の分離、画面間の往復とSTEP09全体の結合 |
 | STEP10 | 最終版に対する担当層の自動検証と代表的な結合・ブラウザ・実機結果を合わせ、全76条件の証拠を確認。全機能CI・オフライン、実Chrome／Edgeの代表操作・表示、実2台PC、実物・実戦・独立手計算、性能測定。全組合せを実機で再実施しない |
 
 既存Java検証はbuild.ps1 -Verifyで維持する。2026-12-03の既存結果はstep5-test-results.mdの履歴であり、本書の合格証拠へ転記しない。Nodeのsamples/verify-data.mjs・db/verify-schema.mjs、Maven verifyとブラウザ検証は導入時に実行環境を整え、CI結果URL・artifactを実施票へ記録する。

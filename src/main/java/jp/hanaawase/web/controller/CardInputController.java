@@ -133,6 +133,11 @@ public class CardInputController {
                     .addObject("inputRetry", "/drafts/" + id + "/b");
         }
         if (result.destination().equals("setup")) return GameSetupController.redirect("/");
+        if (result.destination().equals("games")) return GameSetupController.redirect("/games?from=input");
+        if (result.destination().equals("history")) {
+            long gameId = Long.parseLong(fields.getFirst("gameId"));
+            return GameSetupController.redirect("/games/" + gameId + "/history?from=input");
+        }
         var dialog = result.dialogVersion();
         String query = dialog == null ? "" : "?revision=" + dialog.revision() + "&generation=" + dialog.generation();
         return GameSetupController.redirect("/drafts/" + id + "/" + result.destination() + query);

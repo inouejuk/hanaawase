@@ -11,6 +11,8 @@ PlayerSummariesTest
 CardSelectionTest
 CardCandidateExchangeTest
 NewRoundSaveTest
+GameHistoryTest
+GameResumeTest
 NewRoundRejectionTest
 NewRoundRollbackTest
 RoundCommitServiceTest

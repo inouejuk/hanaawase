@@ -7,6 +7,64 @@
   <link rel="stylesheet" th:href="@{/css/common.css}">
 </head>
 <body>
+  <th:block th:fragment="access">
+    <p th:if="${editing}">入力を切り替えるには、修正を完了するか取り消してください。</p>
+    <p th:unless="${processing or stopped}" th:switch="${op.ownership.name()}">
+      <span th:case="'EXPIRED'">操作セッションの有効期限が切れました。未保存の入力は失われました。開始画面で操作を取得し直し、保存済みの試合から再開してください。</span>
+      <span th:case="'OTHER'">他の操作セッションが使用中です。読取り専用です。</span>
+      <span th:case="'NONE'">読取り専用です。再開するには、開始画面で「操作を開始する」を押してください。</span>
+    </p>
+  </th:block>
+  <th:block th:fragment="openGame(g,entry,resuming)"
+            th:with="label=${resuming ? 'この試合を再開' : '次回戦へ：第' + g.nextRoundNo + '回戦'},
+                     dialogId=${'switch-' + g.gameId},buttonId=${resuming ? null : 'next-round'}">
+    <th:block th:if="${entry == null}">
+      <button th:unless="${resuming}" class="button" id="next-round" type="button" disabled th:text="${label}"></button>
+      <a th:if="${fresh != null and fresh.data.gameId == g.gameId and fresh.data.roundNo == g.nextRoundNo}"
+         class="primary" th:href="${inputPath}">入力へ戻る</a>
+    </th:block>
+    <th:block th:if="${entry != null}">
+      <form th:if="${fresh == null}" method="post" th:action="@{/games/{id}/{action}(id=${g.gameId},action=${resuming ? 'resume' : 'drafts'})}">
+        <th:block th:replace="~{fragments/common :: gameFields}"></th:block>
+        <button class="button" th:id="${buttonId}" th:text="${label}"></button>
+      </form>
+      <th:block th:if="${fresh != null}">
+        <button class="button" th:id="${buttonId}" type="button" command="show-modal"
+                th:attr="commandfor=${dialogId}" th:text="${label}"></button>
+        <dialog th:id="${dialogId}" th:attr="aria-labelledby=${dialogId + '-title'}">
+          <h2 th:id="${dialogId + '-title'}">未保存の入力を切り替えますか？</h2>
+          <p th:text="|試合${g.gameId}の第${g.nextRoundNo}回戦の準備ができると、試合${fresh.data.gameId}の第${fresh.data.roundNo}回戦の未保存入力は破棄されます。|"></p>
+          <p>準備に失敗した場合は、今の入力を保持します。保存済みの記録は変わりません。</p>
+          <div class="navigation">
+            <button type="button" command="close" th:attr="commandfor=${dialogId}" autofocus>取消</button>
+            <form method="post" th:action="@{/games/{id}/{action}(id=${g.gameId},action=${resuming ? 'resume' : 'drafts'})}">
+              <th:block th:replace="~{fragments/common :: gameFields}"></th:block>
+              <input type="hidden" name="previousId" th:value="${fresh.id}">
+              <input type="hidden" name="previousRevision" th:value="${fresh.revision}">
+              <input type="hidden" name="approved" value="true">
+              <button class="button">準備成功後に切り替える</button>
+            </form>
+          </div>
+        </dialog>
+      </th:block>
+    </th:block>
+  </th:block>
+  <th:block th:fragment="gameFields">
+    <input type="hidden" name="formId" th:value="${entry.id}">
+    <input type="hidden" name="bootId" th:value="${entry.version.bootId}">
+    <input type="hidden" name="generation" th:value="${entry.version.generation}">
+    <input type="hidden" name="revision" th:value="${entry.version.revision}">
+    <input type="hidden" name="roundNo" th:value="${g.nextRoundNo}">
+  </th:block>
+  <th:block th:fragment="resultStatus">
+    <p th:if="${stopped}" role="alert">更新を停止しています。現在の記録を表示していますが、この画面だけでは操作の成否は判定できません。再送せず、操作状況を確認してサーバーを再起動してください。</p>
+    <p th:if="${processing and !stopped}" role="status">更新処理中です。現在の記録を表示しています。再送せず、操作状況を確認してください。</p>
+  </th:block>
+  <p id="next-dealer" th:fragment="nextDealer">
+    <strong th:if="${nextDealer == null}">次回戦なし</strong>
+    <strong th:if="${nextDealer != null}"
+            th:text="|次回戦　第${nextDealer.roundNo}回戦 · 親 ${'ABC'.substring(nextDealer.seatNo - 1, nextDealer.seatNo)}（${nextDealerName ?: '担当者未確認'}）|"></strong>
+  </p>
   <header th:fragment="header" class="site-header"><div class="header-inner">花合わせ <span>得点の記録</span></div></header>
   <footer th:fragment="footer">
     ブラウザを閉じてもアプリ本体は終了しません。終了するときは、起動したターミナルで Ctrl+C を押してください。

@@ -35,7 +35,7 @@ public class GameSetupController {
         return new ModelAndView(view);
     }
 
-    private static boolean writable(RoundDraftService.View view) {
+    static boolean writable(RoundDraftService.View view) {
         var op = view.operation();
         return op.ownership() == UpdateView.Ownership.OWNER && !op.inProgress()
                 && !op.recoveryRequired() && view.inputs().edit() == null;
@@ -213,15 +213,13 @@ public class GameSetupController {
         return page;
     }
 
-    @GetMapping({"/games", "/players/{id}/stats"})
-    public ModelAndView futureScreen(@PathVariable(required=false) Long id) throws Exception {
+    @GetMapping("/players/{id}/stats")
+    public ModelAndView futureScreen(@PathVariable Long id) throws Exception {
         var page = new ModelAndView("upcoming");
-        page.addObject("heading", id == null ? "保存した試合を再開" : "個人成績・履歴");
-        if (id != null) {
-            var person = games.players(true).stream().filter(row -> row.player().playerId() == id).findFirst()
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-            page.addObject("player", person.player());
-        }
+        page.addObject("heading", "個人成績・履歴");
+        var person = games.players(true).stream().filter(row -> row.player().playerId() == id).findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        page.addObject("player", person.player());
         return page;
     }
 

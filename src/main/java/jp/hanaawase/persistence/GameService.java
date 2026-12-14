@@ -219,13 +219,17 @@ public final class GameService {
         if (!game.status().equals("IN_PROGRESS") || game.totalRounds() != totalRounds
                 || !Objects.equals(game.nextRoundNo(), roundNo))
             throw new ConcurrentModificationException("Game no longer accepts this round");
+        checkMembers(c, game);
+        return game;
+    }
+
+    public static void checkMembers(Connection c, Game game) throws SQLException {
         // The snapshot's inner join omits orphan memberships. Existing inactive members
         // still count: they can be confirmed in their own seat on resumption.
         int members = one(query(c, "SELECT count(*) FROM game_players JOIN players USING(player_id) WHERE game_id=?",
-                row -> row.getInt(1), gameId), "Missing membership count");
+                row -> row.getInt(1), game.gameId()), "Missing membership count");
         if (members != game.participants().size())
             throw new ConcurrentModificationException("Missing game participant");
-        return game;
     }
 
     private static Summary saveRound(Connection c, Game game, CardMaster master, RoundInput input, boolean replace)
@@ -282,11 +286,13 @@ public final class GameService {
     public List<Game> games() throws SQLException, IOException {
         return database.transaction(false, c -> {
             var games = new ArrayList<Game>();
-            for (long id : query(c, "SELECT game_id FROM games ORDER BY started_at DESC,game_id DESC", r -> r.getLong(1))) {
-                games.add(game(c, id));
-            }
+            for (long id : gameIds(c)) games.add(game(c, id));
             return List.copyOf(games);
         });
+    }
+
+    public static List<Long> gameIds(Connection c) throws SQLException {
+        return query(c, "SELECT game_id FROM games ORDER BY started_at DESC,game_id DESC", r -> r.getLong(1));
     }
 
     public Summary summary(long gameId, Integer throughRound) throws SQLException, IOException {
@@ -324,14 +330,30 @@ public final class GameService {
 
     private record Aggregate(long count, long total, Double average) { }
 
+    /** Cumulative standings in seat order, keyed by saved round number (gaps omitted). */
+    public record History(Summary summary, Map<Integer, List<Standing>> standingsByRound) {
+        public History { standingsByRound = Map.copyOf(standingsByRound); }
+    }
+
+    /** Read and verify each saved round once, within the caller's read transaction. */
+    public static History history(Connection c, long gameId) throws SQLException {
+        return history(c, gameId, null);
+    }
+
     private static Summary summary(Connection c, long gameId, Integer throughRound) throws SQLException {
+        return history(c, gameId, throughRound).summary();
+    }
+
+    private static History history(Connection c, long gameId, Integer throughRound) throws SQLException {
         Game game = game(c, gameId);
         int through = throughRound == null ? game.totalRounds() : throughRound;
         if (through < 1 || through > game.totalRounds()) throw new IllegalArgumentException("Invalid summary range");
         var rounds = new ArrayList<RoundView>();
         var changes = new ArrayList<SeatChange>();
         Map<Integer, Long> previousPlayers = new HashMap<>();
+        var standingsByRound = new HashMap<Integer, List<Standing>>();
         long[] totals = new long[3];
+        List<Standing> standings = standings(totals, false);
         for (int number : roundNumbers(c, gameId)) {
             if (number > through) continue;
             RoundView view = round(c, game, number);
@@ -343,17 +365,23 @@ public final class GameService {
                     changes.add(new SeatChange(number, player.seatNo(), previous, player.playerId(), player.nameAtGame()));
                 }
             }
+            standings = standings(totals, true);
+            standingsByRound.put(number, standings);
         }
+        List<Integer> winners = game.status().equals("COMPLETED") && through == game.totalRounds()
+                ? standings.stream().filter(s -> Objects.equals(s.rank(), 1)).map(Standing::seatNo).toList() : List.of();
+        return new History(new Summary(game, through, rounds, standings, changes, winners), standingsByRound);
+    }
+
+    private static List<Standing> standings(long[] totals, boolean ranked) {
         if (totals[0] + totals[1] + totals[2] != 0) throw new IllegalStateException("Cumulative scores do not sum to zero");
         var standings = new ArrayList<Standing>();
         for (int seat = 0; seat < 3; seat++) {
             int rank = 1;
             for (long score : totals) if (score > totals[seat]) rank++;
-            standings.add(new Standing(seat + 1, totals[seat], rounds.isEmpty() ? null : rank));
+            standings.add(new Standing(seat + 1, totals[seat], ranked ? rank : null));
         }
-        List<Integer> winners = game.status().equals("COMPLETED") && through == game.totalRounds()
-                ? standings.stream().filter(s -> Objects.equals(s.rank(), 1)).map(Standing::seatNo).toList() : List.of();
-        return new Summary(game, through, rounds, standings, changes, winners);
+        return List.copyOf(standings);
     }
 
     private record StoredScore(long playerId, int seatNo, long cardPoints, long yakuPoints, long roundScore) { }

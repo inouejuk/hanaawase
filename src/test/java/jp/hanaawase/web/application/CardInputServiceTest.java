@@ -391,6 +391,15 @@ class CardInputServiceTest {
         if (mode == Mode.EDIT) assertThat(rounds.view(owner).inputs().fresh()).isEqualTo(fresh);
     }
 
+    @Test void firstInputCanVisitGameListButHasNoRoundHistoryYet() throws Exception {
+        var original = current();
+        assertThatThrownBy(() -> move("a", "history", "1"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+        assertThat(current()).isEqualTo(original);
+        assertThat(move("a", "games", "1").destination()).isEqualTo("games");
+        assertThat(input.board(owner, id, "a").selected()).containsExactly(1);
+    }
+
     @Test void noSkippingStageReplayCrossSessionOrRenewalByGet() throws Exception {
         var start = form();
         var other = caller(new MockHttpSession());

@@ -9,6 +9,7 @@
   <div class="notice error" role="alert"><p th:text="${errorMessage}">処理を完了できませんでした。</p></div>
   <p th:if="${listRetry != null}"><a th:href="${listRetry}">一覧を再読込する</a></p>
   <p th:if="${resultRetry != null}"><a th:href="${resultRetry}">回戦結果を再表示する</a></p>
+  <p th:if="${gameRetry != null}"><a th:href="${gameRetry}">試合の記録を再表示する</a></p>
   <p th:if="${currentRound != null}"><a th:href="${currentRound}">対象回戦の現在の保存内容を確認する</a></p>
   <p th:if="${inputRetry != null}"><a th:href="${inputRetry}">最新の入力状態を確認する</a></p>
   <p th:if="${cardInputError != null}"><a th:href="@{/}">プレイヤー一覧へ戻る</a></p>
@@ -18,6 +19,7 @@
   </p>
   <p th:if="${inquiryId != null or resultRetry != null}"><a th:href="@{/}">開始画面で直近の操作を確認する</a></p>
   <a class="button" th:href="@{/startup}">起動画面へ戻る</a>
+  <a th:href="@{/games}">保存した試合を確認する</a>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>
 </body>

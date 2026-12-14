@@ -66,6 +66,16 @@ public final class RoundDraftService {
     public DraftStore drafts() { return drafts; }
     public FormStore forms() { return forms; }
 
+    /** Continuity is known only for the owner's retained committed save. */
+    boolean followsSave(Caller caller, long gameId, int next) {
+        if (next <= 1) return false;
+        var inquiry = lastRoundInquiry(caller);
+        if (inquiry == null) return false;
+        var last = status(caller, inquiry);
+        return last.state() == OperationStore.State.COMMITTED
+                && Target.round(gameId, next - 1).equals(last.target());
+    }
+
     /** Pure manual inquiry: no locks, DB inference, cleanup, issuance, or lease renewal. */
     public OperationStore.Status status(Caller caller, UUID inquiryId) {
         return status(control.readState(caller), inquiryId);
