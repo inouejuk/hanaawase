@@ -30,7 +30,7 @@ import static jp.hanaawase.web.application.UpdateRejectedException.Reason.*;
 
 @Service
 public class CardInputService {
-    private static final Set<String> NEW_NAVIGATION = Set.of("setup", "history", "games");
+    private static final Set<String> NEW_NAVIGATION = Set.of("setup", "history", "games", "substitute");
     private final ReadinessGuard guard;
     private final RoundDraftService service;
     private final ResourceLoader resources;
@@ -53,7 +53,7 @@ public class CardInputService {
     public record Board(DraftView draft, UpdateView operation, String page, String dealer,
             List<Membership> seats, String gameStatus, int savedRounds, List<Month> months,
             List<Integer> selected, List<Integer> unavailable, boolean needsApproval,
-            List<Hand> hands, Impact impact, OperationTokens.Issued confirmation) {
+            List<Hand> hands, Impact impact, OperationTokens.Issued confirmation, String substitutionNotice) {
         public String confirmToken() { return confirmation.value(); }
         public String pendingError() { return draft.data().input().pendingAError(); }
     }
@@ -216,7 +216,7 @@ public class CardInputService {
         return table;
     }
 
-    private static DraftView activeDraft(RoundDraftService.View view, UUID id) {
+    static DraftView activeDraft(RoundDraftService.View view, UUID id) {
         var op = view.operation();
         if (op.recoveryRequired()) throw new UpdateRejectedException(RECOVERY_REQUIRED);
         if (op.inProgress()) throw new UpdateRejectedException(BUSY);
@@ -235,7 +235,8 @@ public class CardInputService {
 
     public Board board(Caller caller, UUID id, String page, Long revision, Long generation) throws Exception {
         return guard.withUpdateDatabase(db -> {
-            var view = service.view(caller);
+            var latest = service.latest(caller);
+            var view = latest.view();
             var op = view.operation();
             var draft = activeDraft(view, id);
             Input input = draft.data().input();
@@ -281,10 +282,14 @@ public class CardInputService {
             }
             var confirmation = c ? service.issue(caller, form, Action.UPDATE_INPUT) : null;
             String dealer = dealer(table.game(), draft.data().roundNo());
+            var last = a && draft.mode() == Mode.NEW ? latest.status() : null;
+            String notice = last != null && last.action() == Action.SUBSTITUTE && !last.recoveryRequired()
+                    && last.state() == OperationStore.State.COMMITTED && id.equals(last.result().destination().originDraftId())
+                    ? SubstitutionService.message(last) : null;
             return new Board(draft, op, page, dealer, table.seats(), table.game().status(), table.game().confirmedRoundCount(),
                     months, selected, unavailable, a && input.pendingACardIds() != null
                     && input.pendingAError() == null && CardSelection.hasDependentInput(input),
-                    List.copyOf(hands), impact, confirmation);
+                    List.copyOf(hands), impact, confirmation, notice);
         });
     }
 

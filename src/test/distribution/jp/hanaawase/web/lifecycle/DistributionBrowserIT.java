@@ -637,10 +637,11 @@ class DistributionBrowserIT {
         var actions = page.locator(".round-actions");
         assertThat(actions.locator("button")).hasText(new String[]{"履歴", "再開", "修正", "代打"});
         assertThat(actions.locator("button[value=games]")).isEnabled();
+        assertThat(actions.locator("button[value=substitute]")).isEnabled();
         if (hasHistory) assertThat(actions.locator("button[value=history]")).isEnabled();
         else assertThat(actions.locator("button[value=history]")).isDisabled();
         assertThat(actions.locator("button:disabled")).hasText(hasHistory
-                ? new String[]{"修正", "代打"} : new String[]{"履歴", "修正", "代打"});
+                ? new String[]{"修正"} : new String[]{"履歴", "修正"});
     }
 
     private static void verifyCompletedResults(Page page, String base, long game, String fixedName) throws Exception {
@@ -1091,6 +1092,156 @@ class DistributionBrowserIT {
             page.locator("input[name=name]").fill(name);
             page.getByText("登録する", new Page.GetByTextOptions().setExact(true)).click();
             assertThat(page.locator("#players")).containsText(name);
+        }
+    }
+
+    /** S12 owns membership. Only the confirmation of a round determines who actually played. */
+    @Test void packagedSubstitutionAndReturn() throws Exception {
+        if (!WINDOWS) return;
+        var work = work("substitution");
+        var home = home(work, "home");
+        var jar = stage(work, JAR);
+        var db = database(home);
+        var temp = Files.createDirectory(work.resolve("browser-tmp")).toString();
+        var external = new ArrayList<String>();
+        var q = SAVES.getFirst();
+        try (var playwright = Playwright.create(new Playwright.CreateOptions()
+                     .setEnv(Map.of("TEMP", temp, "TMP", temp, "TMPDIR", temp)));
+             var browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
+                     .setArgs(List.of("--disable-background-networking", "--proxy-server=http://127.0.0.1:1")))) {
+            for (boolean restart : List.of(false, true)) {
+                try (var web = new PackagedApplication(restart ? "sub-restart" : "sub-web", work, home, jar, 0);
+                     var context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1280, 800)
+                             .setServiceWorkers(com.microsoft.playwright.options.ServiceWorkerPolicy.BLOCK))) {
+                    web.await("READY");
+                    restrictToServer(context, web.base(), external);
+                    var page = context.newPage();
+                    try {
+                        page.navigate(web.base() + "/startup");
+                        page.getByText("プレイヤー一覧・試合開始へ").click();
+                        page.getByText("操作を開始する").click();
+                        if (!restart) {
+                            registerPlayers(page);
+                            for (String name : List.of("丁", "戊")) {
+                                page.getByText("プレイヤーを登録").click();
+                                page.locator("input[name=name]").fill(name);
+                                page.getByText("登録する", new Page.GetByTextOptions().setExact(true)).click();
+                                assertThat(page.locator("#players")).containsText(name);
+                            }
+                            startGame(page, 3);
+                            selectHands(page, q.a(), q.b());
+                            saveAndAdvance(page, 1);
+                            selectHands(page, q.a(), q.b());
+                            page.locator("#advance").click();
+                            page.getByText("Aを編集").click();
+                            selectSeatB(page);
+                            assertThat(page.locator(".substitute-row")).hasCount(3);
+                            assertThat(page.locator("#current-player")).containsText("乙");
+                            verifyWidths(page, "s12");
+                            var choose = page.locator("[data-player='4'] button[command=show-modal]");
+                            choose.press("Enter");
+                            var dialog = page.locator("#change-4");
+                            assertThat(dialog.locator("[data-impact]")).containsText("Bの札");
+                            assertThat(dialog.locator("button[command=close]")).isFocused();
+                            verifyWidths(page, "s12-d04");
+                            page.keyboard().press("Escape");
+                            assertThat(choose).isFocused();
+                            page.locator("[data-player='1'] form button").click();
+                            assertThat(page.locator("[role=status].validated")).containsText("変更なし");
+                            assertThat(page.locator("#selected-total")).hasText("16");
+                            selectSeatB(page);
+                            choose.click();
+                            dialog.locator("form button").click();
+                            assertThat(page.locator("[role=status].validated")).containsText("交代予定");
+                            assertThat(page.locator(".assigned")).containsText("丁");
+                            assertThat(page.locator("#selected-total")).hasText("16");
+                            page.locator("#advance").click();
+                            assertThat(page.locator("#selected-total")).hasText("0");
+                            page.locator(".card input:enabled").evaluateAll(
+                                    "(cards, ids) => cards.forEach(c => { if (ids.includes(Number(c.value))) c.click() })", q.b());
+                            page.locator("#advance").click();
+                            saveAndAdvance(page, 2);
+                            assertThat(page.locator(".assigned")).containsText("丁");
+                            selectSeatB(page);
+                            chooseWithoutCards(page, 5);
+                            assertThat(page.locator(".assigned")).containsText("戊");
+                        } else {
+                            page.getByText("保存した試合を再開").click();
+                            page.locator("article[data-game-id='1'] button:has-text('この試合を再開')").click();
+                            assertThat(page.locator("h1")).hasText("第3回戦の担当者確認");
+                            assertThat(page.locator("[name=playerBId]")).hasValue("4");
+                            assertThat(page.locator("[name=playerBId] option[value='5']")).containsText("戊");
+                            page.getByText("この3人で入力へ").click();
+                            selectSeatB(page);
+                            assertThat(page.locator("[data-player='5']")).containsText("同じ枠へ復帰");
+                            assertThat(page.locator("[data-player='1']")).containsText("同じ枠へ復帰");
+                            chooseWithoutCards(page, 1);
+                            assertThat(page.locator(".assigned")).containsText("乙");
+                            selectHands(page, q.a(), q.b());
+                            saveAndAdvance(page, 3);
+                        }
+                    } catch (Exception | AssertionError failure) {
+                        try { page.screenshot(new Page.ScreenshotOptions().setPath(report("substitution-failure.png"))); }
+                        catch (Exception captureFailure) { failure.addSuppressed(captureFailure); }
+                        throw failure;
+                    }
+                }
+                if (!restart) {
+                    var persisted = new GameService(db);
+                    org.assertj.core.api.Assertions.assertThat(persisted.inProgressGameIds(5)).containsExactly(1L);
+                    org.assertj.core.api.Assertions.assertThat(persisted.personalStats(5).confirmedRoundCount()).isZero();
+                }
+            }
+        }
+        var games = new GameService(db);
+        var summary = games.summary(1, null);
+        org.assertj.core.api.Assertions.assertThat(summary.game().participants()).hasSize(5);
+        org.assertj.core.api.Assertions.assertThat(summary.rounds()).extracting(r -> r.dealer().playerId()).containsExactly(3L, 4L, 2L);
+        org.assertj.core.api.Assertions.assertThat(summary.rounds()).extracting(r -> r.results().stream()
+                .filter(p -> p.seatNo() == 2).findFirst().orElseThrow().playerId()).containsExactly(1L, 4L, 1L);
+        org.assertj.core.api.Assertions.assertThat(summary.standings()).filteredOn(s -> s.seatNo() == 2)
+                .extracting(s -> s.totalScore()).containsExactly(-405L);
+        org.assertj.core.api.Assertions.assertThat(summary.changes()).hasSize(2);
+        for (long id : List.of(1L, 4L, 5L)) {
+            var stats = games.personalStats(id);
+            long count = id == 1 ? 2 : id == 4 ? 1 : 0;
+            org.assertj.core.api.Assertions.assertThat(stats.confirmedRoundCount()).isEqualTo(count);
+            org.assertj.core.api.Assertions.assertThat(stats.totalScore()).isEqualTo(-135 * count);
+            org.assertj.core.api.Assertions.assertThat(stats.averageScore()).isEqualTo(count == 0 ? null : -135.0);
+        }
+        org.assertj.core.api.Assertions.assertThat(external).isEmpty();
+        Files.write(report("substitution.txt"), List.of("Game 1, Q x 3, B players 1,4,1. B total -405. Dealers 3,4,2.",
+                "Restart after assigning 5. Recovered membership, actual candidate 4. Appearances 1=2 4=1 5=0.",
+                "External requests: " + external));
+    }
+
+    private static void selectSeatB(Page page) {
+        page.locator("button[value=substitute]").click();
+        assertThat(page.locator("h1")).hasText("代打・復帰");
+        page.locator(".assigned a[data-seat='2']").click();
+        assertThat(page.locator(".assigned a[data-seat='2']")).hasAttribute("aria-current", "true");
+    }
+
+    private static void chooseWithoutCards(Page page, int player) {
+        page.locator("[data-player='" + player + "'] button[command=show-modal]").click();
+        assertThat(page.locator("dialog[open] [data-impact]")).hasCount(0);
+        page.locator("dialog[open] form button").click();
+        assertThat(page.locator("h1")).hasText("第3回戦");
+    }
+
+    private static void saveAndAdvance(Page page, int round) {
+        page.locator("#advance").click();
+        page.locator("#commit").click();
+        assertThat(page.locator(".round-score")).hasText(SAVES.getFirst().scores());
+        page.locator("#standings").click();
+        assertThat(page.locator("#rankings .total-score")).hasText(
+                new String[]{"+" + 140 * round + "点", "-" + 5 * round + "点", "-" + 135 * round + "点"});
+        if (round < 3) {
+            page.locator("#next-round").click();
+            assertThat(page.locator(".round-title .eyebrow")).containsText("親 " + "ABC".charAt(round));
+        } else {
+            page.locator("#final-result").click();
+            assertThat(page.locator("#winners")).hasText("優勝：A");
         }
     }
 

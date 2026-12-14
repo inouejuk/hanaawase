@@ -51,6 +51,9 @@ if ($Distribution) {
     if ($windows -and 'packagedFullGameAndResume' -notin $byName['DistributionBrowserIT'].testcase.name) {
         throw 'Missing packaged 12-round game and restart check'
     }
+    if ($windows -and 'packagedSubstitutionAndReturn' -notin $byName['DistributionBrowserIT'].testcase.name) {
+        throw 'Missing packaged S12 substitution, return and restart check'
+    }
     if (($byName['DistributionBrowserIT'] | ForEach-Object { [int]$_.tests } | Measure-Object -Sum).Sum -lt 1) {
         throw 'No Playwright tests executed'
     }
@@ -61,6 +64,12 @@ if ($Distribution) {
     }
     if ('membershipChangeDuringCandidateReadIsInvisibleUntilSave' -notin $byName['GameResumeTest'].testcase.name) {
         throw 'Missing next-round snapshot regression'
+    }
+    if ('nextSnapshotFailureRollsBackMembershipAndRebindsOldConfirmation' -notin $byName['SubstitutionTest'].testcase.name) {
+        throw 'Missing S12 rollback regression'
+    }
+    if ($windows -and 'changeAndReplayPreserveUnrelatedCardsAndReturnToTheSameDraft' -notin $byName['SubstitutionMvcTest'].testcase.name) {
+        throw 'Missing S12 MVC regression'
     }
     if ($windows -and 'fillingTwoBeforeFiveUsesTheFourthRoundsActualPlayerAndRequiresConfirmation' -notin $byName['GameResumeMvcTest'].testcase.name) {
         throw 'Missing gap and resumption regression'

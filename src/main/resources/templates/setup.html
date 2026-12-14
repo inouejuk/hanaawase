@@ -18,6 +18,9 @@
     <p th:if="${roundInquiry != null}">
       <a id="last-round-status" th:href="@{/operations/{id}/status(id=${roundInquiry})}">直近に受け付けた回戦の保存状況を確認</a>
     </p>
+    <p th:if="${substitutionInquiry != null}">
+      <a id="last-substitution-status" th:href="@{/operations/{id}/status(id=${substitutionInquiry})}">直近の代打・復帰の操作状況を確認</a>
+    </p>
     <p th:if="${edit != null}">修正を完了または取り消してください。</p>
     <form th:if="${!op.recoveryRequired and !op.inProgress and (op.ownership.name() == 'NONE' or op.ownership.name() == 'EXPIRED')}" method="post" th:action="@{/session/start}">
       <button>操作を開始する</button>

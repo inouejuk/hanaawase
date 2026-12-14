@@ -106,13 +106,19 @@ public final class RoundDraftService {
 
     /** S01 can recover the inquiry link after a lost POST response, even after draft release. */
     public UUID lastRoundInquiry(Caller caller) {
+        var record = latest(caller).status();
+        return record != null && record.action() == Action.SAVE_NEW ? record.inquiryId() : null;
+    }
+
+    /** Capture a notice together with the exact draft it describes. No record is visible to other owners. */
+    public Inquiry latest(Caller caller) {
         var state = control.readState(caller);
-        if (state.operation().ownership() != UpdateView.Ownership.OWNER) return null;
+        var view = view(state);
+        if (state.operation().ownership() != UpdateView.Ownership.OWNER) return new Inquiry(null, view);
         var records = ((PublishedInputs) state.resources()).operations();
         var record = records.running() != null ? records.running() : records.last();
-        if (record == null || record.action() != Action.SAVE_NEW) return null;
-        return records.find(state.ownerLease(), record.inquiryId(), state.operation().recoveryRequired()) == null
-                ? null : record.inquiryId();
+        return new Inquiry(record == null ? null : records.find(state.ownerLease(), record.inquiryId(),
+                state.operation().recoveryRequired()), view);
     }
 
     /** Pure read, no issuance or expiry cleanup. Other owners receive no input or inquiry IDs. */
@@ -208,9 +214,10 @@ public final class RoundDraftService {
         });
     }
 
-    public void cancelInquiry(Caller caller, UUID inquiryId) {
+    public UUID cancelInquiry(Caller caller, UUID inquiryId) {
         var issued = control.prepare(caller, context -> tokens.pendingInquiry(inquiryId));
         cancelUnaccepted(caller, issued);
+        return issued.action() == Action.SUBSTITUTE ? issued.form().id() : null;
     }
 
     /** Admission only, after validation of the token against the current form and action. */

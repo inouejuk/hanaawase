@@ -157,6 +157,12 @@ final class CardSelection {
         } catch (IllegalArgumentException badId) {
             return invalid(old, a, ids, "札IDが不明または重複しています。選択を確認してください。入力した札ID " + ids);
         }
+        if (a && destination.equals("substitute")) {
+            // An unchanged S02 form must not normalize a rejected edit or create a pending empty hand.
+            var displayed = displayed(old, true);
+            var visible = master.cards().stream().map(Card::id).filter(displayed::contains).toList();
+            if (visible.size() == ids.size() && visible.containsAll(ids)) return new Change(old, destination, null);
+        }
         boolean same = checked.size() == ids.size() && checked.containsAll(ids);
         boolean keepStage = same && (a ? old.stage() != Stage.NEW : bValidated(old));
         boolean next = destination.equals(a ? "b" : "c");

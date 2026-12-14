@@ -67,9 +67,13 @@ toggle?.addEventListener('change', async () => {
 });
 render();
 
-const confirmation = document.querySelector('form[data-operation]');
-confirmation?.addEventListener('submit', () => {
-  confirmation.setAttribute('aria-busy', 'true');
-  confirmation.querySelector('button').disabled = true;
-  document.querySelector('#progress').hidden = false;
-});
+for (const confirmation of document.querySelectorAll('form[data-operation]')) {
+  confirmation.addEventListener('submit', () => {
+    confirmation.setAttribute('aria-busy', 'true');
+    const dialog = confirmation.closest('dialog');
+    const scope = confirmation.closest('.substitution') || confirmation;
+    scope.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    const progress = dialog?.querySelector('[data-progress]') || document.querySelector('#progress');
+    progress.hidden = false;
+  });
+}

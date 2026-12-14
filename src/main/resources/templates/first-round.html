@@ -17,10 +17,12 @@
     <div class="round-actions">
       <button form="selection" name="to" value="history" th:disabled="${board.savedRounds == 0}">履歴</button>
       <button form="selection" name="to" value="games">再開</button>
-      <button disabled>修正</button><button disabled>代打</button>
+      <button disabled>修正</button>
+      <button form="selection" name="to" value="substitute">代打</button>
     </div>
     <small th:if="${board.savedRounds == 0}">保存済み回戦がありません。</small>
-    <small>履歴や試合一覧へ移動しても、選択中の札は保持されます。修正・代打は準備中です。</small>
+    <small>履歴・試合一覧・代打画面へ移動しても、選択中の札は保持されます。修正は準備中です。</small>
+    <p th:if="${board.substitutionNotice != null}" class="validated" role="status" th:text="${board.substitutionNotice}"></p>
   </div>
   <form th:if="${editing and impact == null}" method="post" th:action="@{/drafts/{id}/cancel-edit(id=${draft.id})}">
     <th:block th:replace="~{fragments/card-review :: version}"></th:block>

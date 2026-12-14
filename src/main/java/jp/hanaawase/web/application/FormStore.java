@@ -22,7 +22,7 @@ public final class FormStore {
     private static final Set<Action> SETUP_ACTIONS = Set.of(Action.UPDATE_INPUT, Action.REGISTER_PLAYER,
             Action.START_GAME, Action.END_SESSION);
     private static final Set<Action> NEW_ACTIONS = Set.of(Action.UPDATE_INPUT, Action.DISCARD_NEW,
-            Action.SAVE_NEW, Action.END_SESSION);
+            Action.SAVE_NEW, Action.SUBSTITUTE, Action.END_SESSION);
     private static final Set<Action> EDIT_ACTIONS = Set.of(Action.UPDATE_INPUT, Action.SAVE_EDIT, Action.CANCEL_EDIT);
     private final UpdateCoordinator control;
     private final DraftStore drafts;

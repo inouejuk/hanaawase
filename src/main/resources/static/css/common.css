@@ -31,6 +31,18 @@ footer { border-top: 1px solid #c4c8bd; padding-top: 1.2rem; color: #4f5b53; }
 .game-row h2, .game-row p { margin: .35rem 0; }
 .game-row .assigned li { background: #fff; padding: .6rem .9rem; border-radius: .35rem; }
 .game-row .navigation { justify-content: flex-start; padding: .5rem 0; }
+.substitution { max-width: 52rem; }
+.substitution h1, .substitution p { margin: .35rem 0; }
+.substitution .assigned a { padding: .75rem 1rem; border-radius: .4rem; background: white;
+  border: 2px solid #b5b9aa; color: #234b38; text-decoration: none; }
+.substitution .assigned a:hover { border-color: #234b38; }
+.substitution .assigned a[aria-current] { background: #294f3e; color: white; border-color: #294f3e; }
+.substitution .assigned span { font-size: .9rem; margin-left: .5rem; }
+.substitute-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem;
+  padding: .75rem 0; border-bottom: 1px solid #b5b9aa; align-items: center; }
+.substitute-row > .navigation { padding: 0; }
+.substitute-row small { margin-left: .5rem; }
+.substitute-row .notice { padding: .75rem 1rem; }
 .navigation dialog { max-width: min(32rem, 92%); border: 1px solid #294f3e; border-radius: .5rem; padding: 1.5rem; color: #242e2a; }
 .navigation dialog h2 { margin-top: 0; }
 .navigation dialog::backdrop { background: rgb(15 32 25 / 55%); }

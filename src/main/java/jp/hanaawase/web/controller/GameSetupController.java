@@ -53,16 +53,22 @@ public class GameSetupController {
                     .addObject("errorMessage", "プレイヤー一覧を取得できませんでした。")
                     .addObject("listRetry", includeInactive ? "/?includeInactive=true" : "/");
         }
-        var view = drafts.view(owner);
+        var latest = drafts.latest(owner);
+        var view = latest.view();
         if (!listOnly && writable(view) && view.inputs().setup() == null) {
             guard.withUpdateDatabase(db -> drafts.prepareSetup(owner));
-            view = drafts.view(owner);
+            latest = drafts.latest(owner);
+            view = latest.view();
         }
         var page = new ModelAndView(listOnly ? "setup :: players" : "setup");
         page.addObject("players", rows);
         page.addObject("includeInactive", includeInactive);
         page.addObject("op", view.operation());
-        if (!listOnly) page.addObject("roundInquiry", drafts.lastRoundInquiry(owner));
+        if (!listOnly) {
+            var last = latest.status();
+            if (last != null && last.action() == Action.SAVE_NEW) page.addObject("roundInquiry", last.inquiryId());
+            if (last != null && last.action() == Action.SUBSTITUTE) page.addObject("substitutionInquiry", last.inquiryId());
+        }
         page.addObject("writable", writable(view));
         page.addObject("setup", view.inputs().setup());
         page.addObject("fresh", view.inputs().fresh());
@@ -79,15 +85,12 @@ public class GameSetupController {
     @PostMapping("/operations/{id}/cancel-unaccepted")
     public ModelAndView cancel(HttpSession session, @PathVariable UUID id) throws Exception {
         try {
-            guard.withUpdateDatabase(db -> {
-                drafts.cancelInquiry(caller(session), id);
-                return null;
-            });
+            var draftId = guard.withUpdateDatabase(db -> drafts.cancelInquiry(caller(session), id));
+            return redirect(draftId == null ? "/" : "/drafts/" + draftId + "/a");
         } catch (UpdateRejectedException refused) {
             return WebExceptionHandler.errorView(409).addObject("inquiryId", id)
                     .addObject("errorMessage", "取消を受け付けられません。再送せず、操作状況を確認してください。");
         }
-        return redirect("/");
     }
 
     @PostMapping("/session/end")

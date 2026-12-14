@@ -157,8 +157,8 @@ class CardInputControlTest {
         rejects(STALE, () -> input.select(owner, cancel, "a", "b", List.of()));
     }
 
-    @ParameterizedTest @ValueSource(strings = {"history", "games"})
-    void leavingAForGameRecordsRetainsAnOddPendingSelectionOnlyOnNew(String destination) throws Exception {
+    @ParameterizedTest @ValueSource(strings = {"history", "games", "substitute"})
+    void leavingARetainsAnOddPendingSelectionOnlyOnNew(String destination) throws Exception {
         var selection = List.of("1", "2", "3");
         var editing = rounds.prepareForm(owner, edit);
         rejects(EDIT_BLOCKED, () -> input.select(owner, editing, "a", destination, selection));

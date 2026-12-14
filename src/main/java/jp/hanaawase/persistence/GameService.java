@@ -74,8 +74,12 @@ public final class GameService {
     }
 
     public List<Player> players(boolean activeOnly) throws SQLException, IOException {
-        return database.transaction(false, c -> query(c, "SELECT * FROM players "
-                + (activeOnly ? "WHERE is_active=1 " : "") + "ORDER BY player_id", GameService::playerRow));
+        return database.transaction(false, c -> players(c, activeOnly));
+    }
+
+    public static List<Player> players(Connection c, boolean activeOnly) throws SQLException {
+        return query(c, "SELECT * FROM players "
+                + (activeOnly ? "WHERE is_active=1 " : "") + "ORDER BY player_id", GameService::playerRow);
     }
 
     public record PlayerSummary(Player player, long count, long score, List<Long> games) {
@@ -166,15 +170,39 @@ public final class GameService {
 
     public Game registerSubstitute(long gameId, int seatNo, long playerId) throws SQLException, IOException {
         if (seatNo < 1 || seatNo > 3) throw new IllegalArgumentException("seatNo must be 1/2/3");
-        return database.transaction(true, c -> {
-            Game game = game(c, gameId);
-            if (!game.status().equals("IN_PROGRESS")) throw new IllegalArgumentException("Game is completed");
-            Player player = activePlayer(c, playerId);
-            Membership existing = game.participants().stream().filter(p -> p.playerId() == playerId).findFirst().orElse(null);
-            if (existing != null && existing.seatNo() != seatNo) throw new IllegalArgumentException("Cannot change seats within a game");
-            if (existing == null) update(c, "INSERT INTO game_players VALUES(?,?,?,?)", gameId, playerId, seatNo, player.name());
-            return game(c, gameId);
-        });
+        return database.transaction(true, c -> registerSubstitute(c, game(c, gameId), seatNo, playerId));
+    }
+
+    private static Game registerSubstitute(Connection c, Game game, int seatNo, long playerId) throws SQLException {
+        if (seatNo < 1 || seatNo > 3) throw new IllegalArgumentException("seatNo must be 1/2/3");
+        if (!game.status().equals("IN_PROGRESS")) throw new IllegalArgumentException("Game is completed");
+        Player player = activePlayer(c, playerId);
+        Membership existing = game.participants().stream().filter(p -> p.playerId() == playerId).findFirst().orElse(null);
+        if (existing != null) {
+            if (existing.seatNo() != seatNo) throw new IllegalArgumentException("Cannot change seats within a game");
+            return game;
+        }
+        if (update(c, "INSERT INTO game_players VALUES(?,?,?,?)", game.gameId(), playerId, seatNo, player.name()) != 1)
+            throw new IllegalStateException("Membership was not inserted");
+        Game updated = game(c, game.gameId());
+        if (!updated.participants().contains(new Membership(playerId, seatNo, player.name())))
+            throw new IllegalStateException("Incorrect substitute membership");
+        return updated;
+    }
+
+    /** The caller owns the write transaction. Only the membership is persisted before round confirmation. */
+    public static String registerSubstitute(Connection c, long gameId, int roundNo, int totalRounds,
+            String baseFingerprint, List<Long> assigned, int seatNo, long playerId) throws SQLException {
+        Game game = requireNewRoundTarget(c, gameId, roundNo, totalRounds, baseFingerprint);
+        if (assigned.size() != 3 || game.participants().stream()
+                .filter(p -> assigned.get(p.seatNo() - 1) == p.playerId()).count() != 3)
+            throw new ConcurrentModificationException("Invalid current assignments");
+        Game updated = registerSubstitute(c, game, seatNo, playerId);
+        // Even a no-op must pass the current activity and seat checks above.
+        if (assigned.get(seatNo - 1) == playerId) return baseFingerprint;
+        checkMembers(c, updated);
+        activePlayer(c, playerId);
+        return GameSnapshot.fingerprint(c, gameId);
     }
 
     public Summary saveJson(Path json, boolean replace) throws SQLException, IOException {

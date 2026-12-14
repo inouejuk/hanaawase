@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('代打・復帰')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main id="main" class="substitution"
+      th:with="round=${draft.data.roundNo},seat=${board.seat()},current=${board.current()},token=${board.token}">
+  <p class="eyebrow" th:text="|試合番号 ${draft.data.gameId} · 第${round}回戦／全${draft.data.totalRounds}回戦|"></p>
+  <h1>代打・復帰</h1>
+  <h2>交代する枠を選んでください</h2>
+  <nav class="assigned" aria-label="対象枠">
+    <a th:each="p : ${board.assigned}" th:href="@{/drafts/{id}/substitute(id=${draft.id},seatNo=${p.seatNo})}"
+       th:attr="aria-current=${p.seatNo == board.seatNo ? 'true' : null},data-seat=${p.seatNo}">
+      <strong th:text="|${'ABC'.substring(p.seatNo - 1,p.seatNo)}枠|"></strong>
+      <span th:if="${p.seatNo == board.seatNo}">選択中</span>
+      <div th:text="${p.nameAtGame}"></div>
+      <small th:text="|登録番号 ${p.playerId}|"></small>
+    </a>
+  </nav>
+  <h2 th:text="|${seat}枠の交代候補|"></h2>
+  <p id="current-player" th:text="|現在の担当者　${current.nameAtGame}（登録番号 ${current.playerId}）|"></p>
+  <p class="card-note">有効なプレイヤーのうち、この試合に未所属の人と同じ枠の所属者を表示します。所属者には試合での固定名を表示します。</p>
+  <p th:if="${board.candidates.empty}">選べる人がいません。開始画面でプレイヤーを登録できます。</p>
+  <article class="substitute-row" th:each="person : ${board.candidates}"
+           th:with="same=${person.playerId == current.playerId},dialogId=${'change-' + person.playerId}"
+           th:attr="data-player=${person.playerId}">
+    <div>
+      <strong th:text="${person.name}"></strong>
+      <small th:text="|登録番号 ${person.playerId}|"></small>
+      <div th:if="${person.name != person.currentName}" th:text="|現在名　${person.currentName}|"></div>
+      <div th:text="${same ? '現在の担当者' : (person.member ? '同じ枠へ復帰' : '新規代打')}"></div>
+    </div>
+    <div class="navigation">
+      <form th:if="${same}" method="post" data-operation th:action="@{/drafts/{id}/substitute(id=${draft.id})}">
+        <th:block th:replace="~{:: fields}"></th:block>
+        <button>変更なし</button>
+      </form>
+      <th:block th:unless="${same}">
+        <button type="button" command="show-modal" th:attr="commandfor=${dialogId},aria-label=|登録番号 ${person.playerId} を選ぶ|">選ぶ</button>
+        <dialog th:id="${dialogId}" th:attr="aria-labelledby=${dialogId + '-title'}">
+          <h2 th:id="|${dialogId}-title|" th:text="|第${round}回戦の${seat}枠を交代しますか？|"></h2>
+          <p th:text="|現在　${current.nameAtGame}（登録番号 ${current.playerId}）|"></p>
+          <p><strong th:text="|交代後　${person.name}（登録番号 ${person.playerId}）|"></strong></p>
+          <p th:if="${board.needsApproval}" class="notice" data-impact>
+            <span th:if="${board.seatNo != 3}" th:text="|交代に成功すると、${seat}の札と保留中の選択を解除します。${seat == 'A' ? 'B' : 'A'}の選択は残ります。|"></span>
+            <span th:if="${board.seatNo == 3}">AとBの選択は残ります。</span>
+            Cの取り札と3人の取り札を再確認してください。
+          </p>
+          <p>交代予定を変更します。出場は回戦の確定時に記録されます。過去の回戦は変わりません。</p>
+          <div class="navigation">
+            <button type="button" command="close" th:attr="commandfor=${dialogId}" autofocus>取消</button>
+            <form method="post" data-operation th:action="@{/drafts/{id}/substitute(id=${draft.id})}">
+              <th:block th:fragment="fields">
+                <th:block th:replace="~{fragments/card-review :: version}"></th:block>
+                <input type="hidden" name="operationToken" th:value="${token.value()}">
+                <input type="hidden" name="inquiryId" th:value="${token.inquiryId()}">
+                <input type="hidden" name="seatNo" th:value="${board.seatNo}">
+                <input type="hidden" name="playerId" th:value="${person.playerId}">
+                <input type="hidden" name="approved" th:value="${!same and board.needsApproval}">
+              </th:block>
+              <button class="button">この担当者で次回戦へ</button>
+            </form>
+          </div>
+          <p role="status" hidden data-progress>処理中です。再送せず、応答が途切れた場合は開始画面で操作状況を確認してください。</p>
+        </dialog>
+      </th:block>
+    </div>
+  </article>
+  <nav class="navigation" aria-label="入力と操作状況">
+    <form method="post" th:action="@{/operations/{id}/cancel-unaccepted(id=${token.inquiryId()})}">
+      <button id="cancel-substitution">取消して入力へ戻る</button>
+    </form>
+    <a id="substitution-status" target="_blank" rel="noopener" th:href="@{/operations/{id}/status(id=${token.inquiryId()})}">操作状況を確認（別タブ）</a>
+    <a th:href="@{/}">開始画面へ</a>
+  </nav>
+  <p role="status" id="progress" hidden>処理中です。再送せず、応答が途切れた場合は操作状況を確認してください。</p>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+<script defer th:src="@{/setup.js}"></script>
+</body></html>

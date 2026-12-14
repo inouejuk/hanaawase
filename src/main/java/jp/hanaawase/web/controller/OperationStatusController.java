@@ -6,6 +6,7 @@ import jp.hanaawase.web.application.InputModels.Action;
 import jp.hanaawase.web.application.InputModels.Subject;
 import jp.hanaawase.web.application.OperationStore;
 import jp.hanaawase.web.application.RoundDraftService;
+import jp.hanaawase.web.application.SubstitutionService;
 import jp.hanaawase.web.application.UpdateCoordinator;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -67,6 +68,28 @@ public class OperationStatusController {
                 if (!state.operation().inProgress() && !state.operation().recoveryRequired()
                         && state.inputs().edit() == null && sameDraft)
                     view.addObject("retryDraft", fresh.id());
+            }
+        }
+        if (status.action() == Action.SUBSTITUTE) {
+            var state = inquiry.view();
+            var fresh = state.inputs().fresh();
+            view.addObject("substitutionGame", status.target().id().split(":")[0]);
+            if (status.state() == OperationStore.State.COMMITTED) {
+                var back = status.result().destination();
+                if (status.recoveryRequired()) {
+                    label = "保存成功・更新停止";
+                    guidance = "DB処理は成功しました。予定担当者への反映は繰り返さず、再起動して所属と実担当履歴を確認してください。";
+                } else if (state.operation().inProgress()) {
+                    label = "処理中";
+                    guidance = "処理が終了するまで再送せず、手動で状況を再確認してください。";
+                } else {
+                    guidance = SubstitutionService.message(status);
+                    if (fresh != null && state.inputs().edit() == null && fresh.id().equals(back.originDraftId()))
+                        view.addObject("substitutionDraft", fresh.id());
+                }
+            } else if (status.state() == OperationStore.State.ROLLED_BACK && GameSetupController.writable(state)
+                    && fresh != null && fresh.data().target().equals(status.target())) {
+                view.addObject("substitutionDraft", fresh.id());
             }
         }
         if (session != null && status.result() != null && status.action() == Action.START_GAME
