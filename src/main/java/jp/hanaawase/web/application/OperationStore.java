@@ -22,12 +22,13 @@ public class OperationStore {
 
     /** Public inquiry projection contains neither the secret token nor the request fingerprint. */
     public record Status(UUID inquiryId, State state, Action action, Target target, Result result,
-            boolean recoveryRequired) { }
+            boolean recoveryRequired, FormStore.Form form) { }
 
     private record Record(UUID owner, OperationTokens.Receipt receipt, State state, Result result) {
         UUID inquiryId() { return receipt.token().inquiryId(); }
         Status status(boolean recovery) {
-            return new Status(inquiryId(), state, receipt.token().action(), receipt.token().form().target(), result, recovery);
+            var form = receipt.token().form();
+            return new Status(inquiryId(), state, receipt.token().action(), form.target(), result, recovery, form);
         }
         @Override public String toString() { return "OperationRecord[redacted]"; }
     }
@@ -38,7 +39,8 @@ public class OperationStore {
         Status find(UUID owner, UUID inquiry, boolean recovery) {
             Status found = Objects.equals(owner, runningOwner) && running != null && running.inquiryId().equals(inquiry)
                     ? running : Objects.equals(owner, lastOwner) && last != null && last.inquiryId().equals(inquiry) ? last : null;
-            return found == null ? null : new Status(found.inquiryId(), found.state(), found.action(), found.target(), found.result(), recovery);
+            return found == null ? null : new Status(found.inquiryId(), found.state(), found.action(), found.target(),
+                    found.result(), recovery, found.form());
         }
     }
 

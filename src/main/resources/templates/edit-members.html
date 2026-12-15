@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('修正する回戦の担当者確認')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main class="round" th:with="round=${board.round},game=${board.game}">
+  <div class="round-title">
+    <h1 th:text="|第${round.roundNo}回戦の担当者確認|"></h1>
+    <p class="eyebrow" th:text="|試合番号 ${game.gameId} · 全${game.totalRounds}回戦 · 親 ${'ABC'.substring(round.dealer().seatNo - 1, round.dealer().seatNo)}|"></p>
+  </div>
+  <p>この回戦を実際に担当した3人を選んでください。担当者を訂正しても、取り札は同じ枠に残ります。</p>
+  <p>修正中も現在の入力は保持します。保存済みの結果は、3人の取り札を確認して更新するまで変わりません。</p>
+  <p th:if="${submitted != null}" role="alert">各枠に所属する異なる3人を選んでください。</p>
+  <form method="post" id="start-edit" th:action="@{/games/{id}/rounds/{n}/edit(id=${game.gameId},n=${round.roundNo})}">
+    <input type="hidden" name="formId" th:value="${entry.id}">
+    <input type="hidden" name="bootId" th:value="${entry.version.bootId}">
+    <input type="hidden" name="generation" th:value="${entry.version.generation}">
+    <input type="hidden" name="revision" th:value="${entry.version.revision}">
+    <p th:each="p : ${round.results}" th:with="letter=${'ABC'.substring(p.seatNo - 1, p.seatNo)},
+         chosen=${submitted == null ? p.playerId : submitted[p.seatNo - 1]}">
+      <label><strong th:text="|${letter}枠|"></strong>
+        <select required th:name="|player${letter}Id|">
+          <option value="">担当者を選択してください</option>
+          <option th:each="m : ${board.options(p.seatNo)}" th:value="${m.playerId}" th:selected="${m.playerId == chosen}"
+                  th:text="|登録番号 ${m.playerId}${board.inactive.contains(m.playerId) ? '（無効化済み・既存所属者）' : ''}　${m.nameAtGame}|"></option>
+        </select>
+      </label>
+      <small th:each="m : ${board.options(p.seatNo)}" th:if="${m.nameAtGame.length() > 24}">
+        <br><span th:text="|登録番号 ${m.playerId} の固定名　${m.nameAtGame}|"></span>
+      </small>
+    </p>
+    <div id="image-status" role="status"></div>
+    <button type="button" id="retry-images" hidden>画像を再取得する</button>
+    <div class="navigation">
+      <a th:href="${back}">戻る</a>
+      <a href="#review">保存済みの取り札を見る</a>
+      <button id="advance" class="button" disabled>この3人で回戦を修正する</button>
+      <noscript><button>この3人で回戦を修正する</button></noscript>
+    </div>
+  </form>
+  <h2>保存済みの担当者と取り札</h2>
+  <p class="card-note">各月の取り札が1枚・3枚のときは、修正入力で0枚・2枚・4枚のいずれかにそろえてください。</p>
+  <p class="card-note">同じ月で実物の絵柄を見分けられず、札種・札点・全16役での扱いも同じ札は、枚数が合っていればIDの違いだけで訂正する必要はありません。画像が表示されない場合は再取得してください。</p>
+  <section id="review" data-image-count="48">
+    <article th:replace="~{fragments/card-review :: capturedHands}"></article>
+  </section>
+  <nav class="navigation"><a href="#start-edit">担当者の確認に戻る</a></nav>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+<script defer th:src="@{/card-input.js}"></script>
+</body></html>

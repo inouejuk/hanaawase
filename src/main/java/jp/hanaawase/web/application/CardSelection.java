@@ -77,11 +77,25 @@ final class CardSelection {
 
     // The intermediate complement can have odd months while B is being corrected.
     private static List<Integer> remaining(CardMaster master, Input input) {
-        var a = master.validateCapturedCards(input.aCardIds());
-        var b = master.validateCapturedCards(input.bCardIds());
-        if (!Collections.disjoint(a, b) || !complete(master, input.aCardIds()))
-            throw new IllegalArgumentException("Invalid allocation");
+        if (!complete(master, input.aCardIds())) throw new IllegalArgumentException("Invalid allocation");
+        return unassigned(master, input.aCardIds(), input.bCardIds());
+    }
+
+    private static List<Integer> unassigned(CardMaster master, List<Integer> first, List<Integer> second) {
+        var a = master.validateCapturedCards(first);
+        var b = master.validateCapturedCards(second);
+        if (!Collections.disjoint(a, b)) throw new IllegalArgumentException("Invalid allocation");
         return master.cards().stream().map(Card::id).filter(id -> !a.contains(id) && !b.contains(id)).toList();
+    }
+
+    /** Phase1 could store odd monthly counts. Keep those hands intact for manual correction. */
+    static Input savedInput(CardMaster master, List<Long> players, List<Integer> a, List<Integer> b, List<Integer> c) {
+        if (!unassigned(master, a, b).equals(c)) throw new IllegalStateException("Invalid saved complement");
+        Stage stage = !complete(master, a) ? Stage.NEW
+                : !complete(master, b) || !complete(master, c) ? Stage.A_VALID : Stage.B_VALID;
+        // When odd A blocks B validation, even a saved zero-card B needs D04 before changing C.
+        var pendingB = stage == Stage.NEW && b.isEmpty() ? b : null;
+        return new Input(players, a, b, null, pendingB, stage, null, true);
     }
 
     static List<Integer> complement(CardMaster master, Input input) {
@@ -157,7 +171,7 @@ final class CardSelection {
         } catch (IllegalArgumentException badId) {
             return invalid(old, a, ids, "札IDが不明または重複しています。選択を確認してください。入力した札ID " + ids);
         }
-        if (a && destination.equals("substitute")) {
+        if (a && (destination.equals("substitute") || destination.equals("edit-rounds"))) {
             // An unchanged S02 form must not normalize a rejected edit or create a pending empty hand.
             var displayed = displayed(old, true);
             var visible = master.cards().stream().map(Card::id).filter(displayed::contains).toList();

@@ -77,6 +77,8 @@
     } else if (commit) {
       sending = true;
       commit.disabled = true;
+      const cancel = document.querySelector('form[action$="/cancel-edit"] button');
+      if (cancel) cancel.disabled = true;
       document.getElementById('commit-progress').textContent = '保存処理中です。再送せず、応答が途切れた場合は保存状況を確認してください。';
     }
   });

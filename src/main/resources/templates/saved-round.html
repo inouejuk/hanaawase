@@ -11,7 +11,7 @@
   </div>
   <th:block th:replace="~{fragments/common :: resultStatus}"></th:block>
   <p id="current-dealer" th:text="|今回の親　${'ABC'.substring(dealer.seatNo - 1, dealer.seatNo)}　${dealer.nameAtGame}|"></p>
-  <div id="saved-round">
+  <div id="saved-round" th:fragment="scores(round)">
     <section class="result-seat" th:each="player : ${round.results}"
              th:with="seat=${'ABC'.substring(player.seatNo - 1, player.seatNo)}, score=${player.score}"
              th:attr="data-seat=${seat}">

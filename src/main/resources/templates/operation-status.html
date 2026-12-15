@@ -11,6 +11,7 @@
     <p th:if="${operation.result != null}">結果ID：<span th:text="${operation.result.id}"></span></p>
     <p th:if="${resultDraft != null}"><a th:href="@{/drafts/{id}/a(id=${resultDraft})}">作成済みの試合へ</a></p>
     <p th:if="${savedRound != null}"><a th:href="${savedRound}">保存済みの回戦を確認する</a></p>
+    <p th:if="${editReturn != null}"><a id="edit-return" th:href="${editReturn}">修正元に戻って確認する</a></p>
     <p th:if="${substitutionDraft != null}"><a th:href="@{/drafts/{id}/a(id=${substitutionDraft})}">担当者と入力を確認する</a></p>
     <p th:if="${substitutionGame != null}">
       <a th:href="@{/games/{id}/history(id=${substitutionGame})}">試合の所属と実担当履歴を見る</a>

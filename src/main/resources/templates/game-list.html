@@ -15,7 +15,11 @@
     <a th:href="${back}">戻る</a>
     <a th:if="${back != '/'}" th:href="@{/}">開始画面へ</a>
   </nav>
-  <article class="game-row" th:each="row : ${games}" th:with="g=${row.game},done=${g.nextRoundNo == null}" th:attr="data-game-id=${g.gameId}">
+  <article class="game-row" th:each="row : ${games}" th:with="g=${row.game},done=${g.nextRoundNo == null}" th:attr="data-game-id=${g.gameId}" th:id="|game-${g.gameId}|">
+    <p class="validated" role="status" th:if="${discarded != null and discarded.gameId == g.gameId}">
+      <span th:text="|第${discarded.roundNo}回戦を更新し、確認済みの未保存入力を破棄しました。|"></span>
+      <span th:unless="${done}">「この試合を再開」から次の担当者を確認してください。</span>
+    </p>
     <div class="round-title">
       <h2 th:text="|試合${g.gameId}|"></h2>
       <strong th:class="${done ? 'validated' : 'status'}" th:text="${done ? '終了' : '進行中'}"></strong>

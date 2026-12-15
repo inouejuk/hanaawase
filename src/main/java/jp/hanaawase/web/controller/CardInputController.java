@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import jp.hanaawase.web.application.CardInputService;
+import jp.hanaawase.web.application.EditCommitService;
 import jp.hanaawase.web.application.FormStore;
 import jp.hanaawase.web.application.RoundCommitService;
 import jp.hanaawase.web.application.UpdateCoordinator;
@@ -35,11 +36,13 @@ public class CardInputController {
             "confirmed", "_csrf");
     private final CardInputService input;
     private final RoundCommitService commits;
+    private final EditCommitService edits;
     private final ReadinessGuard guard;
 
-    public CardInputController(CardInputService input, RoundCommitService commits, ReadinessGuard guard) {
+    public CardInputController(CardInputService input, RoundCommitService commits, EditCommitService edits, ReadinessGuard guard) {
         this.input = input;
         this.commits = commits;
+        this.edits = edits;
         this.guard = guard;
     }
 
@@ -53,7 +56,16 @@ public class CardInputController {
     public ModelAndView participants(HttpSession session, @PathVariable UUID id,
             @RequestParam MultiValueMap<String, String> fields) throws Exception {
         var form = form(id, fields, PARTICIPANTS);
-        var ids = List.of("playerAId", "playerBId", "playerCId").stream().map(key -> {
+        var ids = playerIds(fields);
+        if (input.confirmParticipants(caller(session), form, ids))
+            return GameSetupController.redirect("/drafts/" + id + "/a");
+        var page = participants(session, id).addObject("submitted", ids);
+        page.setStatus(HttpStatus.BAD_REQUEST);
+        return page;
+    }
+
+    static List<Long> playerIds(MultiValueMap<String, String> fields) {
+        return List.of("playerAId", "playerBId", "playerCId").stream().map(key -> {
             var raw = fields.getFirst(key);
             try {
                 long value = Long.parseLong(raw);
@@ -63,11 +75,6 @@ public class CardInputController {
             }
             return 0L;
         }).toList();
-        if (input.confirmParticipants(caller(session), form, ids))
-            return GameSetupController.redirect("/drafts/" + id + "/a");
-        var page = participants(session, id).addObject("submitted", ids);
-        page.setStatus(HttpStatus.BAD_REQUEST);
-        return page;
     }
 
     @PostMapping(value = "/cancel-edit", consumes = "application/x-www-form-urlencoded")
@@ -76,8 +83,7 @@ public class CardInputController {
         var form = form(id, fields, CANCEL);
         if (!"yes".equals(fields.getFirst("confirmed"))) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var back = input.cancelEdit(caller(session), form);
-        return GameSetupController.redirect(back.screen() == Screen.S02
-                ? "/drafts/" + back.originDraftId() + "/a" : "/games/" + back.gameId() + "/history");
+        return GameSetupController.redirect(RoundCommitController.editPath(back));
     }
 
     @GetMapping("/{page:a|b|c|confirm}")
@@ -89,15 +95,21 @@ public class CardInputController {
             return GameSetupController.redirect("/drafts/" + id + "/" + page);
         var view = screen(board);
         var draft = board.draft();
-        if (page.equals("confirm") && draft.mode() == Mode.NEW) {
+        if (page.equals("confirm")) {
             // Issue against exactly the hands being rendered, even if another tab just edited them.
             var op = board.operation();
             var form = new FormStore.Form(draft.id(), FormStore.Kind.DRAFT, draft.data().target(),
                     new UpdateCoordinator.Version(op.bootId(), op.generation(), draft.revision()));
             try {
-                view.addObject("commitToken", guard.withUpdateDatabase(db -> commits.issue(owner, db, form)));
+                if (draft.mode() == Mode.EDIT) {
+                    var review = guard.withUpdateDatabase(db -> edits.issue(owner, db, form));
+                    view.addObject("commitToken", review.token()).addObject("discard", review.discard());
+                } else {
+                    view.addObject("commitToken", guard.withUpdateDatabase(db -> commits.issue(owner, db, form)));
+                }
             } catch (UpdateRejectedException rejected) {
                 if (rejected.reasonCode() != UpdateRejectedException.Reason.STALE) throw rejected;
+                if (draft.mode() == Mode.EDIT) return RoundCommitController.editConflict(form.target(), id);
                 return RoundCommitController.conflict(guard, form.target(), id);
             }
         }
@@ -134,6 +146,8 @@ public class CardInputController {
         }
         if (result.destination().equals("setup")) return GameSetupController.redirect("/");
         if (result.destination().equals("games")) return GameSetupController.redirect("/games?from=input");
+        if (result.destination().equals("edit-rounds"))
+            return GameSetupController.redirect("/games/" + Long.parseLong(fields.getFirst("gameId")) + "/edit-rounds");
         if (result.destination().equals("history")) {
             long gameId = Long.parseLong(fields.getFirst("gameId"));
             return GameSetupController.redirect("/games/" + gameId + "/history?from=input");

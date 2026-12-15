@@ -30,7 +30,7 @@ import static jp.hanaawase.web.application.UpdateRejectedException.Reason.*;
 
 @Service
 public class CardInputService {
-    private static final Set<String> NEW_NAVIGATION = Set.of("setup", "history", "games", "substitute");
+    private static final Set<String> NEW_NAVIGATION = Set.of("setup", "history", "games", "substitute", "edit-rounds");
     private final ReadinessGuard guard;
     private final RoundDraftService service;
     private final ResourceLoader resources;
@@ -53,7 +53,7 @@ public class CardInputService {
     public record Board(DraftView draft, UpdateView operation, String page, String dealer,
             List<Membership> seats, String gameStatus, int savedRounds, List<Month> months,
             List<Integer> selected, List<Integer> unavailable, boolean needsApproval,
-            List<Hand> hands, Impact impact, OperationTokens.Issued confirmation, String substitutionNotice) {
+            List<Hand> hands, Impact impact, OperationTokens.Issued confirmation, String notice) {
         public String confirmToken() { return confirmation.value(); }
         public String pendingError() { return draft.data().input().pendingAError(); }
     }
@@ -158,8 +158,14 @@ public class CardInputService {
     public ReturnContext cancelEdit(Caller caller, FormStore.Form form) throws Exception {
         if (form.kind() != FormStore.Kind.DRAFT) throw new UpdateRejectedException(STALE);
         var drafts = service.drafts();
-        return guard.withUpdateDatabase(db ->
-                service.submit(caller, form, Action.CANCEL_EDIT, null, new byte[0], () -> {
+        return guard.withUpdateDatabase(db -> {
+            // A late cancellation from another tab can only redisplay this exact edit's success.
+            var latest = service.latest(caller);
+            var last = latest.status();
+            if (!latest.view().operation().inProgress() && last != null && last.action() == Action.SAVE_EDIT
+                    && last.state() == OperationStore.State.COMMITTED && form.equals(last.form()))
+                return last.result().destination();
+            return service.submit(caller, form, Action.CANCEL_EDIT, null, new byte[0], () -> {
                     var entry = drafts.find(form.id());
                     var back = entry.data.returnContext();
                     if (back.screen() == Screen.S02) {
@@ -172,7 +178,8 @@ public class CardInputService {
                     var back = drafts.find(form.id()).data.returnContext();
                     drafts.cancelEdit(command.update(), form.id());
                     return new Completion<>(CompletionKind.SUCCESS, back);
-                }).value());
+                }).value();
+        });
     }
 
     // The distribution is immutable. Decode each master path once, before enabling input.
@@ -206,14 +213,18 @@ public class CardInputService {
         } catch (SQLException | IOException | IllegalArgumentException | IllegalStateException unavailable) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "試合と札を取得できません。再取得してください。");
         }
-        for (Card card : table.master().cards()) {
+        requireImages(table.master());
+        return table;
+    }
+
+    void requireImages(CardMaster master) {
+        for (Card card : master.cards()) {
             if (!images.computeIfAbsent(card.imagePath(), this::readable)) {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                         "E06 " + card.month() + "月 " + card.name() + "（札ID " + card.id()
                         + "）の画像が欠落または破損しています。配布版を再取得して起動し直してください。");
             }
         }
-        return table;
     }
 
     static DraftView activeDraft(RoundDraftService.View view, UUID id) {
@@ -286,6 +297,10 @@ public class CardInputService {
             String notice = last != null && last.action() == Action.SUBSTITUTE && !last.recoveryRequired()
                     && last.state() == OperationStore.State.COMMITTED && id.equals(last.result().destination().originDraftId())
                     ? SubstitutionService.message(last) : null;
+            if (last != null && last.action() == Action.SAVE_EDIT && last.state() == OperationStore.State.COMMITTED
+                    && last.result().destination().screen() == Screen.S02
+                    && id.equals(last.result().destination().originDraftId()))
+                notice = "第" + last.result().destination().roundNo() + "回戦を更新しました。入力中の札と担当者を保持しています。";
             return new Board(draft, op, page, dealer, table.seats(), table.game().status(), table.game().confirmedRoundCount(),
                     months, selected, unavailable, a && input.pendingACardIds() != null
                     && input.pendingAError() == null && CardSelection.hasDependentInput(input),
@@ -297,7 +312,7 @@ public class CardInputService {
         return master.cards().stream().filter(card -> ids.contains(card.id())).toList();
     }
 
-    private static List<Month> months(CardMaster master, List<Integer> selected,
+    static List<Month> months(CardMaster master, List<Integer> selected,
             List<Integer> unavailable, boolean handOnly) {
         var counts = CardSelection.counts(master, selected);
         var locked = CardSelection.counts(master, unavailable);
@@ -344,7 +359,7 @@ public class CardInputService {
                 if (!input.participantsConfirmed()) throw new UpdateRejectedException(PARTICIPANTS_REQUIRED);
                 if (!CardSelection.canOpen(input, from)) throw new UpdateRejectedException(STALE);
                 var table = load(db, entry.data);
-                if (to.equals("history") && table.game().confirmedRoundCount() == 0)
+                if ((to.equals("history") || to.equals("edit-rounds")) && table.game().confirmedRoundCount() == 0)
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "保存済み回戦がありません。");
                 var master = table.master();
                 if (from.equals("c")) {

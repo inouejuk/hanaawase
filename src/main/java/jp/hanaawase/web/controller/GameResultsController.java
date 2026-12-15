@@ -20,6 +20,7 @@ import jp.hanaawase.persistence.GameModels.Summary;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.SqliteDatabase;
 import jp.hanaawase.web.application.*;
+import jp.hanaawase.web.application.InputModels.Action;
 import jp.hanaawase.web.application.InputModels.DraftRef;
 import jp.hanaawase.web.application.InputModels.Target;
 import jp.hanaawase.web.lifecycle.ReadinessGuard;
@@ -53,7 +54,8 @@ public class GameResultsController {
     public ModelAndView list(HttpSession session, @RequestParam(defaultValue="") String from,
             @RequestParam(required=false) Long history) throws Exception {
         var owner = caller(session);
-        var view = rounds.view(owner);
+        var latest = rounds.latest(owner);
+        var view = latest.view();
         List<Game> games;
         var unavailable = new ArrayList<Long>();
         try {
@@ -80,7 +82,15 @@ public class GameResultsController {
             back = inputPath(view);
         if (history != null && games.stream().anyMatch(g -> g.gameId() == history))
             back = "/games/" + history + "/history";
-        return navigation(new ModelAndView("game-list"), view)
+        var page = navigation(new ModelAndView("game-list"), view);
+        var last = latest.status();
+        if (last != null && last.action() == Action.SAVE_EDIT && last.state() == OperationStore.State.COMMITTED
+                && GameSetupController.writable(view) && view.inputs().fresh() == null) {
+            var destination = last.result().destination();
+            if (destination.screen() == InputModels.Screen.S02 && destination.originDraftId() == null)
+                page.addObject("discarded", destination);
+        }
+        return page
                 .addObject("unavailable", unavailable)
                 .addObject("games", games.stream().map(g -> new Row(g, forms.get(g.gameId()))).toList())
                 .addObject("back", back);
@@ -108,6 +118,7 @@ public class GameResultsController {
         boolean writable = GameSetupController.writable(view);
         var fresh = writable ? view.inputs().fresh() : null;
         return page.addObject("fresh", fresh).addObject("op", view.operation())
+                .addObject("writable", writable)
                 .addObject("editing", view.inputs().edit() != null)
                 .addObject("inputPath", fresh == null ? null : inputPath(view))
                 .addObject("processing", view.operation().inProgress())
@@ -145,9 +156,11 @@ public class GameResultsController {
     }
 
     @GetMapping("/games/{id}/{page:summary|final|history}")
-    public ModelAndView results(HttpSession session, @PathVariable String id, @PathVariable String page) throws Exception {
+    public ModelAndView results(HttpSession session, @PathVariable String id, @PathVariable String page,
+            @RequestParam(required=false) Integer round) throws Exception {
         var owner = caller(session);
-        var view = rounds.view(owner);
+        var latest = rounds.latest(owner);
+        var view = latest.view();
         long gameId;
         try {
             gameId = Long.parseLong(id);
@@ -165,7 +178,7 @@ public class GameResultsController {
         } catch (IOException | SQLException | IllegalStateException failure) {
             return WebExceptionHandler.errorView(503)
                     .addObject("errorMessage", "試合番号 " + gameId + " の保存内容を確認できません。保存操作は繰り返さず、表示だけを再取得してください。")
-                    .addObject("gameRetry", "/games/" + gameId + "/" + page);
+                    .addObject("gameRetry", "/games/" + gameId + "/" + page + (round == null ? "" : "?round=" + round));
         }
 
         var summary = history.summary();
@@ -180,6 +193,21 @@ public class GameResultsController {
             default -> "累計得点";
         };
         var result = navigation(new ModelAndView("game-results", "summary", summary), view);
+        if (page.equals("history")) {
+            var last = latest.status();
+            Integer selected = round;
+            if (selected == null && last != null && last.state() == OperationStore.State.COMMITTED
+                    && (last.action() == Action.SAVE_NEW || last.action() == Action.SAVE_EDIT)
+                    && !view.operation().inProgress() && !view.operation().recoveryRequired()
+                    && last.result().destination().gameId() == gameId)
+                selected = last.result().destination().roundNo();
+            if (selected != null) {
+                int number = selected;
+                if (number < 1 || number > game.totalRounds()) return WebExceptionHandler.errorView(400);
+                result.addObject("selectedRound", summary.rounds().stream()
+                        .filter(r -> r.roundNo() == number).findFirst().orElse(null));
+            }
+        }
         if (page.equals("summary") && game.nextRoundNo() != null && GameSetupController.writable(view))
             result.addObject("nextForm", resume.forms(owner, view, List.of(game), false).get(gameId));
         return result

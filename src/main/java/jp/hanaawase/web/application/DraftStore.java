@@ -126,6 +126,42 @@ public final class DraftStore {
                 nextBaseSnapshot, old.returnContext());
     }
 
+    /** Reflect only the NEW bound at edit start. Never infer consent from a missing snapshot. */
+    void finishEdit(AcceptedUpdate update, UUID editId, boolean discard, BaseSnapshot next, Input continued) {
+        update.checkCoordinator(control);
+        update.checkCommitted();
+        Entry saved = entry(editId);
+        if (saved != edit) reject(STALE);
+        update.checkTarget(saved.revision);
+        reflectOrigin(update, saved.data.gameId(), saved.origin, discard, next, continued);
+        releaseSaved(update, editId);
+    }
+
+    void finishDeletion(AcceptedUpdate update, FormStore.RoundConfirmation shown, RoundChange change) {
+        update.checkCoordinator(control);
+        update.checkCommitted();
+        requireNoEdit();
+        Origin origin = shown.previous() == null ? null : new Origin(shown.previous(), shown.base());
+        reflectOrigin(update, shown.back().gameId(), origin, change.discard(), change.next(), change.continued());
+    }
+
+    private void reflectOrigin(AcceptedUpdate update, long gameId, Origin origin, boolean discard,
+            BaseSnapshot next, Input continued) {
+        checkExpectedNew(update, origin == null ? null : origin.draft());
+        if (fresh != null && fresh.data.gameId() == gameId) {
+            if (!fresh.data.baseSnapshot().equals(origin.baseSnapshot())) reject(STALE);
+            if (discard) {
+                fresh = null;
+            } else {
+                applyNextBase(update, origin.draft(), next);
+                // view() rebinds a still valid C confirmation to the advanced revision.
+                var old = fresh.data;
+                fresh.data = new DraftSeed(old.gameId(), old.roundNo(), old.totalRounds(),
+                        continued, next, old.returnContext());
+            }
+        }
+    }
+
     void checkAction(Action action, UUID formId) {
         control.checkLocked();
         if (edit != null && !(edit.id.equals(formId)

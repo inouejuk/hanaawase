@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import jp.hanaawase.web.application.UpdateCoordinator.AcceptedUpdate;
 import jp.hanaawase.web.application.UpdateCoordinator.Preparation;
@@ -19,7 +20,7 @@ import static jp.hanaawase.web.application.UpdateRejectedException.Reason.INVALI
 /** Unaccepted whitelist only. Accepted DB receipts belong to OperationStore. */
 public final class OperationTokens {
     private record Key(UUID formId, Action action, Target target) { }
-    private record Pending(Key key, FormStore.Entry form, Issued issued, UUID owner) { }
+    private record Pending(Key key, FormStore.Entry form, Issued issued, UUID owner, String discardApproval) { }
     static final class Validated {
         private final Pending pending;
         private Validated(Pending pending) { this.pending = pending; }
@@ -55,22 +56,42 @@ public final class OperationTokens {
     OperationTokens(UpdateCoordinator control) { this.control = control; }
 
     Issued issue(Preparation context, FormStore.Entry form, Action action) {
+        return issue(context, form, action, null);
+    }
+
+    Issued issue(Preparation context, FormStore.Entry form, Action action, String discardApproval) {
         context.checkCoordinator(control);
         Version version = context.version(form.revision());
         Key key = new Key(form.id(), action, form.target());
         Pending existing = pending.get(key);
-        if (existing != null && existing.issued().form().version().equals(version)) return existing.issued();
+        if (existing != null && existing.issued().form().version().equals(version)) {
+            if (!Objects.equals(discardApproval, existing.discardApproval())) throw new UpdateRejectedException(INVALID_TOKEN);
+            return existing.issued();
+        }
+        // A refreshed D05 may replace a stale form after an external change with no local POST.
+        if (action == Action.DELETE_ROUND)
+            pending.keySet().removeIf(k -> k.action() == action && k.target().equals(form.target()));
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         var view = new FormStore.Form(form.id(), form.kind(), form.target(), version);
         var issued = new Issued(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes), UUID.randomUUID(), view, action);
-        pending.put(key, new Pending(key, form, issued, context.leaseId()));
+        pending.put(key, new Pending(key, form, issued, context.leaseId(), discardApproval));
         return issued;
     }
 
     Issued pendingInquiry(UUID inquiryId) {
+        return pendingById(inquiryId).issued();
+    }
+
+    String pendingApproval(UUID inquiryId, String token) {
+        Pending found = pendingById(inquiryId);
+        if (!found.issued().value().equals(token)) throw new UpdateRejectedException(INVALID_TOKEN);
+        return found.discardApproval();
+    }
+
+    private Pending pendingById(UUID inquiryId) {
         control.checkLocked();
-        return pending.values().stream().map(Pending::issued).filter(token -> token.inquiryId().equals(inquiryId))
+        return pending.values().stream().filter(p -> p.issued().inquiryId().equals(inquiryId))
                 .findFirst().orElseThrow(() -> new UpdateRejectedException(INVALID_TOKEN));
     }
 

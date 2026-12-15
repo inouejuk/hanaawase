@@ -9,6 +9,9 @@ import java.util.UUID;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.SqliteDatabase;
 import jp.hanaawase.web.application.InputModels.Target;
+import jp.hanaawase.web.application.InputModels.ReturnContext;
+import jp.hanaawase.web.application.InputModels.Screen;
+import jp.hanaawase.web.application.EditCommitService;
 import jp.hanaawase.web.application.OperationStore;
 import jp.hanaawase.web.application.RoundCommitService;
 import jp.hanaawase.web.application.RoundDraftService;
@@ -29,11 +32,13 @@ public class RoundCommitController {
             "roundNo", "operationToken", "inquiryId", "_csrf");
     private final ReadinessGuard guard;
     private final RoundCommitService commits;
+    private final EditCommitService edits;
     private final RoundDraftService drafts;
 
-    public RoundCommitController(ReadinessGuard guard, RoundCommitService commits, RoundDraftService drafts) {
+    public RoundCommitController(ReadinessGuard guard, RoundCommitService commits, EditCommitService edits, RoundDraftService drafts) {
         this.guard = guard;
         this.commits = commits;
+        this.edits = edits;
         this.drafts = drafts;
     }
 
@@ -42,16 +47,35 @@ public class RoundCommitController {
             @RequestParam MultiValueMap<String, String> fields) throws Exception {
         if (request.getQueryString() != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         // Extra business fields (e.g. an altered hand) must not collapse into an identical replay.
-        if (!FIELDS.containsAll(fields.keySet())) throw new UpdateRejectedException(UpdateRejectedException.Reason.STALE);
-        var form = CardInputController.form(id, fields, FIELDS);
+        boolean edit = fields.containsKey("saveEdit");
+        var allowed = new java.util.HashSet<>(FIELDS);
+        if (edit) {
+            if (!"yes".equals(fields.getFirst("saveEdit"))) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            allowed.add("saveEdit");
+            if (fields.containsKey("discard")) allowed.add("discard");
+        }
+        if (!allowed.containsAll(fields.keySet())) throw new UpdateRejectedException(UpdateRejectedException.Reason.STALE);
+        var form = CardInputController.form(id, fields, allowed);
         UUID inquiry;
         try { inquiry = UUID.fromString(fields.getFirst("inquiryId")); }
         catch (IllegalArgumentException invalid) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST); }
 
         OperationStore.Status status;
         try {
-            status = guard.withUpdateDatabase(db -> commits.commit(caller(session), db, form,
-                    fields.getFirst("operationToken"), inquiry));
+            if (edit) {
+                var result = guard.withUpdateDatabase(db -> edits.commit(caller(session), db, form,
+                        fields.getFirst("operationToken"), inquiry, fields.getFirst("discard")));
+                if (result.vanished() != null) {
+                    var back = result.vanished();
+                    return error(409, inquiry, "E08 対象回戦が削除されたため修正を中止しました。最新の状態を確認してください。")
+                            .addObject("editReturn", back.screen() == Screen.S02 ? editPath(back)
+                                    : "/games/" + back.gameId() + "/history");
+                }
+                status = result.status();
+            } else {
+                status = guard.withUpdateDatabase(db -> commits.commit(caller(session), db, form,
+                        fields.getFirst("operationToken"), inquiry));
+            }
         } catch (RuntimeException failure) {
             if (guard.recoveryRequired()) {
                 var record = drafts.status(caller(session), inquiry);
@@ -64,7 +88,8 @@ public class RoundCommitController {
             }
             if (failure instanceof UpdateRejectedException rejected) {
                 if (rejected.reasonCode() == UpdateRejectedException.Reason.STALE)
-                    return conflict(guard, form.target(), id).addObject("inquiryId", inquiry);
+                    return (edit ? editConflict(form.target(), id) : conflict(guard, form.target(), id))
+                            .addObject("inquiryId", inquiry);
                 return error(409, inquiry, rejected.getReason());
             }
             if (failure instanceof ResponseStatusException invalid && invalid.getStatusCode() == HttpStatus.BAD_REQUEST)
@@ -73,7 +98,8 @@ public class RoundCommitController {
         }
         if (status.state() == OperationStore.State.COMMITTED) {
             var destination = status.result().destination();
-            return GameSetupController.redirect(resultPath(destination.gameId(), destination.roundNo()));
+            return GameSetupController.redirect(edit ? savedEditPath(destination, drafts.view(caller(session)))
+                    : resultPath(destination.gameId(), destination.roundNo()));
         }
         if (status.state() == OperationStore.State.ROLLED_BACK)
             return error(503, inquiry, "E07 保存を取り消し、入力を保持しました。最新の画面で保存対象を確認してください。")
@@ -93,6 +119,38 @@ public class RoundCommitController {
     static String resultPath(Target round) {
         var parts = round.id().split(":");
         return resultPath(Long.parseLong(parts[0]), Integer.parseInt(parts[1]));
+    }
+
+    static String savedEditPath(ReturnContext back, RoundDraftService.View view) {
+        // A later switch or another edit can make the original input inaccessible.
+        // A replay or inquiry may show the saved result but must never recreate that input.
+        if (back.screen() == Screen.S02 && back.originDraftId() != null) {
+            var fresh = view.inputs().fresh();
+            if (fresh == null || !back.originDraftId().equals(fresh.id()) || view.inputs().edit() != null)
+                return historyDetail(back);
+        }
+        return editPath(back);
+    }
+
+    static String editPath(ReturnContext back) {
+        if (back.screen() == Screen.S02) {
+            // After approved discard, resumption requires an explicit POST and participant confirmation.
+            return back.originDraftId() == null ? "/games?history=" + back.gameId() + "#game-" + back.gameId()
+                    : "/drafts/" + back.originDraftId() + "/a";
+        }
+        return historyDetail(back);
+    }
+
+    private static String historyDetail(ReturnContext back) {
+        return "/games/" + back.gameId() + "/history"
+                + (back.roundNo() == null ? "" : "?round=" + back.roundNo() + "#round-" + back.roundNo());
+    }
+
+    static ModelAndView editConflict(Target target, UUID draftId) {
+        return WebExceptionHandler.errorView(409)
+                .addObject("errorMessage", "E08 修正対象または入力の状態が変わりました。上書きせず、履歴と入力を確認してください。")
+                .addObject("gameRetry", "/games/" + target.id().split(":")[0] + "/history")
+                .addObject("inputRetry", "/drafts/" + draftId + "/a");
     }
 
     /** Read only after rejection. Never use the current row to infer the outcome of this POST. */

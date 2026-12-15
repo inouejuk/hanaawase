@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('修正する回戦の選択')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main class="round game-results" th:with="game=${summary.game}">
+  <div class="round-title">
+    <h1>修正する回戦を選択</h1>
+    <p class="eyebrow" th:text="|試合番号 ${game.gameId} · 全${game.totalRounds}回戦|"></p>
+  </div>
+  <p>入力中の札と担当者はそのまま保持します。回戦を選んで、当時の担当者と取り札を確認してください。</p>
+  <p th:if="${summary.rounds.empty}">保存済み回戦がありません。</p>
+  <table th:unless="${summary.rounds.empty}" id="rounds">
+    <caption>保存済み回戦と担当者</caption>
+    <thead><tr><th scope="col">回戦</th><th scope="col">A</th><th scope="col">B</th><th scope="col">C</th></tr></thead>
+    <tbody>
+      <tr th:each="r : ${summary.rounds}" th:attr="data-round=${r.roundNo}">
+        <th scope="row">
+          <a th:href="@{/games/{id}/rounds/{n}/edit(id=${game.gameId},n=${r.roundNo},from='input')}"
+             th:text="|第${r.roundNo}回戦|"></a>
+        </th>
+        <td th:each="p : ${r.results}">
+          <strong class="dealer" th:if="${p.seatNo == r.dealer().seatNo}">親</strong>
+          <span class="player-name" th:text="${p.nameAtGame}"></span>
+          <small th:text="|登録番号 ${p.playerId}|"></small>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  <nav class="navigation"><a th:href="${back}">入力へ戻る</a></nav>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+</body></html>

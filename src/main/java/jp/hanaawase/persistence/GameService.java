@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import jp.hanaawase.io.RoundJsonReader;
 import jp.hanaawase.persistence.GameModels.*;
 import jp.hanaawase.scoring.CardMaster;
@@ -227,15 +228,46 @@ public final class GameService {
             String baseFingerprint, BiFunction<Game, CardMaster, RoundInput> confirmedInput) throws SQLException {
         Game game = requireNewRoundTarget(c, gameId, roundNo, totalRounds, baseFingerprint);
         CardMaster master = SqliteDatabase.loadMaster(c);
-        RoundInput input = confirmedInput.apply(game, master);
-        if (input.gameId() != gameId || input.roundNo() != roundNo)
-            throw new IllegalArgumentException("Unexpected round target");
+        RoundInput input = confirmedTarget(game, roundNo, master, confirmedInput);
         return saveRound(c, game, master, input, false);
+    }
+
+    /** Replace a saved round, including in completed games, in the caller's write transaction. */
+    public static Summary saveEditedRound(Connection c, long gameId, int roundNo, int totalRounds,
+            String baseFingerprint, BiFunction<Game, CardMaster, RoundInput> confirmedInput) throws SQLException {
+        Game game = requireEditTarget(c, gameId, roundNo, totalRounds, baseFingerprint);
+        CardMaster master = SqliteDatabase.loadMaster(c);
+        RoundInput input = confirmedTarget(game, roundNo, master, confirmedInput);
+        return saveRound(c, game, master, input, true);
+    }
+
+    private static RoundInput confirmedTarget(Game game, int roundNo, CardMaster master,
+            BiFunction<Game, CardMaster, RoundInput> confirmedInput) {
+        RoundInput input = confirmedInput.apply(game, master);
+        if (input.gameId() != game.gameId() || input.roundNo() != roundNo)
+            throw new IllegalArgumentException("Unexpected round target");
+        return input;
     }
 
     /** Also used before issuing a fresh form. The write transaction always checks again. */
     public static Game requireNewRoundTarget(Connection c, long gameId, int roundNo, int totalRounds,
             String baseFingerprint) throws SQLException {
+        Game game = requireCurrentGame(c, gameId, totalRounds, baseFingerprint);
+        if (!game.status().equals("IN_PROGRESS") || !Objects.equals(game.nextRoundNo(), roundNo))
+            throw new ConcurrentModificationException("Game no longer accepts this round");
+        return game;
+    }
+
+    public static Game requireEditTarget(Connection c, long gameId, int roundNo, int totalRounds,
+            String baseFingerprint) throws SQLException {
+        Game game = requireCurrentGame(c, gameId, totalRounds, baseFingerprint);
+        if (!roundNumbers(c, gameId).contains(roundNo))
+            throw new ConcurrentModificationException("Saved round does not exist");
+        return game;
+    }
+
+    private static Game requireCurrentGame(Connection c, long gameId, int totalRounds, String baseFingerprint)
+            throws SQLException {
         if (!GameSnapshot.fingerprint(c, gameId).equals(baseFingerprint))
             throw new ConcurrentModificationException("Game snapshot changed");
         Game game;
@@ -244,9 +276,8 @@ public final class GameService {
         } catch (IllegalArgumentException missing) {
             throw new ConcurrentModificationException(missing);
         }
-        if (!game.status().equals("IN_PROGRESS") || game.totalRounds() != totalRounds
-                || !Objects.equals(game.nextRoundNo(), roundNo))
-            throw new ConcurrentModificationException("Game no longer accepts this round");
+        if (game.totalRounds() != totalRounds)
+            throw new ConcurrentModificationException("Unexpected game length");
         checkMembers(c, game);
         return game;
     }
@@ -301,12 +332,28 @@ public final class GameService {
         return database.transaction(confirmed, c -> {
             Game game = game(c, gameId);
             if (!roundNumbers(c, gameId).contains(roundNo)) throw new IllegalArgumentException("Round does not exist");
-            if (confirmed) {
-                update(c, "DELETE FROM rounds WHERE game_id=? AND round_no=?", gameId, roundNo);
-                refreshStatus(c, gameId, game.totalRounds());
-            }
-            return summary(c, gameId, null);
+            return confirmed ? deleteRound(c, game, roundNo) : summary(c, gameId, null);
         });
+    }
+
+    /** The caller checks consent and the bound NEW on this game's snapshot and owns the write transaction. */
+    public static Summary deleteRound(Connection c, long gameId, int roundNo, int totalRounds,
+            String baseFingerprint, Consumer<Game> beforeDelete) throws SQLException {
+        Game game = requireEditTarget(c, gameId, roundNo, totalRounds, baseFingerprint);
+        var remaining = summary(c, gameId, null).rounds().stream().filter(r -> r.roundNo() != roundNo).toList();
+        beforeDelete.accept(game);
+        Summary saved = deleteRound(c, game, roundNo);
+        if (!saved.rounds().equals(remaining) || !saved.game().participants().equals(game.participants())
+                || saved.game().totalRounds() != totalRounds || !saved.game().startedAt().equals(game.startedAt()))
+            throw new ConcurrentModificationException("Unexpected game change during round deletion");
+        return saved;
+    }
+
+    private static Summary deleteRound(Connection c, Game game, int roundNo) throws SQLException {
+        // The existing foreign keys cascade the deletion to results, captured cards and roles.
+        update(c, "DELETE FROM rounds WHERE game_id=? AND round_no=?", game.gameId(), roundNo);
+        refreshStatus(c, game.gameId(), game.totalRounds());
+        return summary(c, game.gameId(), null);
     }
 
     public Game game(long gameId) throws SQLException, IOException { return database.transaction(false, c -> game(c, gameId)); }

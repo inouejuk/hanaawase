@@ -54,7 +54,7 @@
     この5条件を満たし枚数も合う場合、IDの違いだけなら訂正不要です。非同等札の違いや枚数差があればAまたはBへ戻って訂正してください。
     画像が表示されない場合は再取得してください。</p>
   <section th:id="${c ? 'remaining' : 'review'}" th:attr="data-image-count=${c ? board.selected.size() : 48}">
-    <article th:each="hand : ${board.hands}" class="captured" th:attr="data-seat=${hand.seat}"
+    <article th:fragment="capturedHands" th:each="hand : ${board.hands}" class="captured" th:attr="data-seat=${hand.seat}"
              th:with="emptyMonths=${hand.months.?[count == 0]}">
       <h3><span th:text="|${hand.seat}　${hand.player.nameAtGame}|"></span><strong th:text="|${hand.total}枚|"></strong></h3>
       <p th:if="${hand.total == 0}" th:text="|${hand.seat}さんの取り札は0枚です。|"></p>
@@ -84,21 +84,29 @@
       <noscript><button name="confirmed" value="yes">実物と一致したので3人の取り札を確認</button></noscript>
     </form>
     <a th:if="${review}" th:href="@{/drafts/{id}/c(id=${draft.id})}">Cの確認に戻る</a>
-    <form th:if="${review and !editing and commitToken != null}" id="commit-round" method="post"
+    <form th:if="${review and commitToken != null}" id="commit-round" method="post"
+          th:with="label=${editing ? '第' + round + '回戦を更新する' : 'この内容で確定して計算'}"
           th:action="@{/drafts/{id}/commit(id=${draft.id})}">
       <th:block th:replace="~{:: version}"></th:block>
       <input type="hidden" name="operationToken" th:value="${commitToken.value()}">
       <input type="hidden" name="inquiryId" th:value="${commitToken.inquiryId()}">
-      <button class="button" id="commit" type="submit" disabled>この内容で確定して計算</button>
-      <noscript><button type="submit">この内容で確定して計算</button></noscript>
+      <input th:if="${editing}" type="hidden" name="saveEdit" value="yes">
+      <fieldset class="notice" th:if="${discard != null}">
+        <legend>入力中の回戦への影響</legend>
+        <p th:if="${discard.unavailable}">予定担当者を維持できません。</p>
+        <p th:if="${discard.nextRound != null}" th:text="|修正後は第${discard.nextRound}回戦の担当者を確認し、札を入力し直します。|"></p>
+        <p th:unless="${discard.nextRound != null}">未登録の回戦はありません。</p>
+        <label><input type="checkbox" required name="discard" th:value="${discard.approval}">
+          <span th:text="|修正成功後に第${discard.previousRound}回戦の未保存入力を破棄する|"></span></label>
+        <a th:href="@{/drafts/{id}/a(id=${draft.id})}">同意せず修正へ戻る</a>
+      </fieldset>
+      <button class="button" id="commit" type="submit" disabled th:text="${label}"></button>
+      <noscript><button type="submit" th:text="${label}"></button></noscript>
     </form>
-    <button th:if="${review and editing}" class="button" type="button" id="commit" disabled
-            th:text="|第${round}回戦を更新する（準備中）|"></button>
     <a th:unless="${editing}" th:href="@{/}">開始画面へ／操作終了へ</a>
   </nav>
-  <p th:if="${review and editing}" class="verify-question">回戦の修正保存は未実装です。</p>
-  <section th:if="${review and !editing and commitToken != null}" aria-label="保存状況">
-    <p id="commit-progress" role="status">確定すると、この回戦の取り札と得点を保存します。</p>
+  <section th:if="${review and commitToken != null}" aria-label="保存状況">
+    <p id="commit-progress" role="status" th:text="${editing ? 'この回戦の担当者と取り札を更新し、得点と役を再計算します。' : '確定すると、この回戦の取り札と得点を保存します。'}"></p>
     <p>応答が途切れたときは再送せず、保存状況を確認してください。受付後は開始画面からも直近の操作を確認できます。</p>
     <nav class="navigation" aria-label="保存状況の確認">
       <a id="commit-status" target="_blank" rel="noopener"

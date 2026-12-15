@@ -84,6 +84,24 @@ class CardSelectionTest {
         }
     }
 
+    @Test void correctingLegacyOddARequiresApprovalEvenWhenSavedBHasZeroCards() {
+        var all = IntStream.rangeClosed(1, 48).boxed().toList();
+        var saved = CardSelection.savedInput(master, PLAYERS, List.of(1), List.of(), all.subList(1, 48));
+        assertThat(CardSelection.canOpen(saved, "b")).isFalse();
+        var change = next(saved, true, List.of(1, 2));
+        assertThat(change.needsDialog()).isTrue();
+        assertThat(change.retained().aCardIds()).containsExactly(1);
+        assertThat(change.retained().pendingACardIds()).containsExactly(1, 2);
+        var effect = CardSelection.correction(master, change.retained());
+        assertThat(effect.removedB()).isEmpty();
+        assertThat(effect.updated().bCardIds()).isEmpty();
+        assertThat(effect.remaining()).isEqualTo(all.subList(2, 48));
+        assertThat(CardSelection.canOpen(effect.updated(), "c")).isFalse();
+        var rechecked = next(effect.updated(), false, List.of()).input();
+        assertThat(CardSelection.canOpen(rechecked, "c")).isTrue();
+        assertThat(CardSelection.complement(master, rechecked)).isEqualTo(effect.remaining());
+    }
+
     @Test void allZeroAndSplitAllocationsKeepExactIds() {
         var all = IntStream.rangeClosed(1, 48).boxed().toList();
         for (int seat = 1; seat <= 3; seat++) {

@@ -89,6 +89,23 @@
   </table>
 
   <section th:if="${historyPage}">
+    <h2>回戦詳細と修正</h2>
+    <nav th:unless="${summary.rounds.empty}" class="navigation" aria-label="詳細を確認する回戦">
+      <a th:each="item : ${summary.rounds}" th:id="|choose-round-${item.roundNo}|"
+         th:href="|/games/${game.gameId}/history?round=${item.roundNo}#round-${item.roundNo}|"
+         th:text="|第${item.roundNo}回戦|"></a>
+    </nav>
+    <p th:if="${selectedRound == null}">
+      <button disabled>この回戦を修正</button>
+      <span th:text="${summary.rounds.empty ? '保存済み回戦がありません。' : '詳細を確認する回戦を選んでください。'}"></span>
+    </p>
+    <section th:if="${selectedRound != null}" th:id="|round-${selectedRound.roundNo}|" tabindex="-1">
+      <h2 th:text="|第${selectedRound.roundNo}回戦の詳細|"></h2>
+      <p th:with="d=${selectedRound.dealer()}" th:text="|親　${'ABC'.substring(d.seatNo - 1, d.seatNo)}　${d.nameAtGame}|"></p>
+      <a th:if="${writable}" id="edit-round" class="button"
+         th:href="@{/games/{id}/rounds/{n}/edit(id=${game.gameId},n=${selectedRound.roundNo})}">この回戦を修正</a>
+      <div th:replace="~{saved-round :: scores(${selectedRound})}"></div>
+    </section>
     <h2>担当者の交代</h2>
     <p th:if="${summary.changes.empty}">確定した回戦での交代はありません。</p>
     <ul th:unless="${summary.changes.empty}">
@@ -98,7 +115,6 @@
     <nav class="navigation" aria-label="試合管理">
       <a th:href="@{/games(history=${game.gameId})}">別の試合</a>
       <button disabled>個人成績（準備中）</button>
-      <button disabled>回戦を修正（準備中）</button>
       <button disabled>回戦を削除（準備中）</button>
     </nav>
   </section>

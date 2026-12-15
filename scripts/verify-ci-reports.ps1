@@ -54,6 +54,9 @@ if ($Distribution) {
     if ($windows -and 'packagedSubstitutionAndReturn' -notin $byName['DistributionBrowserIT'].testcase.name) {
         throw 'Missing packaged S12 substitution, return and restart check'
     }
+    if ($windows -and 'packagedRoundEditAndRestart' -notin $byName['DistributionBrowserIT'].testcase.name) {
+        throw 'Missing packaged edit, return and restart check'
+    }
     if (($byName['DistributionBrowserIT'] | ForEach-Object { [int]$_.tests } | Measure-Object -Sum).Sum -lt 1) {
         throw 'No Playwright tests executed'
     }
@@ -64,6 +67,9 @@ if ($Distribution) {
     }
     if ('membershipChangeDuringCandidateReadIsInvisibleUntilSave' -notin $byName['GameResumeTest'].testcase.name) {
         throw 'Missing next-round snapshot regression'
+    }
+    if ('nextSnapshotFailureRollsBackTheEditAndProtectsBothDrafts' -notin $byName['EditCommitServiceTest'].testcase.name) {
+        throw 'Missing SAVE_EDIT transaction and origin rollback check'
     }
     if ('nextSnapshotFailureRollsBackMembershipAndRebindsOldConfirmation' -notin $byName['SubstitutionTest'].testcase.name) {
         throw 'Missing S12 rollback regression'

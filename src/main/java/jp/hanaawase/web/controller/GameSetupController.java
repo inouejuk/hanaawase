@@ -66,7 +66,8 @@ public class GameSetupController {
         page.addObject("op", view.operation());
         if (!listOnly) {
             var last = latest.status();
-            if (last != null && last.action() == Action.SAVE_NEW) page.addObject("roundInquiry", last.inquiryId());
+            if (last != null && (last.action() == Action.SAVE_NEW || last.action() == Action.SAVE_EDIT))
+                page.addObject("roundInquiry", last.inquiryId());
             if (last != null && last.action() == Action.SUBSTITUTE) page.addObject("substitutionInquiry", last.inquiryId());
         }
         page.addObject("writable", writable(view));

@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Consumer;
 import jp.hanaawase.web.application.UpdateCoordinator.AcceptedUpdate;
 import jp.hanaawase.web.application.UpdateCoordinator.Caller;
 import jp.hanaawase.web.application.UpdateCoordinator.Completion;
@@ -72,7 +73,7 @@ public final class RoundDraftService {
         var inquiry = lastRoundInquiry(caller);
         if (inquiry == null) return false;
         var last = status(caller, inquiry);
-        return last.state() == OperationStore.State.COMMITTED
+        return last.action() == Action.SAVE_NEW && last.state() == OperationStore.State.COMMITTED
                 && Target.round(gameId, next - 1).equals(last.target());
     }
 
@@ -97,17 +98,18 @@ public final class RoundDraftService {
             if (!state.operation().inProgress() && !recovery && Objects.equals(state.ownerLease(), snapshot.lease())) {
                 for (var pending : snapshot.inputs().unaccepted()) {
                     if (pending.inquiryId().equals(inquiryId)) return new OperationStore.Status(inquiryId,
-                            OperationStore.State.UNACCEPTED, null, null, null, false);
+                            OperationStore.State.UNACCEPTED, null, null, null, false, null);
                 }
             }
         }
-        return new OperationStore.Status(inquiryId, OperationStore.State.RECORD_UNKNOWN, null, null, null, recovery);
+        return new OperationStore.Status(inquiryId, OperationStore.State.RECORD_UNKNOWN, null, null, null, recovery, null);
     }
 
     /** S01 can recover the inquiry link after a lost POST response, even after draft release. */
     public UUID lastRoundInquiry(Caller caller) {
         var record = latest(caller).status();
-        return record != null && record.action() == Action.SAVE_NEW ? record.inquiryId() : null;
+        return record != null && (record.action() == Action.SAVE_NEW || record.action() == Action.SAVE_EDIT)
+                ? record.inquiryId() : null;
     }
 
     /** Capture a notice together with the exact draft it describes. No record is visible to other owners. */
@@ -171,13 +173,17 @@ public final class RoundDraftService {
     }
 
     public OperationTokens.Issued issue(Caller caller, FormStore.Form form, Action action) {
+        return issue(caller, form, action, null);
+    }
+
+    OperationTokens.Issued issue(Caller caller, FormStore.Form form, Action action, String discardApproval) {
         Objects.requireNonNull(form);
         return control.prepare(caller, context -> {
             FormStore.Entry entry = forms.resolve(form.id());
             if (entry.kind() != form.kind()) throw new UpdateRejectedException(STALE);
             forms.checkAction(entry, action, form.target());
             if (!context.version(entry.revision()).equals(form.version())) throw new UpdateRejectedException(STALE);
-            return tokens.issue(context, entry, action);
+            return tokens.issue(context, entry, action, discardApproval);
         });
     }
 
@@ -217,13 +223,12 @@ public final class RoundDraftService {
     public UUID cancelInquiry(Caller caller, UUID inquiryId) {
         var issued = control.prepare(caller, context -> tokens.pendingInquiry(inquiryId));
         cancelUnaccepted(caller, issued);
-        return issued.action() == Action.SUBSTITUTE ? issued.form().id() : null;
+        return issued.action() == Action.SUBSTITUTE || issued.action() == Action.SAVE_EDIT ? issued.form().id() : null;
     }
 
     /** Admission only, after validation of the token against the current form and action. */
-    void checkInquiry(UUID inquiryId, String operationToken) {
-        if (!tokens.pendingInquiry(inquiryId).value().equals(operationToken))
-            throw new UpdateRejectedException(INVALID_TOKEN);
+    String checkInquiry(UUID inquiryId, String operationToken) {
+        return tokens.pendingApproval(inquiryId, operationToken);
     }
 
     public void cancelUnaccepted(Caller caller, OperationTokens.Issued issued) {
@@ -234,6 +239,12 @@ public final class RoundDraftService {
     /** Shared DB entrance. CSRF has already been verified by Spring Security. */
     public <T> OperationStore.Status updateDatabase(Caller caller, FormStore.Form form, Action action,
             String operationToken, byte[] canonicalRequest, DatabaseUpdate<T> plan) {
+        return updateDatabase(caller, form, action, operationToken, canonicalRequest, plan, ignored -> {});
+    }
+
+    /** A vanished edit target may be closed only after confirmed rollback and connection close. */
+    <T> OperationStore.Status updateDatabase(Caller caller, FormStore.Form form, Action action,
+            String operationToken, byte[] canonicalRequest, DatabaseUpdate<T> plan, Consumer<AcceptedUpdate> rolledBack) {
         Objects.requireNonNull(form);
         Objects.requireNonNull(plan);
         if (!action.tokenRequired()) throw new IllegalArgumentException("DB action required");
@@ -265,7 +276,10 @@ public final class RoundDraftService {
                 var outcome = plan.transaction().execute(update, plan.work());
                 switch (outcome.state()) {
                     case NOT_STARTED -> operations.finish(update, receipt, OperationStore.State.REJECTED_BEFORE_EXECUTION, null);
-                    case ROLLED_BACK -> operations.finish(update, receipt, OperationStore.State.ROLLED_BACK, null);
+                    case ROLLED_BACK -> {
+                        operations.finish(update, receipt, OperationStore.State.ROLLED_BACK, null);
+                        rolledBack.accept(update);
+                    }
                     case UNKNOWN -> {
                         operations.unknown(update, receipt);
                         update.requireRecovery();

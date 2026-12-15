@@ -18,7 +18,12 @@ public final class FormStore {
     public enum Kind { SETUP, DRAFT, CONFIRMATION }
     public record Form(UUID id, Kind kind, Target target, Version version) { }
     private record Key(Action action, Target target) { }
-    static record Entry(UUID id, Kind kind, Target target, Revision revision, Set<Action> allowed) { }
+    record RoundConfirmation(DraftRef previous, int totalRounds, BaseSnapshot base, ReturnContext back) { }
+    record Entry(UUID id, Kind kind, Target target, Revision revision, Set<Action> allowed, RoundConfirmation round) {
+        Entry(UUID id, Kind kind, Target target, Revision revision, Set<Action> allowed) {
+            this(id, kind, target, revision, allowed, null);
+        }
+    }
     private static final Set<Action> SETUP_ACTIONS = Set.of(Action.UPDATE_INPUT, Action.REGISTER_PLAYER,
             Action.START_GAME, Action.END_SESSION);
     private static final Set<Action> NEW_ACTIONS = Set.of(Action.UPDATE_INPUT, Action.DISCARD_NEW,
@@ -51,6 +56,21 @@ public final class FormStore {
         var key = new Key(action, target);
         Entry entry = confirmations.computeIfAbsent(key,
                 ignored -> new Entry(UUID.randomUUID(), Kind.CONFIRMATION, target, context.newRevision(), Set.of(action)));
+        return form(context, entry);
+    }
+
+    /** A changed display must not silently rebind a previously issued S11 or D05 form. */
+    Form confirmRound(Preparation context, Action action, Target target, RoundConfirmation round) {
+        context.checkCoordinator(control);
+        if (action != Action.START_EDIT && action != Action.DELETE_ROUND) throw new IllegalArgumentException();
+        var key = new Key(action, target);
+        var entry = confirmations.get(key);
+        if (entry == null || !round.equals(entry.round())) {
+            if (entry != null) displayed.remove(entry.id());
+            entry = new Entry(UUID.randomUUID(), Kind.CONFIRMATION, target, context.newRevision(),
+                    Set.of(action), round);
+            confirmations.put(key, entry);
+        }
         return form(context, entry);
     }
 

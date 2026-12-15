@@ -17,6 +17,8 @@ NewRoundRejectionTest
 NewRoundRollbackTest
 RoundCommitServiceTest
 RoundCommitFailureTest
+EditRoundPersistenceTest
+EditCommitServiceTest
 SubstitutionTest
 DatabaseUpdateTest
 DatabaseUpdateMvcTest
