@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('個人成績・役履歴')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main id="main" class="round game-results player-stats" th:with="stats=${record.stats},player=${stats.player}">
+  <div class="round-title">
+    <h1>個人成績・役履歴</h1>
+    <p class="eyebrow">このPCに保存した記録</p>
+  </div>
+  <th:block th:replace="~{fragments/common :: resultStatus}"></th:block>
+  <th:block th:replace="~{fragments/common :: access}"></th:block>
+  <p th:if="${inquiryId != null}">
+    <a th:href="@{/operations/{id}/status(id=${inquiryId})}">操作状況を確認する</a>
+  </p>
+  <section id="personal-score">
+    <p class="card-note" th:text="|登録番号 ${player.playerId} · ${player.active ? '有効' : '無効化済み'}|"></p>
+    <h2>現在名　<span class="player-name" th:text="${player.name}"></span></h2>
+    <dl>
+      <div><dt>担当確定回戦数</dt><dd id="confirmed-count" th:text="|${stats.confirmedRoundCount}回戦|"></dd></div>
+      <div><dt>通算回戦得点</dt><dd id="total-score" th:text="${(stats.totalScore > 0 ? '+' : '') + stats.totalScore + '点'}"></dd></div>
+      <div><dt>通算平均</dt><dd id="average" th:text="${record.average()}"></dd></div>
+    </dl>
+    <p class="card-note">本人が担当した保存済みの回戦を集計しています。取り札が0枚の回戦も含みます。</p>
+  </section>
+  <nav class="navigation" aria-label="個人成績の参照">
+    <a id="stats-back" class="primary" th:href="${back}" th:text="${backLabel}"></a>
+    <a href="#participation">試合参加・出場履歴</a>
+    <a href="#role-counts">役別集計</a>
+    <a href="#role-history">役明細</a>
+  </nav>
+  <table id="participation">
+    <caption>試合参加・出場履歴
+      <small>試合番号から試合履歴、回戦番号から取り札や得点の詳細を確認できます。</small>
+    </caption>
+    <thead><tr><th scope="col">試合番号</th><th scope="col">枠と当時の固定名</th><th scope="col">担当回戦・回戦得点</th></tr></thead>
+    <tbody>
+      <tr th:if="${record.games.empty}"><td colspan="3">参加した試合はありません。</td></tr>
+      <tr th:each="entry : ${record.games}" th:with="g=${entry.game},m=${entry.member}" th:attr="data-game=${g.gameId}">
+        <th scope="row">
+          <a th:href="@{/games/{id}/history(id=${g.gameId})}" th:text="|試合${g.gameId}|"></a>
+          <small th:text="${g.nextRoundNo == null ? '終了' : '進行中'}"></small>
+        </th>
+        <td th:text="|${'ABC'.substring(m.seatNo - 1, m.seatNo)}　${m.nameAtGame}|"></td>
+        <td>
+          <span th:if="${entry.appearances.empty}">担当なし</span>
+          <a th:each="played : ${entry.appearances}" th:with="n=${played.roundNo},score=${played.score}"
+             th:href="|/games/${g.gameId}/history?round=${n}#round-${n}|"
+             th:text="|第${n}回戦　${score > 0 ? '+' : ''}${score}点|"></a>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  <table id="role-counts">
+    <caption>役別集計
+      <small>成立回数には、ほかの役との組み合わせで加算対象外になった回も含みます。</small>
+    </caption>
+    <thead><tr><th scope="col">役名</th><th scope="col">成立回数</th><th scope="col">加算回数</th></tr></thead>
+    <tbody>
+      <tr th:if="${stats.roles.empty}"><td colspan="3">成立役なし</td></tr>
+      <tr th:each="count : ${stats.roles}" th:attr="data-role=${count.code}">
+        <th scope="row" th:text="${record.roleNames.get(count.code)}"></th>
+        <td th:text="|${count.establishedCount}回|"></td>
+        <td th:text="|${count.appliedCount}回|"></td>
+      </tr>
+    </tbody>
+  </table>
+  <table id="role-history">
+    <caption>役明細</caption>
+    <thead>
+      <tr><th scope="col">試合・回戦</th><th scope="col">当時の固定名</th><th scope="col">役名</th><th scope="col">所定役点</th><th scope="col">加算区分</th></tr>
+    </thead>
+    <tbody>
+      <tr th:if="${stats.history.empty}"><td colspan="5">役の記録はありません。</td></tr>
+      <th:block th:each="entry : ${record.games}">
+        <tr th:each="item : ${entry.roles}" th:with="role=${item.role}"
+            th:attr="data-game=${item.gameId},data-round=${item.roundNo},data-role=${role.code}">
+          <th scope="row">
+            <a th:href="|/games/${item.gameId}/history?round=${item.roundNo}#round-${item.roundNo}|"
+               th:text="|試合${item.gameId}　第${item.roundNo}回戦|"></a>
+          </th>
+          <td th:text="${item.nameAtGame}"></td>
+          <td th:text="${role.name}"></td>
+          <td th:text="|${role.points}点|"></td>
+          <td><span th:classappend="${!role.applied} ? 'status'" th:text="${role.applied ? '加算' : '加算対象外'}"></span></td>
+        </tr>
+      </th:block>
+    </tbody>
+  </table>
+  <nav class="navigation" aria-label="参照を終える">
+    <a href="#main">ページの先頭へ</a>
+    <a th:href="${back}" th:text="${backLabel}"></a>
+  </nav>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+</body>
+</html>

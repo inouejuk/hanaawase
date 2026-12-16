@@ -8,6 +8,7 @@ WebConfigTest
 RoundDraftServiceTest
 UpdateCoordinatorTest
 PlayerSummariesTest
+PlayerHistoryTest
 CardSelectionTest
 CardCandidateExchangeTest
 NewRoundSaveTest

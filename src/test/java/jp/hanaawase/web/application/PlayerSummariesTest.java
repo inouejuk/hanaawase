@@ -11,6 +11,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PlayerSummariesTest {
     @TempDir Path work;
 
+    @Test void averagesUseAllAppearancesAcrossGamesIncludingZeroScores() throws Exception {
+        var path = work.resolve("weights.db");
+        var db = SqliteDatabase.initialize(path, Path.of("."));
+        var cli = new GameService(path);
+        for (String name : List.of("甲", "乙", "丙")) cli.registerPlayer(name);
+        for (int n = 1; n <= 2; n++) cli.startGame(3, List.of(1L,2L,3L));
+        // Aggregate-only fixture. The two games have different numbers of confirmed appearances.
+        db.transaction(true, c -> {
+            try (var sql = c.createStatement()) {
+                sql.execute("INSERT INTO rounds VALUES(1,1),(2,1),(2,2),(2,3)");
+                sql.execute("INSERT INTO round_results VALUES (1,1,1,1,0,0,20),(2,1,1,1,0,0,15)");
+                assertThat(GameService.playerSummaries(c, true).getFirst().average()).isEqualTo("17.5点／回戦");
+                sql.execute("UPDATE round_results SET round_score=0 WHERE game_id=2");
+                sql.execute("INSERT INTO round_results VALUES (2,2,1,1,0,0,0),(2,3,1,1,0,0,0)");
+                assertThat(GameService.playerSummaries(c, true).getFirst().average()).isEqualTo("5.0点／回戦");
+            }
+            return null;
+        });
+    }
+
     @Test void weightsEveryConfirmedAppearanceAndKeepsZeroOrEmptyRows() throws Exception {
         var path = work.resolve("statistics.db");
         var db = SqliteDatabase.initialize(path, Path.of("."));

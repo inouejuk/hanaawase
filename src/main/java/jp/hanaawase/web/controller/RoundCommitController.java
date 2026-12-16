@@ -197,7 +197,8 @@ public class RoundCommitController {
                         .addObject("scoreTotal", round.results().stream().mapToInt(p -> p.score().roundScore()).sum());
             }));
             // A visible row alone cannot resolve a pending or uncertain save.
-            return page.addObject("processing", guard.inProgress())
+            return page.addObject("op", view.operation()).addObject("editing", view.inputs().edit() != null)
+                    .addObject("processing", guard.inProgress())
                     .addObject("stopped", guard.recoveryRequired());
         } catch (IllegalArgumentException missing) {
             return WebExceptionHandler.errorView(404);

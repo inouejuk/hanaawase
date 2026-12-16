@@ -65,6 +65,13 @@ if ($Distribution) {
     }
     Get-Content -LiteralPath 'target/distribution-reports/browser-version.txt','target/distribution-reports/jar.sha256'
 } else {
+    if ('separatesActualAppearancesFromMembershipsAcrossGames' -notin $byName['PlayerHistoryTest'].testcase.name -or
+            'averagesUseAllAppearancesAcrossGamesIncludingZeroScores' -notin $byName['PlayerSummariesTest'].testcase.name) {
+        throw 'Missing personal score and appearance regressions'
+    }
+    if ($windows -and 'editsAndDeletionRefreshTotalsCountsAndRoleHistory' -notin $byName['PersonalStatsMvcTest'].testcase.name) {
+        throw 'Missing S13 edit and deletion regression'
+    }
     if ('historyUsesOnlyTheSuppliedTransactionAndNeverCommitsIt' -notin $byName['GameHistoryTest'].testcase.name) {
         throw 'Missing game history transaction regression'
     }

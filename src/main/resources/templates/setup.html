@@ -15,6 +15,9 @@
     </p>
     <p th:if="${op.recoveryRequired}" role="alert">更新停止中です。操作状況を確認し、アプリ本体を終了・再起動してください。</p>
     <p th:if="${op.inProgress}">更新処理中です。</p>
+    <p th:if="${setupInquiry != null}">
+      <a id="last-setup-status" th:href="@{/operations/{id}/status(id=${setupInquiry})}">直近のプレイヤー管理・試合開始の操作状況を確認</a>
+    </p>
     <p th:if="${roundInquiry != null}">
       <a id="last-round-status" th:href="@{/operations/{id}/status(id=${roundInquiry})}">直近に受け付けた回戦の保存状況を確認</a>
     </p>
@@ -51,7 +54,8 @@
         <button th:if="${row.player.active}" type="button" class="select-player" th:disabled="${!writable}">参加者に選ぶ</button>
         <button th:if="${row.player.active}" form="setup" name="command" th:value="|rename/${row.player.playerId}|" th:disabled="${!writable or !row.games.empty}">名前を修正</button>
         <button th:if="${row.player.active}" form="setup" name="command" th:value="|deactivate/${row.player.playerId}|" th:disabled="${!writable or !row.games.empty}">削除</button>
-        <a th:href="@{/players/{id}/stats(id=${row.player.playerId})}">個人成績・履歴（準備中）</a>
+        <a class="stats-link" th:href="${includeInactive} ? @{/players/{id}/stats(id=${row.player.playerId},includeInactive=true)} : @{/players/{id}/stats(id=${row.player.playerId})}"
+           th:attr="aria-label=|登録番号 ${row.player.playerId} の個人成績・履歴|">個人成績・履歴</a>
       </article>
     </div>
   </section>
@@ -73,7 +77,7 @@
   <p th:if="${edit != null and !op.inProgress and !op.recoveryRequired}">
     <a th:href="@{/drafts/{id}/a(id=${edit.id})}" th:text="|第${edit.data.roundNo}回戦の修正に戻る|"></a>
   </p>
-  <p><a class="button" th:href="@{/games}">保存した試合を再開</a></p>
+  <p><a class="button" th:href="@{/games}">保存した試合を再開</a>　試合一覧から履歴・最終結果も確認できます。</p>
 </main>
 <footer th:replace="~{fragments/common :: footer}"></footer>
 <script defer th:src="@{/setup.js}"></script>

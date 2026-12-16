@@ -18,7 +18,8 @@
 
   <p th:if="${finalPage}" id="winners" th:text="${(summary.winningSeats.size() > 1 ? '同着優勝：' : '優勝：') + winners}"></p>
   <p th:if="${summary.rounds.empty}">保存済み回戦がありません。最初の回戦が確定すると順位が決まります。</p>
-  <table id="rankings">
+  <p>担当者の名前を選ぶと、その人の個人成績・履歴を確認できます。</p>
+  <table id="rankings" th:with="origin=${historyPage ? (selectedRound == null ? '' : '&round=' + selectedRound.roundNo) : '&page=' + page}">
     <caption th:text="${finalPage ? '枠別の最終順位・最終累計得点' : '枠別の順位・累計得点'}"></caption>
     <thead>
       <tr><th scope="col">順位</th><th scope="col">枠</th><th scope="col">登録者と担当回戦</th><th scope="col">累計得点</th></tr>
@@ -31,7 +32,8 @@
         <td>
           <strong th:if="${row.changed}" class="changed">担当者の交代あり</strong>
           <div class="assignment" th:each="a : ${row.assignments}">
-            <span class="player-name" th:text="${a.member.nameAtGame}"></span>
+            <a class="player-name" th:href="|/players/${a.member.playerId}/stats?game=${game.gameId}${origin}|"
+               th:text="${a.member.nameAtGame}" th:attr="aria-label=|${a.member.nameAtGame}（登録番号 ${a.member.playerId}）の個人成績|"></a>
             <small th:text="|登録番号 ${a.member.playerId}|"></small>
             <small th:if="${a.numbers.empty}">担当なし</small>
             <small th:unless="${a.numbers.empty}" th:text="|第${#strings.listJoin(a.numbers, '・')}回戦|"></small>
@@ -85,7 +87,8 @@
             <strong class="round-score" th:text="${(score > 0 ? '+' : '') + score + '点'}"></strong>
             <div>
               <strong class="dealer" th:if="${p.seatNo == r.dealer().seatNo}">親</strong>
-              <span class="player-name" th:text="${p.nameAtGame}"></span>
+              <a class="player-name" th:href="${historyPage} ? @{/players/{id}/stats(id=${p.playerId},game=${game.gameId},round=${n})} : @{/players/{id}/stats(id=${p.playerId},game=${game.gameId},page=${page})}"
+                 th:text="${p.nameAtGame}" th:attr="aria-label=|${p.nameAtGame}（登録番号 ${p.playerId}）の個人成績|"></a>
               <small th:text="|登録番号 ${p.playerId}|"></small>
             </div>
             <div class="running" th:if="${historyPage}" th:with="s=${row.standings[p.seatNo - 1]}">
@@ -126,8 +129,8 @@
           th:text="|第${change.roundNo}回戦から${'ABC'.substring(change.seatNo - 1, change.seatNo)}：${members.get(change.previousPlayerId).nameAtGame}（登録番号 ${change.previousPlayerId}）→${change.nameAtGame}（登録番号 ${change.playerId}）|"></li>
     </ul>
     <nav class="navigation" aria-label="試合管理">
-      <a th:href="@{/games(history=${game.gameId})}">別の試合</a>
-      <button disabled>個人成績（準備中）</button>
+      <a th:href="${selectedRound == null} ? @{/games(history=${game.gameId})} : @{/games(history=${game.gameId},round=${selectedRound.roundNo})}">別の試合</a>
+      <a href="#rankings">担当者を選んで個人成績を見る</a>
     </nav>
   </section>
   <nav class="navigation" aria-label="記録の参照を終える">

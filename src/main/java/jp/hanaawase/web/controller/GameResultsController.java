@@ -52,7 +52,7 @@ public class GameResultsController {
 
     @GetMapping("/games")
     public ModelAndView list(HttpSession session, @RequestParam(defaultValue="") String from,
-            @RequestParam(required=false) Long history) throws Exception {
+            @RequestParam(required=false) Long history, @RequestParam(required=false) Integer round) throws Exception {
         var owner = caller(session);
         var latest = rounds.latest(owner);
         var view = latest.view();
@@ -80,8 +80,11 @@ public class GameResultsController {
         String back = "/";
         if ("input".equals(from) && GameSetupController.writable(view) && view.inputs().fresh() != null)
             back = inputPath(view);
-        if (history != null && games.stream().anyMatch(g -> g.gameId() == history))
+        if (history != null && games.stream().anyMatch(g -> g.gameId() == history)) {
             back = "/games/" + history + "/history";
+            if (round != null && round > 0 && games.stream().anyMatch(g -> g.gameId() == history && round <= g.totalRounds()))
+                back += "?round=" + round + "#round-" + round;
+        }
         var page = navigation(new ModelAndView("game-list"), view);
         var last = latest.status();
         if (last != null && last.action() == Action.SAVE_EDIT && last.state() == OperationStore.State.COMMITTED

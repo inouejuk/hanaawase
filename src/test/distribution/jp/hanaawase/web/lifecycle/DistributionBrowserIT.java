@@ -142,6 +142,20 @@ class DistributionBrowserIT {
         page.locator("#includeInactive").check();
         assertThat(page.locator("[name=includeInactive]")).hasValue("true");
         assertThat(page.locator("#seats p").first()).containsText("三郎");
+        page.locator("[data-id='4'] .stats-link").press("Enter");
+        verifyStats(page, 0, "0点", null);
+        assertThat(page.locator("#participation")).containsText("参加した試合はありません");
+        String back = base + "/?includeInactive=true";
+        page.route(back, route -> route.fulfill(new Route.FulfillOptions().setStatus(503).setBody("fixture")));
+        page.locator("#stats-back").press("Enter");
+        assertThat(page.locator("#return-error")).containsText("選択は保持しています");
+        page.unroute(back);
+        page.locator("#stats-back").press("Enter");
+        assertThat(page.locator("#includeInactive")).isChecked();
+        assertThat(page.locator("[name=totalRounds]")).hasValue("9");
+        assertThat(page.locator("#seats p")).hasText(new java.util.regex.Pattern[]{
+                java.util.regex.Pattern.compile("A.*三郎"), java.util.regex.Pattern.compile("B.*一郎"),
+                java.util.regex.Pattern.compile("C.*二郎")});
         page.locator("[data-id='1'] button[value^=rename]").click();
         page.locator("input[name=name]").fill("   ");
         page.getByText("改名する").click();
@@ -273,9 +287,10 @@ class DistributionBrowserIT {
         page.locator("#advance").click();
         assertThat(page.locator("#summary a")).hasText("2月（1枚）");
         page.locator("button[value=setup]").click();
-        page.locator("[data-id='1'] a[href$='/stats']").click();
-        assertThat(page.locator("main")).containsText("この画面は準備中です");
-        page.getByText("プレイヤー一覧へ戻る").click();
+        page.locator("[data-id='1'] a[href*='/stats']").press("Enter");
+        verifyStats(page, 0, "0点", null);
+        assertThat(page.locator("#participation tr[data-game='1']")).containsText("担当なし");
+        page.locator("#stats-back").press("Enter");
         page.getByText("第1回戦の入力状態に戻る").click();
         assertThat(page).hasURL(a);
         page.locator("#advance").click();
@@ -681,10 +696,28 @@ class DistributionBrowserIT {
         assertThat(second.locator(".running-score")).hasText(new String[]{"+558点", "+558点", "-1116点"});
         assertThat(second.locator(".running-rank")).hasText(new String[]{"1位", "1位", "3位"});
         verifyWidths(page, "s10-tie");
+        second.locator("[data-seat=B] a.player-name").press("Enter");
+        verifyStats(page, 1, "+1116点", "1116.0");
+        assertThat(page.locator("main")).containsText("改名後");
+        assertThat(page.locator("#role-history tr[data-game='" + game + "'][data-round='2']")).hasCount(16);
+        assertThat(page.locator("#role-history")).containsText(fixedName);
+        assertThat(page.locator("#role-history tr[data-role]:has-text('加算対象外')")).hasCount(5);
+        verifyWidths(page, "s13-renamed");
+        page.locator("#stats-back").press("Enter");
+        assertThat(page.locator("h1")).hasText("試合履歴");
         second.locator("a[href='/games/" + game + "/rounds/2']").click();
         assertThat(page).hasURL(root + "/rounds/2");
         assertThat(page.locator("#current-dealer")).containsText(fixedName);
         assertThat(page.locator(".round-score")).hasText(new String[]{"-558点", "+1116点", "-558点"});
+    }
+
+    private static void verifyStats(Page page, int count, String total, String average) {
+        assertThat(page.locator("h1")).hasText("個人成績・役履歴");
+        assertThat(page.locator("main")).containsText("このPCに保存した記録");
+        assertThat(page.locator("#confirmed-count")).hasText(count + "回戦");
+        assertThat(page.locator("#total-score")).hasText(total);
+        assertThat(page.locator("#average")).hasText(average == null ? "未算出" : average + "点／回戦");
+        assertThat(page.locator("form[method=post]")).hasCount(0);
     }
 
     /** G6 with Q saved. Only the creation of NEW and EDIT is fixture code. */
@@ -1017,14 +1050,14 @@ class DistributionBrowserIT {
                         if (!WINDOWS) {
                             // No first-run provider on Ubuntu. No direct route can bypass S00.
                             for (String path : List.of("/games/1/rounds/1", "/drafts/" + UUID.randomUUID() + "/confirm",
-                                    "/games/1/summary", "/games/1/final", "/games/1/history", "/games")) {
+                                    "/games/1/summary", "/games/1/final", "/games/1/history", "/games", "/players/1/stats")) {
                                 page.navigate(web.base() + path);
                                 assertThat(page).hasURL(web.base() + "/startup");
                                 assertThat(page.locator("[data-startup-state]")).hasAttribute("data-startup-state", "FAILED");
-                                assertThat(page.locator("#saved-round, #commit-round, #rankings, #rounds")).hasCount(0);
+                                assertThat(page.locator("#saved-round, #commit-round, #rankings, #rounds, #personal-score")).hasCount(0);
                             }
                             org.assertj.core.api.Assertions.assertThat(db).doesNotExist();
-                            evidence.add("First-run blocked S05, S06, S07, S08, S09 and S10");
+                            evidence.add("First-run blocked S05, S06, S07, S08, S09, S10 and S13");
                             break;
                         }
                         page.navigate(web.base() + "/startup");
@@ -1170,7 +1203,12 @@ class DistributionBrowserIT {
                         page.getByText("プレイヤー一覧へ戻る").click();
                         assertThat(page.locator("[data-id='4'] strong")).hasText("1116.0点／回戦");
                         assertThat(page.locator("[data-id='1'] strong")).hasText("-346.5点／回戦");
+                        page.locator("[data-id='4'] a[href*='/stats']").click();
+                        verifyStats(page, 1, "+1116点", "1116.0");
+                        assertThat(page.locator("#role-history tr[data-game='1'][data-round='1']")).hasCount(16);
+                        page.locator("#stats-back").click();
                         org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(db)).isEqualTo(before);
+                        if (restart) verifyMultipleGamesAndRefill(page);
                     } catch (Exception | AssertionError failure) {
                         try { page.screenshot(new Page.ScreenshotOptions().setPath(report("edit-failure.png"))); }
                         catch (Exception captureFailure) { failure.addSuppressed(captureFailure); }
@@ -1179,15 +1217,74 @@ class DistributionBrowserIT {
                 }
             }
         }
-        var summary = new GameService(db).summary(1, null);
+        var games = new GameService(db);
+        var summary = games.summary(1, null);
         org.assertj.core.api.Assertions.assertThat(summary.rounds()).extracting(r -> r.dealer().playerId())
                 .containsExactly(3L, 1L, 2L);
         org.assertj.core.api.Assertions.assertThat(summary.winningSeats()).containsExactly(1);
+        var second = games.summary(2, null);
+        org.assertj.core.api.Assertions.assertThat(second.game().status()).isEqualTo("COMPLETED");
+        org.assertj.core.api.Assertions.assertThat(second.rounds()).extracting(r -> r.results().get(1).playerId())
+                .containsExactly(1L, 4L, 4L, 1L, 1L, 1L);
+        org.assertj.core.api.Assertions.assertThat(games.personalStats(4).totalScore()).isEqualTo(2097);
         org.assertj.core.api.Assertions.assertThat(external).isEmpty();
         Files.write(report("round-edit.txt"), List.of(
                 "S02 cancel and save Q -> ALL-B, player 4, replay and inquiry. NEW pending 1/2/3, B player 1.",
                 "Completed S10 Q -> ALL-A. Lost 303, manual inquiry, restart. Winner B -> A. Totals 698/423/-1121.",
+                "G6 with same players, B=1,4,4,1,1,1. Completed, deleted round 3, checked rename/deactivate lock.",
+                "Refilled 3 with ALL-B, winner B. Player 4 across both games: 1116 -> 846 -> 981 -> 2097.",
                 "External requests: " + external));
+    }
+
+    /** Keep the first game's edited scores. Only the second game's middle round changes. */
+    private static void verifyMultipleGamesAndRefill(Page page) {
+        page.getByText("操作を開始する").click();
+        startGame(page, 6);
+        for (int number = 1; number <= 6; number++) {
+            if (number == 2 || number == 4) {
+                selectSeatB(page);
+                chooseWithoutCards(page, number == 2 ? 4 : 1, number);
+            }
+            assertThat(page.locator(".assigned li").nth(1)).containsText(number == 2 || number == 3 ? "丁" : "乙");
+            saveRefillRound(page, number, Q);
+        }
+        assertThat(page.locator("#rankings .total-score")).hasText(new String[]{"+840点", "-30点", "-810点"});
+        page.getByText("新しい試合を始める").click();
+        var player = page.locator("[data-id='4']");
+        assertThat(player.locator("button[value^=rename]")).isEnabled();
+        assertThat(player.locator("button[value^=deactivate]")).isEnabled();
+        page.locator("[data-id='1'] a[href*='/stats']").click();
+        verifyStats(page, 6, "-1233点", "-205.5");
+        page.locator("#stats-back").click();
+        player.locator("a[href*='/stats']").click();
+        verifyStats(page, 3, "+846点", "282.0");
+        assertThat(page.locator("#participation tr[data-game]")).hasCount(2);
+        page.locator("#participation a[href='/games/2/history?round=3#round-3']").click();
+        assertThat(page.locator("#round-3 [data-seat=B] .player-name")).hasText("丁");
+        page.locator("#delete-round").click();
+        page.locator("#confirm-delete").click();
+        assertThat(page.locator("#rounds tr[data-round='3']")).containsText("欠番");
+        assertThat(page.locator("#final-result")).hasCount(0);
+        page.getByText("プレイヤー一覧へ戻る").click();
+        assertThat(player).containsText("試合番号 2");
+        assertThat(player.locator("button[value^=rename]")).isDisabled();
+        assertThat(player.locator("button[value^=deactivate]")).isDisabled();
+        player.locator("a[href*='/stats']").click();
+        verifyStats(page, 2, "+981点", "490.5");
+        assertThat(page.locator("#participation a[href='/games/2/history?round=3#round-3']")).hasCount(0);
+        page.locator("#stats-back").click();
+        page.getByText("保存した試合を再開").click();
+        page.locator("#game-2 form[action$='/resume'] button").click();
+        confirmRefill(page, 3, "4");
+        saveRefillRound(page, 3, ALL_B, "#final-result");
+        assertThat(page.locator("#winners")).hasText("優勝：B");
+        assertThat(page.locator("#rankings .total-score")).hasText(new String[]{"+441点", "+142点", "-583点"});
+        page.getByText("新しい試合を始める").click();
+        assertThat(player.locator("button[value^=rename]")).isEnabled();
+        assertThat(player.locator("button[value^=deactivate]")).isEnabled();
+        player.locator("a[href*='/stats']").click();
+        verifyStats(page, 3, "+2097点", "699.0");
+        assertThat(page.locator("#role-history tr[data-game='2'][data-round='3']")).hasCount(16);
     }
 
     private static void editFromInput(Page page, Path db) throws Exception {
@@ -1337,6 +1434,13 @@ class DistributionBrowserIT {
                             page.locator("#includeInactive").check();
                             assertThat(page.locator("[data-id='4']")).containsText("無効化済み");
                             assertThat(page.locator("[data-id='4'] strong")).hasText("282.0点／回戦");
+                            page.locator("[data-id='4'] a[href*='/stats']").press("Enter");
+                            verifyStats(page, 3, "+846点", "282.0");
+                            assertThat(page.locator("main")).containsText("無効化済み");
+                            assertThat(page.locator("#role-history tr[data-round='6']")).hasCount(16);
+                            page.locator("#stats-back").press("Enter");
+                            assertThat(page.locator("#includeInactive")).isChecked();
+                            assertThat(page.locator("[data-id='4']")).containsText("無効化済み");
                         } else {
                             registerPlayers(page);
                             page.getByText("プレイヤーを登録").click();
@@ -1390,6 +1494,10 @@ class DistributionBrowserIT {
     }
 
     private static void saveRefillRound(Page page, int number, Allocation allocation) {
+        saveRefillRound(page, number, allocation, number == 6 ? "#final-result" : "#next-round");
+    }
+
+    private static void saveRefillRound(Page page, int number, Allocation allocation, String next) {
         assertThat(page.locator("h1")).hasText("第" + number + "回戦");
         assertThat(page.locator(".round-title .eyebrow")).containsText("親 " + "ABC".charAt((number - 1) % 3));
         assertThat(page.locator("#selected-total")).hasText("0");
@@ -1398,7 +1506,7 @@ class DistributionBrowserIT {
         page.locator("#commit").click();
         assertThat(page.locator(".round-score")).hasText(allocation.scores());
         page.locator("#standings").click();
-        page.locator(number == 6 ? "#final-result" : "#next-round").click();
+        page.locator(next).click();
     }
 
     private static void confirmRefill(Page page, int number, String playerB) {
@@ -1664,7 +1772,7 @@ class DistributionBrowserIT {
         }
     }
 
-    /** Real JAR, two independent server processes and browser sessions. All changes come from Web forms. */
+    /** Independent JAR processes and browser sessions. All game operations come from Web forms. */
     @Test void packagedFullGameAndResume() throws Exception {
         if (!WINDOWS) return; // The first-run provider is Windows-only. S09 is blocked on Ubuntu above.
         var work = work("full-game");
@@ -1678,8 +1786,9 @@ class DistributionBrowserIT {
                      .setEnv(Map.of("TEMP", temp, "TMP", temp, "TMPDIR", temp)));
              var browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
                      .setArgs(List.of("--disable-background-networking", "--proxy-server=http://127.0.0.1:1")))) {
-            for (boolean restart : List.of(false, true)) {
-                try (var web = new PackagedApplication(restart ? "game-restart" : "game-web", work, home, jar, 0);
+            String oldInquiry = null;
+            for (String run : List.of("game-web", "game-restart", "game-recovery")) {
+                try (var web = new PackagedApplication(run, work, home, jar, 0);
                      var context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1280, 800)
                              .setServiceWorkers(com.microsoft.playwright.options.ServiceWorkerPolicy.BLOCK))) {
                     web.await("READY");
@@ -1688,11 +1797,18 @@ class DistributionBrowserIT {
                     try {
                         page.navigate(web.base() + "/startup");
                         page.getByText("プレイヤー一覧・試合開始へ").click();
-                        if (!restart) {
+                        if (run.equals("game-web")) {
                             page.getByText("操作を開始する").click();
                             registerPlayers(page);
                             startGame(page, 12);
                             playRounds(page, web.base(), 1, 12, 1, 12, evidence);
+                            page.locator("#rankings [data-seat=A] .assignment a.player-name").press("Enter");
+                            verifyStats(page, 12, "+1680点", "140.0");
+                            assertThat(page.locator("#participation tr[data-game='1'] a[href*='?round=']")).hasCount(12);
+                            assertThat(page.locator("#role-counts tr[data-role='OMOTE_SUGAWARA']")).containsText("12回");
+                            page.locator("#stats-back").press("Enter");
+                            assertThat(page).hasURL(web.base() + "/games/1/final");
+                            evidence.add("S08 -> S13 player 3: 12 appearances, +1680, 140.0. Returned to S08.");
                             page.getByText("新しい試合を始める").click();
                             startGame(page, 3);
                             playRounds(page, web.base(), 2, 3, 1, 1, evidence);
@@ -1701,7 +1817,7 @@ class DistributionBrowserIT {
                             page.locator("#advance").click();
                             assertThat(page.locator(".card input:disabled")).hasCount(2);
                             evidence.add("Stop with game 2 round 2 unsaved at B");
-                        } else {
+                        } else if (run.equals("game-restart")) {
                             resumeWithSwitch(page, db);
                             evidence.add("Restart, S09, D04 cancel and switch, confirm game 2 round 2");
                             playRounds(page, web.base(), 2, 3, 2, 3, evidence);
@@ -1715,6 +1831,25 @@ class DistributionBrowserIT {
                             assertThat(page.locator(".eyebrow")).containsText("試合番号 3");
                             assertThat(page.locator("#selected-total")).hasText("0");
                             evidence.add("Game 3 resumed at first round, no cards restored");
+                            oldInquiry = verifyStaleTabAndSaveFailures(page, db);
+                            evidence.add("Stale tab 409. Q retained after E07 (503), E09 UNKNOWN (409), read-only S13.");
+                        } else {
+                            var before = Files.readAllBytes(db);
+                            assertThat(page.locator("#last-round-status, a[href^='/drafts/']")).hasCount(0);
+                            page.navigate(web.base() + oldInquiry);
+                            assertThat(page.locator("#operation-heading")).hasText("操作記録を確認できない");
+                            page.locator("nav a[href*='includeInactive=true']").click();
+                            page.locator("[data-id='3'] a[href*='/stats']").click();
+                            verifyStats(page, 15, "+2100点", "140.0");
+                            assertThat(page.locator("[role=alert]")).hasCount(0);
+                            page.locator("#stats-back").click();
+                            page.getByText("保存した試合を再開").click();
+                            assertThat(page.locator("#game-3")).containsText("0／6回戦確定");
+                            page.locator("#game-3 a[href='/games/3/history']").click();
+                            assertThat(page.locator("#rounds .round-score")).hasCount(0);
+                            assertThat(page.locator("#resume-round, #edit-round, #delete-round")).hasCount(0);
+                            org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(db)).isEqualTo(before);
+                            evidence.add("Restart after UNKNOWN. Old inquiry unavailable, S13 15, game 3 still 0/6.");
                         }
                     } catch (Exception | AssertionError failure) {
                         try { page.screenshot(new Page.ScreenshotOptions().setPath(report("game-failure.png"))); }
@@ -1731,6 +1866,71 @@ class DistributionBrowserIT {
         org.assertj.core.api.Assertions.assertThat(external).isEmpty();
         evidence.add("Persisted rounds: 12, 3, 0. External requests: " + external);
         Files.write(report("full-game.txt"), evidence);
+    }
+
+    /** The browser submits the actual forms. Only the isolated test DB supplies the two write faults. */
+    private static String verifyStaleTabAndSaveFailures(Page page, Path db) throws Exception {
+        var before = Files.readAllBytes(db);
+        try (var stale = page.context().newPage()) {
+            stale.navigate(page.url());
+            stale.locator(".card input[value='48']").check();
+            stale.locator(".card input[value='47']").check();
+            selectHands(page, Q.a(), Q.b());
+            var reverted = stale.waitForResponse(URI.create(stale.url()).resolve("selection").toString(),
+                    () -> stale.locator("#advance").click());
+            org.assertj.core.api.Assertions.assertThat(reverted.status()).isEqualTo(409);
+            assertThat(stale.locator("[role=alert]")).isVisible();
+        }
+        page.locator("#advance").click();
+        verifyHands(page, Q.a(), Q.b());
+        org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(db)).isEqualTo(before);
+        String status = page.locator("#commit-status").getAttribute("href");
+        failSave(page, db, false);
+        assertThat(page.locator("[role=alert]")).containsText("E07");
+        page.locator("a[href='" + status + "']").click();
+        assertThat(page.locator("#operation-heading")).hasText("失敗確定");
+        page.locator("#retry-round").click();
+        verifyHands(page, Q.a(), Q.b());
+        String retry = page.locator("#commit-status").getAttribute("href");
+        org.assertj.core.api.Assertions.assertThat(retry).isNotEqualTo(status);
+        failSave(page, db, true);
+        assertThat(page.locator("[role=alert]")).containsText("E09");
+        page.locator("a[href='" + retry + "']").click();
+        assertThat(page.locator("#operation-heading")).hasText("結果不明");
+        assertThat(page.locator("#retry-round")).hasCount(0);
+        assertThat(page.locator("main")).containsText("再起動");
+        page.locator("nav a[href*='includeInactive=true']").click();
+        assertThat(page.locator("#setup, form[action='/session/start']")).hasCount(0);
+        page.locator("[data-id='3'] a[href*='/stats']").click();
+        verifyStats(page, 15, "+2100点", "140.0");
+        assertThat(page.locator("[role=alert]")).containsText("更新を停止");
+        assertThat(page.locator("#participation tr[data-game='3']")).containsText("担当なし");
+        page.screenshot(new Page.ScreenshotOptions().setPath(report("s13-unknown.png")));
+        return retry;
+    }
+
+    private static void failSave(Page page, Path db, boolean unknown) throws Exception {
+        // ROLLBACK ends the SQLite transaction before the application's ROLLBACK can be confirmed.
+        var database = new SqliteDatabase(db);
+        database.transaction(true, connection -> {
+            try (var statement = connection.createStatement()) {
+                statement.execute("CREATE TRIGGER browser_fault AFTER INSERT ON captured_cards "
+                        + "WHEN NEW.card_id=27 BEGIN SELECT RAISE(" + (unknown ? "ROLLBACK" : "ABORT") + ",'fixture'); END");
+            }
+            return null;
+        });
+        try {
+            var before = Files.readAllBytes(db);
+            var response = page.waitForResponse(URI.create(page.url()).resolve("commit").toString(),
+                    () -> page.locator("#commit").click());
+            org.assertj.core.api.Assertions.assertThat(response.status()).isEqualTo(unknown ? 409 : 503);
+            org.assertj.core.api.Assertions.assertThat(Files.readAllBytes(db)).isEqualTo(before);
+        } finally {
+            database.transaction(true, connection -> {
+                try (var statement = connection.createStatement()) { statement.execute("DROP TRIGGER browser_fault"); }
+                return null;
+            });
+        }
     }
 
     private static void playRounds(Page page, String base, int game, int total, int first, int last,
@@ -1787,10 +1987,16 @@ class DistributionBrowserIT {
         page.locator("button[value=history]").click();
         assertThat(page.locator("h1")).hasText("試合履歴");
         assertThat(page.locator("#next-dealer")).containsText("親 B（乙）");
-        page.locator("#rounds tr[data-round='1'] a").click();
+        page.locator("#rounds tr[data-round='1'] th a").click();
         assertThat(page.locator("h1")).hasText("回戦結果");
         assertThat(page.locator("#next-dealer")).containsText("親 B（乙）");
         page.locator("#history-link").click();
+        assertThat(page.locator("#round-1")).isVisible();
+        String detail = page.url();
+        page.locator("#rounds tr[data-round='1'] [data-seat=B] a.player-name").press("Enter");
+        verifyStats(page, 1, "-135点", "-135.0");
+        page.locator("#stats-back").press("Enter");
+        assertThat(page).hasURL(detail);
         page.locator("a[href$='/a']").first().click();
         assertThat(page).hasURL(draft);
         assertThat(page.locator("#selected-total")).hasText("3");
@@ -1964,7 +2170,7 @@ class DistributionBrowserIT {
         assertThat(page.locator("#next-dealer")).containsText("B");
         assertThat(page.locator("#round-total")).containsText("0点");
         assertThat(page.locator("#standings")).hasAttribute("href", "/games/" + game + "/summary");
-        assertThat(page.locator("#history-link")).hasAttribute("href", "/games/" + game + "/history");
+        assertThat(page.locator("#history-link")).hasAttribute("href", "/games/" + game + "/history?round=1#round-1");
         assertThat(page.locator(".player-name")).hasText(new String[]{"甲", "乙", "丙"});
         assertThat(page.locator(".round-score")).hasText(allocation.scores());
         for (var player : players) {

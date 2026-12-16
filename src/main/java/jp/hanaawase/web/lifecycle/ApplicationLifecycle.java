@@ -244,7 +244,7 @@ public final class ApplicationLifecycle implements AutoCloseable, ApplicationLis
     }
     public String displayMessage() {
         return switch (state) {
-            case PREPARED_AWAITING_PERMISSION -> "保存データの検証は完了しました。正式な利用許可の確認機能は未実装です。";
+            case PREPARED_AWAITING_PERMISSION -> "保存データの検証は完了しました。利用の可否は起動画面で確認してください。";
             case AUTHORIZATION_REQUIRED -> "新規作成の正式な許可を確認できないため、保存データを作成していません。";
             case LOCK_UNAVAILABLE -> "起動に必要な排他資源または保存先を確保できません。先行処理と設定を確認してください。";
             case PREPARATION_FAILED, CLOSE_UNCONFIRMED -> "保存データの準備・検証を完了できませんでした。データを保全して停止しています。";

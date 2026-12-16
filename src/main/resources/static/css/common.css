@@ -27,6 +27,11 @@ footer { border-top: 1px solid #c4c8bd; padding-top: 1.2rem; color: #4f5b53; }
 .player-row { padding: .8rem 0 1rem; border-bottom: 1px solid #b5b9aa; }
 .player-row h3, .player-row p { margin: .35rem 0; }
 .player-row small { font-weight: normal; }
+a.player-name, .stats-link {
+  display: inline-block; min-height: 44px; min-width: 44px; max-width: 100%;
+  padding: .6rem .25rem; color: #234b38; text-underline-offset: .18em; vertical-align: middle;
+}
+a.player-name:hover, .stats-link:hover { background: #e2ecdf; }
 .game-row { border-top: 1px solid #b5b9aa; padding: 1rem 0; }
 .game-row h2, .game-row p { margin: .35rem 0; }
 .game-row .assigned li { background: #fff; padding: .6rem .9rem; border-radius: .35rem; }
@@ -183,3 +188,17 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   #rounds th:first-child { width: 18%; }
   .assignment small { display: block; margin-left: 0; }
 }
+
+#personal-score { margin-top: .8rem; }
+#personal-score dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  margin: .75rem 0; gap: .6rem; font-variant-numeric: tabular-nums; }
+#personal-score dl div { padding: .7rem 1rem; background: #e2ecdf; color: #213f2a; border-radius: .35rem; }
+#personal-score dd { margin: 0; font-size: 1.3rem; font-weight: bold; }
+.player-stats table { table-layout: fixed; }
+.player-stats table a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px;
+  padding: .35rem .4rem; color: #234b38; }
+.player-stats table a:hover { background: #e2ecdf; }
+#participation th:first-child { width: 21%; }
+#participation th:nth-child(2) { width: 28%; }
+#role-history th:nth-child(2) { width: 30%; }
+#role-history .status { padding: .1rem .25rem; }

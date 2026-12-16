@@ -14,7 +14,7 @@
   ・db/DB設計.md：現行8テーブル、PK/FK/制約、札マスタ、新規初期化と保全。
   ・phase2-requirements.md / phase2-screen-design.md / phase2-design.md：要件・画面・システム設計。
   ・phase2-test-cases.md：76受け入れ条件と207設計ケース、担当層・環境・証拠形式。
-  ・phase2-step05-1-results.md ～ phase2-step05-6-results.md、phase2-step06-results.md、phase2-step07-a-results.md：工程別の実施履歴。
+  ・phase2-step09-results.md：STEP09-A～Fの総括と全76条件の確認状況。phase2-step09-f-results.md：画面統合と試験の詳細。
     必要な箇所と最新の解決判定へ、phase2-current-status.mdから辿ってください。
   ・samples/README.md / test-cases.md / step4-test-results.md / step5-test-results.md：Phase1のfixture・検証履歴。
 
@@ -78,7 +78,9 @@
     入力中の回戦を続けられない場合は、入力の破棄を別途確認します。取消時や削除に失敗したときは入力が残ります。
     後続回戦の番号は変わりません。再開時には、最も小さい未登録番号と3人の担当者を確認します。終了した試合も、未登録の回戦ができると進行中に戻ります。
     削除の応答が途切れた場合は再送せず、開始画面の「直近の回戦削除の操作状況を確認」から履歴を開いてください。
-    個人成績の詳細はWeb版では準備中です。
+    開始画面の「個人成績・履歴」または試合履歴・累計・最終結果の担当者名から、登録番号ごとの通算成績を開けます。
+    無効化済みの人は「無効化済みプレイヤーも表示する」で探します。試合参加・出場履歴の回戦番号から、その回戦の詳細を確認できます。
+    代打の得点は試合では同じ枠の累計に、個人成績では実際の担当者に加わります。未出場の平均は「未算出」、出場して平均0点なら「0.0点／回戦」です。
     JARにはSQL、札マスタ、48枚の札画像、静的資源と実行時ライブラリを同梱します。
     札画像の出典とライセンスはS00のフッターから確認できます。専用復旧コマンドはphase1-guide.mdを参照してください。
   ・開発用一時領域：build/tmp/junit、build/tmp/phase1、build/tmp/cli、build/tmp/web。

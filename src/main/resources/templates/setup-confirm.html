@@ -6,7 +6,7 @@
   <p th:if="${message}" role="alert" th:text="${message}"></p>
   <p th:if="${previousInquiry != null}"><a th:href="@{/operations/{id}/status(id=${previousInquiry})}">直前の処理結果を確認する</a></p>
   <p th:if="${person != null}" th:text="|${person.player.name}（登録番号 ${person.player.playerId}）|"></p>
-  <p th:if="${message != null and person != null and !person.games.empty}"><a th:href="@{/players/{id}/stats(id=${person.player.playerId})}">個人成績・履歴（準備中）</a></p>
+  <p th:if="${message != null and person != null and !person.games.empty}"><a th:href="@{/players/{id}/stats(id=${person.player.playerId},includeInactive=${includeInactive})}">個人成績・履歴</a></p>
   <p th:if="${action == 'DEACTIVATE_PLAYER'}">削除すると新しい試合に参加できません。過去の成績は残ります。</p>
   <p>予定 <span th:text="${input.totalRounds}"></span> 回戦</p>
   <ol type="A"><li th:each="personName : ${names}" th:text="${personName}"></li></ol>

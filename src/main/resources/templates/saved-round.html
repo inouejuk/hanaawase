@@ -7,15 +7,19 @@
   <div class="round-title">
     <h1>回戦結果</h1>
     <p class="eyebrow" th:text="|試合番号 ${round.gameId}　第${round.roundNo}回戦／${totalRounds}|"></p>
+    <span th:text="${nextDealer == null ? '終了' : '進行中'}"></span>
     <strong class="validated" th:unless="${stopped or processing}">保存済み</strong>
   </div>
   <th:block th:replace="~{fragments/common :: resultStatus}"></th:block>
+  <th:block th:replace="~{fragments/common :: access}"></th:block>
   <p id="current-dealer" th:text="|今回の親　${'ABC'.substring(dealer.seatNo - 1, dealer.seatNo)}　${dealer.nameAtGame}|"></p>
   <div id="saved-round" th:fragment="scores(round)">
     <section class="result-seat" th:each="player : ${round.results}"
              th:with="seat=${'ABC'.substring(player.seatNo - 1, player.seatNo)}, score=${player.score}"
              th:attr="data-seat=${seat}">
-      <h2><span th:text="${seat}"></span>　<span class="player-name" th:text="${player.nameAtGame}"></span>
+      <h2><span th:text="${seat}"></span>　<a class="player-name"
+          th:href="@{/players/{id}/stats(id=${player.playerId},game=${round.gameId},round=${round.roundNo})}"
+          th:text="${player.nameAtGame}" th:attr="aria-label=|${player.nameAtGame}（登録番号 ${player.playerId}）の個人成績|"></a>
         <small th:text="|登録番号 ${player.playerId}|"></small>
       </h2>
       <dl>
@@ -46,7 +50,7 @@
   <p th:replace="~{fragments/common :: nextDealer}"></p>
   <nav class="navigation" aria-label="回戦結果からの移動">
     <a id="standings" class="primary" th:href="@{/games/{id}/summary(id=${round.gameId})}">累計得点を見る</a>
-    <a id="history-link" th:href="@{/games/{id}/history(id=${round.gameId})}">履歴を見る</a>
+    <a id="history-link" th:href="|/games/${round.gameId}/history?round=${round.roundNo}#round-${round.roundNo}|">履歴を見る</a>
     <a th:href="@{/}">プレイヤー一覧へ戻る</a>
   </nav>
 </main>

@@ -84,7 +84,10 @@ public final class GameService {
     }
 
     public record PlayerSummary(Player player, long count, long score, List<Long> games) {
-        public String average() {
+        public String average() { return formatAverage(count, score); }
+
+        /** S01 and S13 round only for display, directly from the integer total and count. */
+        public static String formatAverage(long count, long score) {
             return count == 0 ? "未算出" : java.math.BigDecimal.valueOf(score)
                     .divide(java.math.BigDecimal.valueOf(count), 1, java.math.RoundingMode.HALF_UP)
                     .toPlainString() + "点／回戦";
@@ -383,24 +386,27 @@ public final class GameService {
     }
 
     public PersonalStats personalStats(long playerId) throws SQLException, IOException {
-        return database.transaction(false, c -> {
-            Player player = player(c, playerId);
-            Aggregate aggregate = one(query(c, "SELECT COUNT(*),COALESCE(SUM(round_score),0),AVG(round_score) "
-                    + "FROM round_results WHERE player_id=?", r -> new Aggregate(r.getLong(1), r.getLong(2),
-                    r.getObject(3) == null ? null : r.getDouble(3)), playerId), "aggregate");
-            List<Long> participation = query(c, "SELECT game_id FROM game_players WHERE player_id=? ORDER BY game_id", r -> r.getLong(1), playerId);
-            List<RoleCount> counts = query(c, "SELECT yaku_code,COUNT(*),SUM(is_applied) FROM round_yaku_results "
-                    + "WHERE player_id=? GROUP BY yaku_code ORDER BY yaku_code", r -> new RoleCount(r.getString(1), r.getLong(2), r.getLong(3)), playerId);
-            List<RoleHistory> history = query(c, """
-                    SELECT y.game_id,y.round_no,gp.player_name_at_game,y.yaku_code,y.yaku_name,y.yaku_points,y.is_applied
-                    FROM round_yaku_results y JOIN round_results rr
-                      ON rr.game_id=y.game_id AND rr.round_no=y.round_no AND rr.player_id=y.player_id
-                    JOIN game_players gp ON gp.game_id=rr.game_id AND gp.player_id=rr.player_id AND gp.seat_no=rr.seat_no
-                    WHERE y.player_id=? ORDER BY y.game_id,y.round_no,y.yaku_code
-                    """, r -> new RoleHistory(r.getLong(1), r.getInt(2), r.getString(3),
-                    new RoleDetail(r.getString(4), r.getString(5), r.getInt(6), r.getInt(7) == 1)), playerId);
-            return new PersonalStats(player, aggregate.count(), aggregate.total(), aggregate.average(), participation, counts, history);
-        });
+        return database.transaction(false, c -> personalStats(c, playerId));
+    }
+
+    /** The caller can load verified appearances in the same read transaction. */
+    public static PersonalStats personalStats(Connection c, long playerId) throws SQLException {
+        Player player = player(c, playerId);
+        Aggregate aggregate = one(query(c, "SELECT COUNT(*),COALESCE(SUM(round_score),0),AVG(round_score) "
+                + "FROM round_results WHERE player_id=?", r -> new Aggregate(r.getLong(1), r.getLong(2),
+                r.getObject(3) == null ? null : r.getDouble(3)), playerId), "aggregate");
+        List<Long> participation = query(c, "SELECT game_id FROM game_players WHERE player_id=? ORDER BY game_id", r -> r.getLong(1), playerId);
+        List<RoleCount> counts = query(c, "SELECT yaku_code,COUNT(*),SUM(is_applied) FROM round_yaku_results "
+                + "WHERE player_id=? GROUP BY yaku_code ORDER BY yaku_code", r -> new RoleCount(r.getString(1), r.getLong(2), r.getLong(3)), playerId);
+        List<RoleHistory> history = query(c, """
+                SELECT y.game_id,y.round_no,gp.player_name_at_game,y.yaku_code,y.yaku_name,y.yaku_points,y.is_applied
+                FROM round_yaku_results y JOIN round_results rr
+                  ON rr.game_id=y.game_id AND rr.round_no=y.round_no AND rr.player_id=y.player_id
+                JOIN game_players gp ON gp.game_id=rr.game_id AND gp.player_id=rr.player_id AND gp.seat_no=rr.seat_no
+                WHERE y.player_id=? ORDER BY y.game_id,y.round_no,y.yaku_code
+                """, r -> new RoleHistory(r.getLong(1), r.getInt(2), r.getString(3),
+                new RoleDetail(r.getString(4), r.getString(5), r.getInt(6), r.getInt(7) == 1)), playerId);
+        return new PersonalStats(player, aggregate.count(), aggregate.total(), aggregate.average(), participation, counts, history);
     }
 
     private record Aggregate(long count, long total, Double average) { }

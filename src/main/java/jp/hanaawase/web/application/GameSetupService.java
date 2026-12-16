@@ -30,6 +30,11 @@ public class GameSetupService {
                 c -> GameService.playerSummaries(c, !includeInactive)));
     }
 
+    public PlayerHistory playerHistory(long playerId) throws Exception {
+        return guard.withDatabase(db -> new SqliteDatabase(db).transaction(false,
+                c -> PlayerHistory.read(c, playerId)));
+    }
+
     public static GameSetupInput selection(List<Long> ids, int rounds) {
         if (ids == null) ids = List.of();
         if (ids.stream().anyMatch(id -> id == null || id <= 0) || new HashSet<>(ids).size() != ids.size())

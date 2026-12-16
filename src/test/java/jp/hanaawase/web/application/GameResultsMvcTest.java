@@ -109,7 +109,8 @@ class GameResultsMvcTest {
         var bytes = database();
         String detail = mvc.perform(read(id, "rounds/1").session(session)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-        assertThat(detail).contains("href=\"" + path(id, "summary") + "\"");
+        assertThat(detail).contains("href=\"" + path(id, "summary") + "\"",
+                path(id, "history?round=1#round-1"), "/players/1/stats?game=" + id + "&amp;round=1");
         for (var reader : List.of(session, new MockHttpSession())) {
             var html = page(summary, "summary", reader);
             String dealer = reader == session ? "次回戦　第2回戦 · 親 B（乙）" : "次回戦　第2回戦 · 親 B（担当者未確認）";
@@ -118,7 +119,10 @@ class GameResultsMvcTest {
                     .doesNotContain(path(id, "final"))
                     .containsSubsequence("data-seat=\"A\"", "+140点", "data-seat=\"C\"", "-5点", "data-seat=\"B\"", "-135点");
             var history = page(summary, "history", reader);
-            assertThat(history).contains(dealer);
+            assertThat(history).contains(dealer, "/players/2/stats?game=" + id + "&amp;round=1");
+            mvc.perform(get("/players/2/stats").header("Host", HOST).session(reader)
+                            .param("game", Long.toString(id)).param("round", "1"))
+                    .andExpect(status().isOk()).andExpect(model().attribute("back", path(id, "history?round=1#round-1")));
             assertThat(row(history, "data-round=\"1\"")).contains(path(id, "rounds/1"))
                     .containsSubsequence("甲", "+140点", "乙", "-135点", "丙", "-5点");
             assertThat(row(history, "data-round=\"2\"")).contains("未登録").doesNotContain("0点", "欠番", "/rounds/");
@@ -126,6 +130,35 @@ class GameResultsMvcTest {
                     .andExpect(redirectedUrl(path(id, "summary")));
         }
         assertThat(drafts.view(owner)).isEqualTo(before);
+        assertThat(database()).isEqualTo(bytes);
+    }
+
+    @Test void twoDifferentPeopleShareTheSeatTotalButEachHasOneAppearance() throws Exception {
+        var summary = guard.withUpdateDatabase(db -> {
+            var games = new GameService(db);
+            long id = games.startGame(3, PLAYERS).gameId();
+            games.registerSubstitute(id, 2, games.registerPlayer("代打").playerId());
+            games.saveRound(q(id, 1, 2), false);
+            games.saveRound(q(id, 2, 4), false);
+            return games.summary(id, null);
+        });
+        var bytes = database();
+        long id = summary.game().gameId();
+        var scores = page(summary, "summary", null);
+        assertThat(row(scores, "data-seat=\"A\"")).contains("+280点");
+        assertThat(row(scores, "data-seat=\"B\"")).contains("-270点", "乙", "代打");
+        assertThat(row(scores, "data-seat=\"C\"")).contains("-10点");
+        for (int person : List.of(2, 4)) {
+            var html = mvc.perform(get("/players/" + person + "/stats").header("Host", HOST))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+            assertThat(html).contains("id=\"confirmed-count\">1回戦", "id=\"total-score\">-135点",
+                    "id=\"average\">-135.0点／回戦");
+        }
+        var detail = mvc.perform(read(id, "history").param("round", "2")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(detail).contains("/games?history=" + id + "&amp;round=2", "/players/4/stats?game=" + id + "&amp;round=2");
+        mvc.perform(get("/games").header("Host", HOST).param("history", Long.toString(id)).param("round", "2"))
+                .andExpect(status().isOk()).andExpect(model().attribute("back", path(id, "history?round=2#round-2")));
         assertThat(database()).isEqualTo(bytes);
     }
 

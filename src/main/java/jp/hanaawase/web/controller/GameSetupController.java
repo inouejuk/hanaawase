@@ -66,10 +66,15 @@ public class GameSetupController {
         page.addObject("op", view.operation());
         if (!listOnly) {
             var last = latest.status();
-            if (last != null && (last.action() == Action.SAVE_NEW || last.action() == Action.SAVE_EDIT))
-                page.addObject("roundInquiry", last.inquiryId());
-            if (last != null && last.action() == Action.SUBSTITUTE) page.addObject("substitutionInquiry", last.inquiryId());
-            if (last != null && last.action() == Action.DELETE_ROUND) page.addObject("deleteInquiry", last.inquiryId());
+            if (last != null) {
+                switch (last.action()) {
+                    case SAVE_NEW, SAVE_EDIT -> page.addObject("roundInquiry", last.inquiryId());
+                    case SUBSTITUTE -> page.addObject("substitutionInquiry", last.inquiryId());
+                    case DELETE_ROUND -> page.addObject("deleteInquiry", last.inquiryId());
+                    case REGISTER_PLAYER, RENAME_PLAYER, DEACTIVATE_PLAYER, START_GAME ->
+                            page.addObject("setupInquiry", last.inquiryId());
+                }
+            }
         }
         page.addObject("writable", writable(view));
         page.addObject("setup", view.inputs().setup());
@@ -219,13 +224,55 @@ public class GameSetupController {
     }
 
     @GetMapping("/players/{id}/stats")
-    public ModelAndView futureScreen(@PathVariable Long id) throws Exception {
-        var page = new ModelAndView("upcoming");
-        page.addObject("heading", "個人成績・履歴");
-        var person = games.players(true).stream().filter(row -> row.player().playerId() == id).findFirst()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        page.addObject("player", person.player());
-        return page;
+    public ModelAndView stats(HttpSession session, @PathVariable String id,
+            @RequestParam(defaultValue="false") boolean includeInactive,
+            @RequestParam(required=false) Long game, @RequestParam(required=false) Integer round,
+            @RequestParam(defaultValue="history") String page) throws Exception {
+        long playerId;
+        try { playerId = Long.parseLong(id); }
+        catch (NumberFormatException invalid) { return WebExceptionHandler.errorView(400); }
+        if (playerId < 1 || !Long.toString(playerId).equals(id)
+                || !List.of("summary", "final", "history").contains(page)
+                || game == null && (round != null || !page.equals("history"))
+                || game != null && game < 1
+                || round != null && (!page.equals("history") || round < 1 || round > 12))
+            return WebExceptionHandler.errorView(400);
+
+        String back = includeInactive ? "/?includeInactive=true" : "/";
+        String label = "プレイヤー一覧へ戻る";
+        String query = includeInactive ? "?includeInactive=true" : "";
+        if (game != null) {
+            back = "/games/" + game + "/" + page + (round == null ? "" : "?round=" + round + "#round-" + round);
+            label = switch (page) {
+                case "summary" -> "累計得点へ戻る";
+                case "final" -> "最終結果へ戻る";
+                default -> "試合履歴へ戻る";
+            };
+            query = "?game=" + game + "&page=" + page + (round == null ? "" : "&round=" + round);
+        }
+        PlayerHistory history;
+        try {
+            history = games.playerHistory(playerId);
+        } catch (IllegalArgumentException missing) {
+            return WebExceptionHandler.errorView(404);
+        } catch (java.sql.SQLException | java.io.IOException | IllegalStateException failed) {
+            return WebExceptionHandler.errorView(503)
+                    .addObject("errorMessage", "個人成績を確認できません。保存操作は繰り返さず、表示だけを再取得してください。")
+                    .addObject("statsRetry", "/players/" + playerId + "/stats" + query);
+        }
+        if (game != null && history.games().stream().noneMatch(entry -> entry.game().gameId() == game
+                && (round == null || round <= entry.game().totalRounds()))) return WebExceptionHandler.errorView(400);
+
+        var latest = drafts.latest(caller(session));
+        var view = latest.view();
+        var op = view.operation();
+        var result = new ModelAndView("player-stats", "record", history)
+                .addObject("back", back).addObject("backLabel", label)
+                .addObject("op", op).addObject("editing", view.inputs().edit() != null)
+                .addObject("processing", op.inProgress()).addObject("stopped", op.recoveryRequired());
+        if ((op.inProgress() || op.recoveryRequired()) && latest.status() != null)
+            result.addObject("inquiryId", latest.status().inquiryId());
+        return result;
     }
 
 }
