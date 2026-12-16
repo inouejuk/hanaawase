@@ -9,10 +9,8 @@ import java.util.Objects;
 import java.util.UUID;
 import jp.hanaawase.persistence.GameModels.Game;
 import jp.hanaawase.persistence.GameService;
-import jp.hanaawase.persistence.GameSnapshot;
 import jp.hanaawase.persistence.SqliteDatabase;
 import jp.hanaawase.persistence.ValidatedDatabase;
-import jp.hanaawase.scoring.CardMaster;
 import jp.hanaawase.web.application.UpdateCoordinator.Caller;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -31,7 +29,6 @@ public class EditCommitService {
     public record Review(OperationTokens.Issued token, Discard discard) { }
     public record Response(OperationStore.Status status, ReturnContext vanished) { }
     public record Discard(int previousRound, Integer nextRound, boolean unavailable, String approval) { }
-    private record Reflection(boolean discard, BaseSnapshot next, Input continued) { }
 
     private record Editing(DraftView edit, DraftView fresh) {
         Editing {
@@ -60,16 +57,7 @@ public class EditCommitService {
             var old = fresh.data();
             if (old.totalRounds() != game.totalRounds() || !old.baseSnapshot().equals(edit.data().baseSnapshot()))
                 throw new UpdateRejectedException(STALE);
-            var input = old.input();
-            var players = input.playersBySeat();
-            boolean unavailable = false;
-            for (int i = 0; i < 3; i++) {
-                int seat = i + 1;
-                long id = players.get(i);
-                if (!input.participantsConfirmed() && id == 0) continue;
-                if (game.participants().stream().noneMatch(p -> p.seatNo() == seat && p.playerId() == id))
-                    unavailable = true;
-            }
+            boolean unavailable = RoundChange.unavailable(game, old.input());
             if (!unavailable && Objects.equals(game.nextRoundNo(), old.roundNo())) return null;
             String binding = edit.id() + ":" + edit.revision() + ":" + edit.origin().draft().id() + ":"
                     + fresh.revision() + ":" + old.baseSnapshot().fingerprint() + ":" + old.roundNo()
@@ -116,9 +104,9 @@ public class EditCommitService {
         var admitted = new Editing[1];
         var rejection = new ResponseStatusException[1];
         var vanished = new ReturnContext[1];
-        var plan = new DatabaseUpdate<Reflection>(() -> {
+        var plan = new DatabaseUpdate<RoundChange>(() -> {
             // Refuse missing or stale consent before consuming the token or opening a writer.
-            checkApproval(rounds.checkInquiry(inquiry, token), approval);
+            RoundChange.checkApproval(rounds.checkInquiry(inquiry, token), approval);
             admitted[0] = confirmed(form, drafts.editView(), drafts.newView());
         }, () -> true, new JdbcUpdateTransaction(rounds.coordinator(), db), c -> {
             var editing = admitted[0];
@@ -160,7 +148,7 @@ public class EditCommitService {
         }
     }
 
-    private static Reflection save(Connection c, Editing editing, String approval) throws SQLException {
+    private static RoundChange save(Connection c, Editing editing, String approval) throws SQLException {
         var seed = editing.edit().data();
         var saved = GameService.saveEditedRound(c, seed.gameId(), seed.roundNo(), seed.totalRounds(),
                 seed.baseSnapshot().fingerprint(), (game, master) -> {
@@ -169,34 +157,12 @@ public class EditCommitService {
                         throw new UpdateRejectedException(PARTICIPANTS_REQUIRED);
                     return CardSelection.confirmedRound(master, editing.edit());
                 });
-        if (!editing.sameGame()) return new Reflection(false, null, null);
-        // The verified summary was read after replacement, before COMMIT.
         var actual = editing.impact(saved.game());
         checkApproval(actual, approval);
-        if (actual != null) return new Reflection(true, null, null);
-        var old = editing.fresh().data();
-        var next = new BaseSnapshot(GameSnapshot.fingerprint(c, old.gameId()));
-        GameService.requireNewRoundTarget(c, old.gameId(), old.roundNo(), old.totalRounds(), next.fingerprint());
-        return new Reflection(false, next, revalidate(SqliteDatabase.loadMaster(c), editing.fresh()));
+        return RoundChange.prepare(c, editing.fresh(), seed.gameId(), actual != null);
     }
 
     private static void checkApproval(Discard discard, String approval) {
-        checkApproval(discard == null ? null : discard.approval(), approval);
-    }
-
-    private static void checkApproval(String expected, String approval) {
-        if (!Objects.equals(expected, approval))
-            throw new UpdateRejectedException(expected != null && approval == null ? APPROVAL_REQUIRED : STALE);
-    }
-
-    private static Input revalidate(CardMaster master, DraftView fresh) {
-        var input = fresh.data().input();
-        if (input.stage() != Stage.B_VALID && input.stage() != Stage.C_CONFIRMED) return input;
-        CardSelection.complement(master, input);
-        if (input.stage() == Stage.C_CONFIRMED && input.pendingACardIds() == null
-                && input.pendingBCardIds() == null && !CardSelection.canOpen(input, "confirm", fresh.revision()))
-            return new Input(input.playersBySeat(), input.aCardIds(), input.bCardIds(), null,
-                    Stage.B_VALID, null, input.participantsConfirmed());
-        return input;
+        RoundChange.checkApproval(discard == null ? null : discard.approval(), approval);
     }
 }

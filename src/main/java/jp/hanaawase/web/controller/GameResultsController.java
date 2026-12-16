@@ -195,6 +195,16 @@ public class GameResultsController {
         var result = navigation(new ModelAndView("game-results", "summary", summary), view);
         if (page.equals("history")) {
             var last = latest.status();
+            if (last != null && last.action() == Action.DELETE_ROUND && last.state() == OperationStore.State.COMMITTED
+                    && !view.operation().inProgress() && !view.operation().recoveryRequired()
+                    && last.result().destination().gameId() == gameId && game.nextRoundNo() != null) {
+                int deleted = last.result().destination().roundNo();
+                if (summary.rounds().stream().noneMatch(r -> r.roundNo() == deleted)) {
+                    result.addObject("deletedRound", deleted);
+                    if (GameSetupController.writable(view) && view.inputs().fresh() == null)
+                        result.addObject("resumeForm", resume.forms(owner, view, List.of(game), true).get(gameId));
+                }
+            }
             Integer selected = round;
             if (selected == null && last != null && last.state() == OperationStore.State.COMMITTED
                     && (last.action() == Action.SAVE_NEW || last.action() == Action.SAVE_EDIT)

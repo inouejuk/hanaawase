@@ -26,7 +26,7 @@ class DistributionResourcesIT {
             "templates/fragments/common.html", "templates/fragments/card-review.html",
             "templates/operation-status.html", "templates/startup.html", "templates/participants.html", "templates/saved-round.html",
             "templates/game-results.html", "templates/game-list.html", "templates/substitute.html",
-            "templates/edit-rounds.html", "templates/edit-members.html",
+            "templates/edit-rounds.html", "templates/edit-members.html", "templates/delete-round.html",
             "templates/upcoming.html", "templates/setup.html", "templates/setup-confirm.html", "templates/first-round.html", "static/setup.js",
             "static/css/common.css", "static/card-input.js", "static/card-credits.html");
 

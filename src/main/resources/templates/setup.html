@@ -18,6 +18,9 @@
     <p th:if="${roundInquiry != null}">
       <a id="last-round-status" th:href="@{/operations/{id}/status(id=${roundInquiry})}">直近に受け付けた回戦の保存状況を確認</a>
     </p>
+    <p th:if="${deleteInquiry != null}">
+      <a id="last-delete-status" th:href="@{/operations/{id}/status(id=${deleteInquiry})}">直近の回戦削除の操作状況を確認</a>
+    </p>
     <p th:if="${substitutionInquiry != null}">
       <a id="last-substitution-status" th:href="@{/operations/{id}/status(id=${substitutionInquiry})}">直近の代打・復帰の操作状況を確認</a>
     </p>

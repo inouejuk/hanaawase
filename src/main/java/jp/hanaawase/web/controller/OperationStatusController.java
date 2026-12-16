@@ -80,6 +80,22 @@ public class OperationStatusController {
                     view.addObject("retryDraft", draft.id());
             }
         }
+        if (status.action() == Action.DELETE_ROUND) {
+            var target = status.target().id().split(":");
+            view.addObject("deleteGame", target[0]);
+            if (status.state() == OperationStore.State.COMMITTED) {
+                if (status.recoveryRequired()) {
+                    label = "削除成功・更新停止";
+                    guidance = "DBからの削除は成功しました。入力への反映を繰り返さず、履歴を確認して再起動してください。";
+                } else if (inquiry.view().operation().inProgress()) {
+                    label = "処理中";
+                    guidance = "削除処理が終了するまで再送せず、手動で状況を再確認してください。";
+                } else {
+                    label = "削除成功";
+                    guidance = "試合" + target[0] + "の第" + target[1] + "回戦を削除しました。履歴で現在の未登録回戦を確認してください。";
+                }
+            }
+        }
         if (status.action() == Action.SUBSTITUTE) {
             var state = inquiry.view();
             var fresh = state.inputs().fresh();

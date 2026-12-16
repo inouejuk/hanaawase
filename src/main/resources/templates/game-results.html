@@ -13,6 +13,8 @@
   <p class="card-note">このPCに保存した記録　開始日時 <time th:datetime="${game.startedAt}" th:text="${game.startedAt.replace('T', ' ').replace('Z', ' UTC')}"></time></p>
   <th:block th:replace="~{fragments/common :: resultStatus}"></th:block>
   <th:block th:replace="~{fragments/common :: access}"></th:block>
+  <p th:if="${deletedRound != null}" id="deleted-round" role="status" class="validated"
+     th:text="|第${deletedRound}回戦を削除しました。第${game.nextRoundNo}回戦が未登録です。|"></p>
 
   <p th:if="${finalPage}" id="winners" th:text="${(summary.winningSeats.size() > 1 ? '同着優勝：' : '優勝：') + winners}"></p>
   <p th:if="${summary.rounds.empty}">保存済み回戦がありません。最初の回戦が確定すると順位が決まります。</p>
@@ -48,7 +50,15 @@
     <th:block th:if="${!complete and page == 'summary'}">
       <th:block th:replace="~{fragments/common :: openGame(${game},${nextForm},false)}"></th:block>
     </th:block>
-    <a th:if="${historyPage and inputPath != null}" th:href="${inputPath}">入力へ戻る</a>
+    <a th:if="${historyPage and inputPath != null}" th:href="${inputPath}"
+       th:text="${fresh.data.gameId == game.gameId ? '入力へ戻る' : '試合' + fresh.data.gameId + 'の入力へ戻る'}"></a>
+    <a th:if="${deletedRound != null and inputPath != null and fresh.data.gameId != game.gameId}"
+       th:href="@{/games(history=${game.gameId})}">この試合を試合一覧から再開する</a>
+    <form th:if="${resumeForm != null}" th:with="entry=${resumeForm},g=${game}"
+          method="post" th:action="@{/games/{id}/resume(id=${game.gameId})}">
+      <th:block th:replace="~{fragments/common :: gameFields}"></th:block>
+      <button id="resume-round" class="primary" th:text="|第${game.nextRoundNo}回戦から再開する|"></button>
+    </form>
     <a th:if="${finalPage}" href="#rounds">回戦別の得点・担当者を確認</a>
   </nav>
 
@@ -89,7 +99,7 @@
   </table>
 
   <section th:if="${historyPage}">
-    <h2>回戦詳細と修正</h2>
+    <h2>回戦詳細・修正・削除</h2>
     <nav th:unless="${summary.rounds.empty}" class="navigation" aria-label="詳細を確認する回戦">
       <a th:each="item : ${summary.rounds}" th:id="|choose-round-${item.roundNo}|"
          th:href="|/games/${game.gameId}/history?round=${item.roundNo}#round-${item.roundNo}|"
@@ -97,6 +107,7 @@
     </nav>
     <p th:if="${selectedRound == null}">
       <button disabled>この回戦を修正</button>
+      <button disabled>この回戦を削除</button>
       <span th:text="${summary.rounds.empty ? '保存済み回戦がありません。' : '詳細を確認する回戦を選んでください。'}"></span>
     </p>
     <section th:if="${selectedRound != null}" th:id="|round-${selectedRound.roundNo}|" tabindex="-1">
@@ -104,6 +115,8 @@
       <p th:with="d=${selectedRound.dealer()}" th:text="|親　${'ABC'.substring(d.seatNo - 1, d.seatNo)}　${d.nameAtGame}|"></p>
       <a th:if="${writable}" id="edit-round" class="button"
          th:href="@{/games/{id}/rounds/{n}/edit(id=${game.gameId},n=${selectedRound.roundNo})}">この回戦を修正</a>
+      <a th:if="${writable}" id="delete-round" class="button"
+         th:href="@{/games/{id}/rounds/{n}/delete-confirmation(id=${game.gameId},n=${selectedRound.roundNo})}">この回戦を削除</a>
       <div th:replace="~{saved-round :: scores(${selectedRound})}"></div>
     </section>
     <h2>担当者の交代</h2>
@@ -115,7 +128,6 @@
     <nav class="navigation" aria-label="試合管理">
       <a th:href="@{/games(history=${game.gameId})}">別の試合</a>
       <button disabled>個人成績（準備中）</button>
-      <button disabled>回戦を削除（準備中）</button>
     </nav>
   </section>
   <nav class="navigation" aria-label="記録の参照を終える">

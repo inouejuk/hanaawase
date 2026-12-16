@@ -57,6 +57,9 @@ if ($Distribution) {
     if ($windows -and 'packagedRoundEditAndRestart' -notin $byName['DistributionBrowserIT'].testcase.name) {
         throw 'Missing packaged edit, return and restart check'
     }
+    if ($windows -and 'packagedRoundDeletionAndRefill' -notin $byName['DistributionBrowserIT'].testcase.name) {
+        throw 'Missing packaged deletion, gap refill and restart check'
+    }
     if (($byName['DistributionBrowserIT'] | ForEach-Object { [int]$_.tests } | Measure-Object -Sum).Sum -lt 1) {
         throw 'No Playwright tests executed'
     }
@@ -70,6 +73,10 @@ if ($Distribution) {
     }
     if ('nextSnapshotFailureRollsBackTheEditAndProtectsBothDrafts' -notin $byName['EditCommitServiceTest'].testcase.name) {
         throw 'Missing SAVE_EDIT transaction and origin rollback check'
+    }
+    if ('approvedDiscardIsBoundToTargetAndRequiresCommit' -notin $byName['RoundDeleteServiceTest'].testcase.name -or
+            'multipleGapsAndNoSavedRoundsKeepNumbersMembershipsAndTheOtherGame' -notin $byName['DeleteRoundPersistenceTest'].testcase.name) {
+        throw 'Missing DELETE_ROUND consent and gap checks'
     }
     if ('nextSnapshotFailureRollsBackMembershipAndRebindsOldConfirmation' -notin $byName['SubstitutionTest'].testcase.name) {
         throw 'Missing S12 rollback regression'

@@ -178,13 +178,16 @@ public final class RoundDraftService {
 
     OperationTokens.Issued issue(Caller caller, FormStore.Form form, Action action, String discardApproval) {
         Objects.requireNonNull(form);
-        return control.prepare(caller, context -> {
-            FormStore.Entry entry = forms.resolve(form.id());
-            if (entry.kind() != form.kind()) throw new UpdateRejectedException(STALE);
-            forms.checkAction(entry, action, form.target());
-            if (!context.version(entry.revision()).equals(form.version())) throw new UpdateRejectedException(STALE);
-            return tokens.issue(context, entry, action, discardApproval);
-        });
+        return control.prepare(caller, context -> issue(context, form, action, discardApproval));
+    }
+
+    OperationTokens.Issued issue(UpdateCoordinator.Preparation context, FormStore.Form form,
+            Action action, String discardApproval) {
+        FormStore.Entry entry = forms.resolve(form.id());
+        if (entry.kind() != form.kind()) throw new UpdateRejectedException(STALE);
+        forms.checkAction(entry, action, form.target());
+        if (!context.version(entry.revision()).equals(form.version())) throw new UpdateRejectedException(STALE);
+        return tokens.issue(context, entry, action, discardApproval);
     }
 
     /**

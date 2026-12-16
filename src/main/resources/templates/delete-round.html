@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/common :: head('回戦の削除確認')}"></head>
+<body>
+<header th:replace="~{fragments/common :: header}"></header>
+<main id="main" class="round game-results"
+      th:with="game=${review.game}, round=${review.round}, entry=${review.form}, discard=${review.discard}">
+  <p class="eyebrow" th:text="|試合番号 ${game.gameId}　開始日時 ${game.startedAt.replace('T', ' ').replace('Z', ' UTC')}|"></p>
+  <h1 th:text="|第${round.roundNo}回戦を削除しますか？|"></h1>
+  <p class="notice error">この回戦の取り札・得点・役を削除します。累計・順位・個人成績を再計算します。復元はできません。</p>
+  <p th:if="${game.nextRoundNo == null}">試合は進行中に戻ります。所属者の改名と無効化が再び制限されます。</p>
+  <p>他の回戦の番号と担当者は変わりません。次に入力するのは<strong th:text="|第${review.nextRound}回戦|"></strong>です。</p>
+  <p th:if="${review.continuing}">入力中の担当者と取り札はそのまま残ります。</p>
+  <p th:if="${discard != null}" th:text="|入力中の第${discard.previousRound}回戦を続けられなくなるため、次に入力の破棄を確認します。|"></p>
+  <p th:with="d=${round.dealer()}" th:text="|親　${'ABC'.substring(d.seatNo - 1, d.seatNo)}　${d.nameAtGame}|"></p>
+  <div th:replace="~{saved-round :: scores(${round})}"></div>
+  <form id="delete-round-form" method="post"
+        th:action="@{/games/{id}/rounds/{n}/delete(id=${game.gameId},n=${round.roundNo})}">
+    <input type="hidden" name="formId" th:value="${entry.id}">
+    <input type="hidden" name="bootId" th:value="${entry.version.bootId}">
+    <input type="hidden" name="generation" th:value="${entry.version.generation}">
+    <input type="hidden" name="revision" th:value="${entry.version.revision}">
+    <input type="hidden" name="operationToken" th:value="${review.token.value()}">
+    <input type="hidden" name="inquiryId" th:value="${review.token.inquiryId()}">
+    <div class="navigation">
+      <a id="cancel-delete" class="button"
+         th:href="|/games/${game.gameId}/history?round=${round.roundNo}#round-${round.roundNo}|">取り消して履歴へ戻る</a>
+      <button th:if="${discard == null}" id="confirm-delete" type="submit" name="confirmed" value="yes"
+              th:text="|第${round.roundNo}回戦を削除する|"></button>
+      <button th:if="${discard != null}" id="confirm-delete" type="button" command="show-modal"
+              commandfor="discard-round-input" th:text="|第${round.roundNo}回戦を削除する|"></button>
+    </div>
+    <dialog th:if="${discard != null}" id="discard-round-input" aria-labelledby="discard-title">
+      <h2 id="discard-title">未保存の入力を破棄しますか？</h2>
+      <p th:if="${discard.unavailable}">予定担当者を維持できないため、担当者の再確認が必要です。</p>
+      <p th:text="|第${discard.previousRound}回戦の入力を破棄し、削除後は第${review.nextRound}回戦を入力します。|"></p>
+      <p>削除に成功した場合だけ、未保存の入力を破棄します。</p>
+      <input type="hidden" name="confirmed" value="yes">
+      <div class="navigation">
+        <button id="cancel-discard" type="button" command="close" commandfor="discard-round-input" autofocus>取消</button>
+        <button id="confirm-discard" type="submit" name="discard" th:value="${discard.approval}"
+                th:text="|第${round.roundNo}回戦を削除し、入力を破棄する|"></button>
+      </div>
+    </dialog>
+  </form>
+  <p><a th:href="@{/operations/{id}/status(id=${review.token.inquiryId()})}">削除の操作状況を確認する</a></p>
+</main>
+<footer th:replace="~{fragments/common :: footer}"></footer>
+</body>
+</html>

@@ -69,6 +69,7 @@ public class GameSetupController {
             if (last != null && (last.action() == Action.SAVE_NEW || last.action() == Action.SAVE_EDIT))
                 page.addObject("roundInquiry", last.inquiryId());
             if (last != null && last.action() == Action.SUBSTITUTE) page.addObject("substitutionInquiry", last.inquiryId());
+            if (last != null && last.action() == Action.DELETE_ROUND) page.addObject("deleteInquiry", last.inquiryId());
         }
         page.addObject("writable", writable(view));
         page.addObject("setup", view.inputs().setup());

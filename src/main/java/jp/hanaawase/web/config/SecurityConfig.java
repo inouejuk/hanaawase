@@ -69,7 +69,7 @@ public class SecurityConfig {
                         || path.equals("/session/setup") || path.equals("/players") || path.equals("/games")
                         || path.matches("/operations/[0-9a-f-]{36}/cancel-unaccepted")
                         || path.matches("/games/[1-9][0-9]*/(resume|drafts)")
-                        || path.matches("/games/[1-9][0-9]*/rounds/([1-9]|1[0-2])/edit")
+                        || path.matches("/games/[1-9][0-9]*/rounds/([1-9]|1[0-2])/(edit|delete)")
                         || path.matches("/drafts/[0-9a-f-]{36}/(selection|confirm-c|participants|cancel-edit|commit|substitute)")
                         || path.matches("/players/[0-9]+/(rename|deactivate)"))) {
                     chain.doFilter(request, response);

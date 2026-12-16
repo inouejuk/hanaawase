@@ -43,7 +43,7 @@ class RoundDeleteServiceTest extends RoundSaveFixture {
         save(confirmed(ALL, List.of()));
         save(confirmed(List.of(), ALL));
         rounds = new RoundDraftService(Clock.systemUTC(), control -> new OperationStore(control) {
-            @Override void finish(AcceptedUpdate update, OperationTokens.Receipt receipt, State state, Result result) {
+            @Override void finish(UpdateCoordinator.AcceptedUpdate update, OperationTokens.Receipt receipt, State state, Result result) {
                 assertThat(database.hasOpenConnections()).isFalse();
                 if (receipt.token().action() == Action.DELETE_ROUND) {
                     assertThat(rounds.drafts().newView()).isEqualTo(origin);
