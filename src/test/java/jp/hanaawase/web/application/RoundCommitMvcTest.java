@@ -51,13 +51,14 @@ class RoundCommitMvcTest {
         final CountDownLatch recording = new CountDownLatch(1);
         final CountDownLatch resume = new CountDownLatch(1);
         boolean holdBeforeRecord;
+        Action heldAction = Action.SAVE_NEW;
         Runnable afterRecord = () -> {};
 
         @Bean @Primary RoundDraftService observedDrafts(Clock clock) {
             return new RoundDraftService(clock, control -> new OperationStore(control) {
                 @Override void finish(UpdateCoordinator.AcceptedUpdate update, OperationTokens.Receipt receipt,
                         State state, Result result) {
-                    if (holdBeforeRecord && receipt.token().action() == Action.SAVE_NEW) {
+                    if (holdBeforeRecord && receipt.token().action() == heldAction) {
                         recording.countDown();
                         try { assertThat(resume.await(30, TimeUnit.SECONDS)).isTrue(); }
                         catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }

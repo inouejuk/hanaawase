@@ -8,11 +8,14 @@ import java.util.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jp.hanaawase.lifecycle.*;
 import jp.hanaawase.persistence.*;
+import jp.hanaawase.web.application.UpdateCoordinator;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import static jp.hanaawase.web.lifecycle.DatabaseUsageRecord.*;
+import static jp.hanaawase.web.lifecycle.DatabaseVerifierTest.definition;
+import static jp.hanaawase.web.lifecycle.DatabaseVerifierTest.sql;
 import static org.assertj.core.api.Assertions.*;
 
 @EnabledOnOs(OS.WINDOWS)
@@ -151,12 +154,26 @@ class RecoveryCommandTest {
     @ParameterizedTest
     @ValueSource(strings = {"restored", "headers", "damaged", "version", "logical", "copymismatch", "report", "missing", "aliases"})
     void restoredRegistrationChecksOriginalEvidenceAndAllDatabaseContents(String condition) throws Exception {
+        checkRegistration(condition, null);
+    }
+
+    // P2-C46. The acquisition is valid. Only its disposable restore copy is changed.
+    @ParameterizedTest
+    @ValueSource(strings = {"v0", "v2", "unknown", "missingTable", "extraTable", "column", "pk", "fk",
+            "constraint", "missingCard", "duplicateCard", "points", "month", "image", "orphan",
+            "membership", "score", "role", "duplicateContent"})
+    void invalidVersionSchemaMasterOrHistoryCannotStartOrReplaceTheRecordedDatabase(String mutation) throws Exception {
+        checkRegistration("invalidCopy", mutation);
+    }
+
+    private void checkRegistration(String condition, String mutation) throws Exception {
         Path backup = root.resolve("backup.db");
         SqliteDatabase.initialize(backup, Path.of("."));
         var game = new GameService(backup);
         for (String person : List.of("A", "B", "C")) game.registerPlayer(person);
         game.startGame(3, List.of(1L, 2L, 3L));
-        game.saveJson(Path.of("examples/round-1.json"), false);
+        // No saved hand may refer to the missing master entry in this fixture.
+        if (!"missingCard".equals(mutation)) game.saveJson(Path.of("examples/round-1.json"), false);
         if (condition.equals("version") || condition.equals("logical")) {
             try (var connection = ExistingDatabaseConnections.open(backup, true); var sql = connection.createStatement()) {
                 sql.execute(condition.equals("version") ? "PRAGMA user_version=2"
@@ -165,6 +182,12 @@ class RecoveryCommandTest {
         }
         if (condition.equals("damaged")) Files.writeString(backup, "not a database");
         Path restored = Files.copy(backup, root.resolve("copy.db"));
+        if (mutation != null) {
+            invalidateCopy(restored, mutation);
+            assertThat(Files.mismatch(backup, restored)).isNotEqualTo(-1);
+            assertStartupRefused(restored, false);
+            assertStartupRefused(restored, true);
+        }
         if (condition.equals("copymismatch")) new GameService(restored).registerPlayer("unrelated");
         Path evidence = Files.createDirectory(root.resolve("evidence"));
         Files.writeString(target, "corrupt original");
@@ -200,6 +223,29 @@ class RecoveryCommandTest {
             var ready = Files.readAllBytes(registry);
             assertThat(RecoveryCommand.execute(home, command)).isEqualTo(result);
             assertThat(Files.readAllBytes(registry)).isEqualTo(ready);
+        } else if (mutation != null) {
+            var verified = new LinkedHashMap<Path, DatabaseVerifier.Cause>();
+            var hooks = new RecoveryCommand.Hooks() {
+                @Override public RecoveryFiles.Verification verification() {
+                    return (verifier, life, lock) -> {
+                        var result = verifier.verify(life, lock);
+                        verified.put(lock.database(), result.cause());
+                        return result;
+                    };
+                }
+            };
+            assertThatThrownBy(() -> RecoveryCommand.execute(home, command, hooks))
+                    .isInstanceOf(IOException.class).hasMessageStartingWith("DBの検証に失敗しました");
+            var expectedCause = switch (mutation) {
+                case "v0", "v2", "unknown" -> DatabaseVerifier.Cause.VERSION_MISMATCH;
+                case "missingCard", "duplicateContent", "points", "month", "image" -> DatabaseVerifier.Cause.MASTER_MISMATCH;
+                case "orphan", "membership" -> DatabaseVerifier.Cause.FOREIGN_KEY_VIOLATION;
+                case "score", "role" -> DatabaseVerifier.Cause.LOGICAL_INCONSISTENCY;
+                default -> DatabaseVerifier.Cause.SCHEMA_MISMATCH;
+            };
+            assertThat(verified).containsExactly(entry(backup, DatabaseVerifier.Cause.NONE), entry(restored, expectedCause));
+            assertThat(Files.readAllBytes(registry)).isEqualTo(before);
+            assertThat(Files.readAllBytes(evidence.resolve("database-state.json"))).isEqualTo(before);
         } else {
             assertThatThrownBy(() -> RecoveryCommand.execute(home, command)).isInstanceOf(IOException.class);
             assertThat(Files.readAllBytes(registry)).isEqualTo(before);
@@ -207,6 +253,55 @@ class RecoveryCommandTest {
         assertThat(Files.readAllBytes(target)).isEqualTo(original);
         assertThat(Files.readAllBytes(backup)).isEqualTo(saved);
         assertThat(Files.readAllBytes(restored)).isEqualTo(copy);
+    }
+
+    private void assertStartupRefused(Path file, boolean create) throws Exception {
+        byte[] initial = Files.readAllBytes(file);
+        var stamp = Files.getLastModifiedTime(file);
+        var separateHome = Files.createDirectory(root.resolve("start-" + create));
+        try (var life = new ApplicationLifecycle(separateHome, file.toString(), create, null)) {
+            life.prepareInternalUsage();
+            var guard = new ReadinessGuard(life, new UpdateCoordinator(java.time.Clock.systemUTC()));
+            var view = StartupView.of(life, guard);
+            assertThat(view.state()).isEqualTo("FAILED");
+            assertThat(view.ready()).isFalse();
+            assertThat(StartupView.of(life, guard)).isEqualTo(view);
+            assertThatThrownBy(() -> guard.withUpdateDatabase(db -> fail("unexpected admission")))
+                    .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        }
+        assertThat(Files.readAllBytes(file)).isEqualTo(initial);
+        assertThat(Files.getLastModifiedTime(file)).isEqualTo(stamp);
+        assertThat(separateHome.resolve(".hanaawase/config/database-state.json")).doesNotExist();
+        for (String suffix : List.of("-journal", "-wal", "-shm")) assertThat(Path.of(file + suffix)).doesNotExist();
+    }
+
+    private static void invalidateCopy(Path file, String mutation) throws Exception {
+        switch (mutation) {
+            case "v0" -> sql(file, "PRAGMA user_version=0");
+            case "v2" -> sql(file, "PRAGMA user_version=2");
+            case "unknown" -> sql(file, "PRAGMA user_version=99");
+            case "missingTable" -> sql(file, "DROP TABLE captured_cards");
+            case "extraTable" -> sql(file, "CREATE TABLE extra(value TEXT)");
+            case "column" -> sql(file, "ALTER TABLE players RENAME COLUMN created_at TO unexpected");
+            case "pk" -> definition(file, "players", ddl -> ddl.replace("player_id INTEGER PRIMARY KEY", "player_id INTEGER"));
+            case "fk" -> definition(file, "rounds", ddl -> ddl.replace(
+                    ",\n    FOREIGN KEY (game_id) REFERENCES games (game_id) ON UPDATE RESTRICT ON DELETE RESTRICT", ""));
+            case "constraint" -> definition(file, "players", ddl -> ddl.replace("is_active IN (0, 1)", "is_active IN (0, 1, 2)"));
+            case "missingCard" -> sql(file, "DELETE FROM cards WHERE card_id=48");
+            // The real PK forbids duplicate IDs. Rebuild only the malformed fixture with 48 rows and ID 3 twice.
+            case "duplicateCard" -> sql(file, "CREATE TABLE bad AS SELECT * FROM cards",
+                    "UPDATE bad SET card_id=3 WHERE card_id=4", "DROP TABLE cards", "ALTER TABLE bad RENAME TO cards");
+            case "duplicateContent" -> sql(file, "UPDATE cards SET name=(SELECT name FROM cards WHERE card_id=3),"
+                    + "image_path=(SELECT image_path FROM cards WHERE card_id=3) WHERE card_id=4");
+            case "points" -> sql(file, "PRAGMA ignore_check_constraints=ON", "UPDATE cards SET points=19 WHERE card_id=1");
+            case "month" -> sql(file, "UPDATE cards SET month=2 WHERE card_id=1");
+            case "image" -> sql(file, "UPDATE cards SET image_path='wrong.png' WHERE card_id=1");
+            case "orphan" -> sql(file, "INSERT INTO rounds VALUES(99,1)");
+            case "membership" -> sql(file, "UPDATE game_players SET seat_no=2 WHERE player_id=1");
+            case "score" -> sql(file, "UPDATE round_results SET round_score=round_score+1 WHERE seat_no=1");
+            case "role" -> sql(file, "UPDATE round_yaku_results SET yaku_name='wrong' WHERE yaku_code='AKATAN'");
+            default -> throw new IllegalArgumentException(mutation);
+        }
     }
 
     @ParameterizedTest @ValueSource(strings = {"before", "after", "close"})

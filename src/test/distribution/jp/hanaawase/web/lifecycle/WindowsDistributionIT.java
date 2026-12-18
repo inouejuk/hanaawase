@@ -13,6 +13,9 @@ import jp.hanaawase.lifecycle.LifecycleProcessLock;
 import jp.hanaawase.persistence.DatabaseVerifier;
 import jp.hanaawase.persistence.ExistingDatabaseConnections;
 import jp.hanaawase.persistence.GameService;
+import jp.hanaawase.io.RoundJsonReader;
+import jp.hanaawase.scoring.ScoreModels.PlayerCards;
+import jp.hanaawase.scoring.ScoreModels.RoundInput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -23,6 +26,91 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @EnabledOnOs(OS.WINDOWS)
 class WindowsDistributionIT {
+    @Test void previousSixRoundGameKeepsBackupHistoryScoresAndNextDealer() throws Exception {
+        var oldWork = work("old-six");
+        var newWork = work("update-six");
+        var home = home(oldWork, "home");
+        var db = database(home);
+        var old = stage(oldWork, Path.of(System.getProperty("hanaawase.previousJar")).toAbsolutePath());
+        try (var web = new PackagedApplication("old-six-first", oldWork, home, old, 0)) {
+            web.await("READY");
+        }
+        for (String name : List.of("A", "B", "C")) {
+            assertThat(cli("old-six-" + name, oldWork, home, old, db, "player-add", name).exit()).isZero();
+        }
+        assertThat(cli("old-six-game", oldWork, home, old, db, "game-start", "1", "2", "3", "6").exit()).isZero();
+        assertThat(cli("old-six-round", oldWork, home, old, db, "round-save",
+                ROOT.resolve("examples/round-1.json").toString()).exit()).isZero();
+        var previous = read(home);
+        var saved = Files.readAllBytes(db);
+        var timestamp = Files.getLastModifiedTime(db);
+        var backup = Files.copy(db, oldWork.resolve("old-six.db"));
+        var latest = stage(newWork, JAR);
+        try (var web = new PackagedApplication("new-six", newWork, home, latest, 0)) {
+            web.await("READY");
+            assertThat(web.get("/games").body()).contains("1／6回戦確定", "第2回戦", "親 B");
+            assertThat(web.get("/games/1/history").body()).contains("+140点", "-135点", "-5点");
+            assertThat(web.get("/players/1/stats").body()).contains("140.0点／回戦", "赤短", "藤島", "表菅原");
+        }
+        var resume = cli("new-six-resume", newWork, home, latest, db, "resume", "1");
+        assertThat(resume.exit()).isZero();
+        var game = new ObjectMapper().readTree(resume.output()).path("game");
+        assertThat(game.path("totalRounds").asInt()).isEqualTo(6);
+        assertThat(game.path("nextRoundNo").asInt()).isEqualTo(2);
+        assertThat(game.path("nextDealer").path("seatNo").asInt()).isEqualTo(2);
+        assertThat(read(home).history()).startsWith(previous.history().toArray(Event[]::new));
+        assertThat(read(home).currentDatabase()).isEqualTo(previous.currentDatabase());
+        assertThat(Files.getLastModifiedTime(db)).isEqualTo(timestamp);
+        assertThat(Files.readAllBytes(db)).isEqualTo(saved);
+        assertThat(Files.readAllBytes(backup)).isEqualTo(saved);
+    }
+
+    @Test void identicalNamesAndIdsStayIndependentAcrossTwoHomes() throws Exception {
+        var work = work("independent");
+        var jar = stage(work, JAR);
+        var first = home(work, "one");
+        var second = home(work, "two");
+        for (var home : List.of(first, second)) {
+            try (var web = new PackagedApplication("independent-" + home.getFileName(), work, home, jar, 0)) {
+                web.await("READY");
+            }
+            assertThat(read(home).currentDatabase()).isEqualTo(database(home).toString());
+            var service = new GameService(database(home));
+            for (String name : List.of("A", "B", "C")) service.registerPlayer(name);
+            service.startGame(3, List.of(1L, 2L, 3L));
+        }
+        var a = new GameService(database(first));
+        var b = new GameService(database(second));
+        var q = RoundJsonReader.read(ROOT.resolve("examples/round-1.json"));
+        for (int n = 1; n <= 3; n++) a.saveRound(new RoundInput(1, n, q.capturedCards()), false);
+        var all = List.of(new PlayerCards(1, java.util.stream.IntStream.rangeClosed(1, 48).boxed().toList()),
+                new PlayerCards(2, List.of()), new PlayerCards(3, List.of()));
+        var independent = b.saveRound(new RoundInput(1, 1, all), false);
+        var people = b.players(false);
+        var stats = b.personalStats(1);
+        assertThat(stats.averageScore()).isEqualTo(1116.0);
+        var bytes = Files.readAllBytes(database(second));
+        var state = Files.readAllBytes(registry(second));
+        for (int phase = 0; phase < 4; phase++) {
+            if (phase == 1) {
+                assertThat(a.inProgressGameIds(1)).isEmpty();
+                a.renamePlayer(1, "改名後");
+            }
+            if (phase == 2) a.saveRound(new RoundInput(1, 2, all), true);
+            if (phase == 3) a.deleteRound(1, 2, true);
+            assertThat(a.personalStats(1).totalScore()).isEqualTo(List.of(420L, 420L, 1396L, 280L).get(phase));
+            assertThat(a.personalStats(1).player().name()).isEqualTo(phase == 0 ? "A" : "改名後");
+            assertThat(a.round(1, 1).dealer().nameAtGame()).isEqualTo("A");
+            assertThat(b.summary(1, null)).isEqualTo(independent);
+            assertThat(b.players(false)).isEqualTo(people);
+            assertThat(b.personalStats(1)).isEqualTo(stats);
+            assertThat(Files.readAllBytes(database(second))).isEqualTo(bytes);
+            assertThat(Files.readAllBytes(registry(second))).isEqualTo(state);
+        }
+        assertThat(a.inProgressGameIds(1)).containsExactly(1L);
+        assertThat(a.game(1).nextRoundNo()).isEqualTo(2);
+    }
+
     @Test void previousJarDataSurvivesUpdateAndBothOsLocksAreReleased() throws Exception {
         String previousJar = System.getProperty("hanaawase.previousJar");
         assertThat(previousJar).as("absolute path of the separately built STEP05-5 JAR").isNotBlank();

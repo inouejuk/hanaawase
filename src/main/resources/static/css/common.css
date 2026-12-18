@@ -201,4 +201,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 #participation th:first-child { width: 21%; }
 #participation th:nth-child(2) { width: 28%; }
 #role-history th:nth-child(2) { width: 30%; }
+#role-history th[scope="rowgroup"] { vertical-align: top; font-weight: normal; }
+#role-history th[scope="rowgroup"] span { display: block; position: sticky; top: .5rem; }
 #role-history .status { padding: .1rem .25rem; }

@@ -325,10 +325,9 @@ VACUUM INTOは元と同じ論理内容を持つ新しいDBを作り、中断時�
 
 ### 5. バックアップの検証と記録
 
-作成したバックアップを読取り専用で検証する。`-readonly`を使い、指定間違いで空DBを作成しない。SQLiteの終了コード0だけでは検証合格ではなく、各結果を確認する。次のSQLは現行の`user_version=1`・8テーブル用。
+作成したバックアップを読取り専用で検証する。`-readonly`を使い、指定間違いで空DBを作成しない。SQLiteの終了コード0だけでは検証合格ではなく、各結果を確認する。次のSQLは現行の`user_version=1`・8テーブル用。新規取得時も第6節での再検査時も、まず次の定義を実行する。このブロックだけではファイルを書き込まない。
 
 ```powershell
-if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) { throw '検証対象がありません。' }
 $checkSql = @'
 PRAGMA quick_check;
 PRAGMA integrity_check;
@@ -352,10 +351,21 @@ SELECT r.game_id, r.round_no,
  (SELECT SUM(round_score) FROM round_results x WHERE x.game_id=r.game_id AND x.round_no=r.round_no) AS score_total
 FROM rounds r ORDER BY r.game_id, r.round_no;
 '@
-$checkOutput = & $sqlite -readonly -bail -header -column $backupPath $checkSql
-if ($LASTEXITCODE -ne 0) { throw 'DB検証の実行に失敗しました。バックアップ合格ではありません。' }
-$checkOutput
-$checkOutput | Out-File -LiteralPath ($backupPath + '.checks.txt') -Encoding utf8 -NoClobber
+function Write-HanaawaseCheckReport {
+    param([string]$Database, [string]$ReportPath)
+    if (-not (Test-Path -LiteralPath $Database -PathType Leaf)) { throw '検証対象がありません。' }
+    if (Test-Path -LiteralPath $ReportPath) { throw '検査ログが存在します。未使用の保存先を指定してください。' }
+    $checkOutput = & $sqlite -readonly -bail -header -column $Database $checkSql
+    if ($LASTEXITCODE -ne 0) { throw 'DB検証の実行に失敗しました。バックアップ合格ではありません。' }
+    $checkOutput | Out-File -LiteralPath $ReportPath -Encoding utf8 -NoClobber -ErrorAction Stop
+    $checkOutput
+}
+```
+
+**新規取得時だけ**、バックアップと対になる取得時ログを次のように保存する。第6節ではこの行を実行せず、同節の別の保存先を使う。
+
+```powershell
+Write-HanaawaseCheckReport -Database $backupPath -ReportPath ($backupPath + '.checks.txt')
 ```
 
 | 確認対象 | 合格条件・確認方法 |
@@ -369,7 +379,7 @@ $checkOutput | Out-File -LiteralPath ($backupPath + '.checks.txt') -Encoding utf
 
 異常が一つでもあれば未検証／不合格とし、通常利用の復元元に選ばない。物理検査と件数だけで業務上の完全性を保証せず、次節のCLI読取り確認も行う。[SQLite公式PRAGMA](https://www.sqlite.org/pragma.html)を参照。
 
-確認後、日時・対象DB・取得方法・保存先・版・確認結果をDBと対応する別ファイルへ記録する。次の`userVersion`は表示結果を確認してから記入する。SQLのログにはプレイヤー等の情報が含まれる場合があるのでDBと同様に保管する。
+**新規取得時だけ**、SQLと第6節の読取り操作（対象は取得した `$backupPath`）の確認後に、日時・対象DB・取得方法・保存先・版・確認結果をDBと対応する別ファイルへ記録する。次の`userVersion`は表示結果を確認してから記入する。再検査で取得時の `.info.json` を作り直さない。SQLのログにはプレイヤー等の情報が含まれる場合があるのでDBと同様に保管する。
 
 ```powershell
 [pscustomobject]@{
@@ -404,6 +414,14 @@ $backupPath = 'C:\Users\利用者名\HanaawaseBackups\hanaawase_20261203_120000.
 if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) { throw '復元元がありません。' }
 $backupSidecars = @('-wal','-shm','-journal') | ForEach-Object { $backupPath + $_ } | Where-Object { Test-Path -LiteralPath $_ }
 if (@($backupSidecars).Count -ne 0) { throw '復元元に関連ファイルがあります。一式を保全し、第4節Bから新しいバックアップを作成・検証してください。' }
+$recheckDir = Join-Path $env:USERPROFILE ('HanaawasePreserved\checks_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
+New-Item -ItemType Directory -Path $recheckDir -ErrorAction Stop | Out-Null
+Write-HanaawaseCheckReport -Database $backupPath -ReportPath (Join-Path $recheckDir 'backup-recheck.txt')
+```
+
+ここで第5節の判定表と取得時の記録を照合し、合格を確認してからコピーする。再検査のたびに新しいログの保存先を選ぶ。
+
+```powershell
 $restoreDir = Join-Path $env:USERPROFILE ('HanaawaseRestored\' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 if (Test-Path -LiteralPath $restoreDir) { throw '復元先は未使用のディレクトリにしてください。' }
 [System.IO.Directory]::CreateDirectory($restoreDir) | Out-Null
@@ -412,6 +430,7 @@ $restoredDb = Join-Path $restoreDir 'hanaawase.db'
 $copyTime = (Get-Date).ToString('o')
 if ((Get-FileHash -LiteralPath $backupPath).Hash -ne (Get-FileHash -LiteralPath $restoredDb).Hash) { throw '復元コピーのハッシュが一致しません。' }
 Get-Item -LiteralPath $restoredDb | Select-Object FullName, Length, LastWriteTime
+Write-HanaawaseCheckReport -Database $restoredDb -ReportPath (Join-Path $recheckDir 'restore-checks.txt')
 ```
 
 元バックアップの隣にWAL・journalが残る場合は、検証済みの単独バックアップとはみなさない。全接続を停止して一式を保全し、第4節Bから新しい出力を作成・検証する。復元先に元DBの古いWAL・journalを持ち込まない。利用管理記録の原本・保全物・過去のバックアップも保持する。

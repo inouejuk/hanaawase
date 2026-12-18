@@ -20,7 +20,9 @@ class NewRoundRollbackTest extends RoundSaveFixture {
     @ParameterizedTest
     @ValueSource(strings = {
             "INSERT ON rounds",
+            "INSERT ON round_results WHEN NEW.seat_no=1",
             "INSERT ON round_results WHEN NEW.seat_no=2",
+            "INSERT ON round_results WHEN NEW.seat_no=3",
             "INSERT ON captured_cards WHEN NEW.card_id=27",
             "INSERT ON round_yaku_results WHEN NEW.yaku_code='OMOTE_SUGAWARA'",
             "UPDATE ON games WHEN NEW.status='COMPLETED'"

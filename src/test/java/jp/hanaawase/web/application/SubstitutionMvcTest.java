@@ -143,6 +143,15 @@ class SubstitutionMvcTest {
         mvc.perform(change(next, 2, false).with(csrf())).andExpect(status().isSeeOther());
         assertThat(fresh().data().input().playersBySeat()).containsExactly(1L, 2L, 3L);
         assertThat(fresh().data().baseSnapshot()).isEqualTo(after.data().baseSnapshot());
+        var returned = rounds.view(owner);
+        var inquiry = "/operations/" + next.token().inquiryId();
+        for (String suffix : List.of("/status", "/recovery")) {
+            assertThat(read(inquiry + suffix)).contains("保存成功", "/games/1/history", a)
+                    .doesNotContain(next.token().value());
+        }
+        mvc.perform(change(next, 2, false).with(csrf())).andExpect(status().isSeeOther()).andExpect(redirectedUrl(a));
+        assertThat(rounds.view(owner)).isEqualTo(returned);
+        assertThat(read(url)).contains("操作記録を確認できない", "includeInactive=true", "/games");
         assertThat(database()).isEqualTo(bytes);
     }
 

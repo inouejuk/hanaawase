@@ -160,6 +160,14 @@ class DistributionBrowserIT {
         page.locator("input[name=name]").fill("   ");
         page.getByText("改名する").click();
         assertThat(page.locator("[role=alert]")).containsText("255");
+        page.getByText("取り消して戻る").click();
+        assertThat(page.locator("[name=totalRounds]")).hasValue("9");
+        assertThat(page.locator("#seats p").nth(1)).containsText("一郎");
+        page.locator("[data-id='1'] button[value^=deactivate]").click();
+        page.getByText("取り消して戻る").click();
+        assertThat(page.locator("[name=totalRounds]")).hasValue("9");
+        assertThat(page.locator("#seats p").nth(1)).containsText("一郎");
+        page.locator("[data-id='1'] button[value^=rename]").click();
         page.locator("input[name=name]").fill("一花");
         page.getByText("改名する").click();
         assertThat(page.locator("#seats p").nth(1)).containsText("一花");
@@ -252,6 +260,7 @@ class DistributionBrowserIT {
         assertThat(first).isChecked();
         first.press("Space");
         assertThat(first).not().isChecked();
+        verifyMonthlyToggle(page);
         first.press("Space");
         assertThat(first).isChecked();
         for (int i = 1; i <= 3; i++) {
@@ -281,6 +290,7 @@ class DistributionBrowserIT {
         page.mouse().click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
         assertThat(first).not().isChecked();
         assertThat(page.locator("#selected-total")).hasText("0");
+        verifyMonthlyToggle(page);
         checkPost(page, root, formData(page) + "&cardIds=1&cardIds=3", "c", 400);
         page.reload();
         page.locator(".card").nth(4).click();
@@ -403,9 +413,29 @@ class DistributionBrowserIT {
         verifyHands(page, List.of(1, 2, 5, 7), List.of());
     }
 
+    private static void verifyMonthlyToggle(Page page) {
+        var cards = page.locator("#month-2 .card");
+        for (int count : List.of(1,2,3,4,3,2,1,0)) {
+            int selected = page.locator("#month-2 input:checked").count();
+            cards.nth(Math.min(count, selected)).click();
+            assertThat(page.locator("#month-2 input:checked")).hasCount(count);
+            assertThat(page.locator("#selected-total")).hasText(Integer.toString(count));
+            assertThat(page.locator("#month-2.odd")).hasCount(count % 2);
+        }
+    }
+
     private static void verifyImageRetry(Page page, String button) {
         String path = "**/img/cards/48.png";
         page.route(path, Route::abort);
+        page.reload();
+        assertThat(page.locator("#image-status")).containsText("札ID 48");
+        assertThat(page.locator(button)).isDisabled();
+        page.unroute(path);
+        page.locator("#retry-images").click();
+        assertThat(page.locator("#retry-images")).isHidden();
+        assertThat(page.locator("#image-status")).isEmpty();
+        page.route(path, r -> r.fulfill(new Route.FulfillOptions().setStatus(200)
+                .setContentType("image/png").setBody("invalid png")));
         page.reload();
         assertThat(page.locator("#image-status")).containsText("札ID 48");
         assertThat(page.locator(button)).isDisabled();
@@ -770,6 +800,13 @@ class DistributionBrowserIT {
         assertThat(page).hasURL(root + "a");
         org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "participants", unchanged)).isEqualTo(409);
         for (int width : List.of(768, 1024, 1280)) {
+            if (width == 1024) {
+                page.setViewportSize(1024, 768);
+                assertThat(page.locator("h1")).hasText("第2回戦");
+                assertThat(page.locator("main")).containsText("親 B");
+                verifyRoundActions(page, true);
+                page.screenshot(new Page.ScreenshotOptions().setPath(report("s02-round2-1024x768.png")));
+            }
             page.setViewportSize(width, 800);
             assertThat(page.locator("h1")).hasText("第2回戦");
             assertThat(page.locator("main")).containsText("試合番号 2");
@@ -814,6 +851,23 @@ class DistributionBrowserIT {
         page.locator("#advance").click();
         verifyHands(page, List.of(1, 2), List.of(5, 6, 7, 8));
         var confirmed = service.view(owner).inputs().fresh();
+        var atReview = service.view(owner);
+        try (var setup = page.context().newPage()) {
+            setup.navigate(base + "/");
+            for (int player : List.of(3,1,2)) setup.locator("[data-id='" + player + "'] .select-player").click();
+            setup.locator("[name=totalRounds]").selectOption("9");
+            setup.locator("#includeInactive").check();
+            assertThat(setup.locator("#includeInactive")).isEnabled();
+            setup.locator("[data-id='1'] .stats-link").press("Enter");
+            setup.locator("#stats-back").press("Enter");
+            assertThat(setup.locator("#includeInactive")).isChecked();
+            setup.locator("#includeInactive").uncheck();
+            assertThat(setup.locator("#includeInactive")).isEnabled();
+            assertThat(setup.locator("[name=totalRounds]")).hasValue("9");
+            for (int i = 0; i < 3; i++)
+                assertThat(setup.locator("#seats p").nth(i)).containsText(List.of("丙", "甲", "乙").get(i));
+        }
+        org.assertj.core.api.Assertions.assertThat(service.view(owner)).isEqualTo(atReview);
         page.getByText("Aを編集").click();
         page.locator(".card").nth(2).click();
         page.locator("button[value=setup]").click();

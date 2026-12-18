@@ -88,6 +88,30 @@ class PersonalStatsMvcTest {
         assertThat(read("/", session)).contains("未算出").doesNotContain("1116.0点／回戦", "-558.0点／回戦");
     }
 
+    @Test void roleHistorySharesOnlyTheFixedNameWithinEachGame() throws Exception {
+        var longName = "甲".repeat(255);
+        guard.withUpdateDatabase(db -> {
+            var games = new GameService(db);
+            games.renamePlayer(1, longName);
+            games.startGame(3, PLAYERS);
+            for (int n = 1; n <= 3; n++) games.saveRound(all(n, 1), false);
+            games.renamePlayer(1, "別<名>");
+            games.startGame(3, PLAYERS);
+            return games.saveRound(new RoundInput(2, 1, all(1, 1).capturedCards()), false);
+        });
+        var before = bytes();
+        var html = read(FIRST, session);
+        int start = html.indexOf("id=\"role-history\"");
+        var history = html.substring(start, html.indexOf("</table>", start));
+        assertThat(history).containsOnlyOnce(longName).containsOnlyOnce("別&lt;名&gt;").doesNotContain("別<名>")
+                .containsSubsequence("試合2　第1回戦", "rowspan=\"16\"", "別&lt;名&gt;",
+                        "試合1　第1回戦", "rowspan=\"48\"", longName, "試合1　第2回戦", "試合1　第3回戦");
+        assertThat(history.split("scope=\"rowgroup\"", -1).length - 1).isEqualTo(2);
+        assertThat(history.split("data-role=", -1).length - 1).isEqualTo(64);
+        assertThat(history.split("加算対象外", -1).length - 1).isEqualTo(20);
+        assertThat(bytes()).isEqualTo(before);
+    }
+
     @Test void savedZeroIsDistinctFromNoAppearancesAndNoParticipation() throws Exception {
         guard.withUpdateDatabase(db -> {
             var games = new GameService(db);

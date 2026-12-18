@@ -293,6 +293,17 @@ class DatabaseUpdateTest {
         var frozen = service.view(owner);
         var db = logical();
         clock.now = ZERO.plusSeconds(7200);
+        // C48-03. A new operation must be rejected before looking up its form or
+        // invoking work, even for an action different from the one that stopped us.
+        for (Action action : Action.values()) {
+            if (action.tokenRequired()) {
+                rejects(RECOVERY_REQUIRED, () -> service.updateDatabase(owner, token.form(), action,
+                        UUID.randomUUID().toString(), BODY, plan()));
+            } else {
+                rejects(RECOVERY_REQUIRED, () -> service.submit(owner, token.form(), action, null, BODY,
+                        command -> { throw new AssertionError(action); }));
+            }
+        }
         for (Runnable mutation : List.<Runnable>of(
                 () -> control.start(other), () -> control.start(owner),
                 () -> control.end(owner, new SessionVersion(token.form().version().bootId(), control.view(owner).generation())),
@@ -328,6 +339,8 @@ class DatabaseUpdateTest {
         var old = token(); var before = logical(); run(old, plan());
         assertThat(logical()).isEqualTo(before);
         rejects(INVALID_TOKEN, () -> run(old, plan()));
+        rejects(INVALID_TOKEN, () -> service.updateDatabase(owner, old.form(), old.action(),
+                old.value(), new byte[0], plan()));
         var latest = token();
         assertThat(latest.form().version().revision()).isEqualTo(old.form().version().revision() + 1);
         assertThat(latest.form().version().generation()).isEqualTo(old.form().version().generation() + 1);
@@ -361,6 +374,8 @@ class DatabaseUpdateTest {
                 assertThat(logical().equals(dbBefore)).isEqualTo(!phase.equals("reflect"));
                 long start = System.nanoTime();
                 rejects(BUSY, () -> run(token, plan()));
+                rejects(BUSY, () -> service.updateDatabase(owner, token.form(), token.action(),
+                        token.value(), new byte[0], plan()));
                 rejects(BUSY, () -> control.start(other));
                 rejects(BUSY, () -> service.prepareForm(owner, draft));
                 rejects(BUSY, () -> service.cancelUnaccepted(owner, token));
@@ -545,13 +560,36 @@ class DatabaseUpdateTest {
 
     @ParameterizedTest @EnumSource(value = Action.class, names = {"REGISTER_PLAYER", "RENAME_PLAYER", "DEACTIVATE_PLAYER", "START_GAME",
             "SAVE_NEW", "SAVE_EDIT", "DELETE_ROUND", "SUBSTITUTE"})
-    void everyDbActionUsesTheSameReceiptAndReplayContractWithSyntheticSql(Action action) {
+    void everyDbActionUsesTheSameReceiptAndReplayContractWithSyntheticSql(Action action) throws Exception {
         var form = service.prepareAction(owner, action, action == Action.SAVE_NEW || action == Action.SAVE_EDIT
                 || action == Action.DELETE_ROUND ? Target.round(1, 1) : Target.player(1));
         var token = service.issue(owner, form, action); var normal = plan();
+        var atReflection = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
         var noDraft = new DatabaseUpdate<>(normal.admission(), normal.validInput(), normal.transaction(), normal.work(), normal.result(),
-                (AcceptedUpdate update, BaseSnapshot value) -> reflected.incrementAndGet());
-        assertThat(run(token, noDraft).state()).isEqualTo(COMMITTED);
+                (AcceptedUpdate update, BaseSnapshot value) -> {
+                    events.add("reflect");
+                    atReflection.countDown();
+                    await(resume);
+                    reflected.incrementAndGet();
+                });
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(() -> run(token, noDraft));
+            try {
+                assertThat(atReflection.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(service.status(owner, token.inquiryId()).state()).isEqualTo(COMMITTED);
+                assertThat(closed).hasValue(1);
+                rejects(BUSY, () -> run(token, noDraft));
+                rejects(BUSY, () -> control.start(other));
+                rejects(BUSY, () -> service.prepareForm(owner, draft));
+                assertThat(reflected).hasValue(0);
+            } finally { resume.countDown(); }
+            assertThat(first.get(5, TimeUnit.SECONDS).state()).isEqualTo(COMMITTED);
+        }
+        events.add("response");
+        assertThat(events).containsSubsequence("accepted", "BEGIN IMMEDIATE", "work", "nextBaseSnapshot",
+                "COMMIT", "closed", "record:COMMITTED", "reflect", "response");
+        assertThat(control.view(owner).inProgress()).isFalse();
         assertThat(run(token, noDraft).state()).isEqualTo(COMMITTED);
         assertThat(calls).hasValue(1); assertThat(reflected).hasValue(1);
     }

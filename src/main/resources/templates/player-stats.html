@@ -70,21 +70,23 @@
     <thead>
       <tr><th scope="col">試合・回戦</th><th scope="col">当時の固定名</th><th scope="col">役名</th><th scope="col">所定役点</th><th scope="col">加算区分</th></tr>
     </thead>
-    <tbody>
-      <tr th:if="${stats.history.empty}"><td colspan="5">役の記録はありません。</td></tr>
-      <th:block th:each="entry : ${record.games}">
-        <tr th:each="item : ${entry.roles}" th:with="role=${item.role}"
-            th:attr="data-game=${item.gameId},data-round=${item.roundNo},data-role=${role.code}">
-          <th scope="row">
-            <a th:href="|/games/${item.gameId}/history?round=${item.roundNo}#round-${item.roundNo}|"
-               th:text="|試合${item.gameId}　第${item.roundNo}回戦|"></a>
-          </th>
-          <td th:text="${item.nameAtGame}"></td>
-          <td th:text="${role.name}"></td>
-          <td th:text="|${role.points}点|"></td>
-          <td><span th:classappend="${!role.applied} ? 'status'" th:text="${role.applied ? '加算' : '加算対象外'}"></span></td>
-        </tr>
-      </th:block>
+    <tbody th:if="${stats.history.empty}">
+      <tr><td colspan="5">役の記録はありません。</td></tr>
+    </tbody>
+    <tbody th:each="entry : ${record.games}" th:unless="${entry.roles.empty}">
+      <tr th:each="item, row : ${entry.roles}" th:with="role=${item.role}"
+          th:attr="data-game=${item.gameId},data-round=${item.roundNo},data-role=${role.code}">
+        <th scope="row">
+          <a th:href="|/games/${item.gameId}/history?round=${item.roundNo}#round-${item.roundNo}|"
+             th:text="|試合${item.gameId}　第${item.roundNo}回戦|"></a>
+        </th>
+        <th th:if="${row.first}" scope="rowgroup" th:rowspan="${row.size}">
+          <span th:text="${item.nameAtGame}"></span>
+        </th>
+        <td th:text="${role.name}"></td>
+        <td th:text="|${role.points}点|"></td>
+        <td><span th:classappend="${!role.applied} ? 'status'" th:text="${role.applied ? '加算' : '加算対象外'}"></span></td>
+      </tr>
     </tbody>
   </table>
   <nav class="navigation" aria-label="参照を終える">

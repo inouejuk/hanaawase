@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
+import jp.hanaawase.persistence.DatabaseVerifier;
 import jp.hanaawase.persistence.GameService;
 import jp.hanaawase.persistence.GameSnapshot;
 import jp.hanaawase.persistence.SqliteDatabase;
@@ -138,7 +139,43 @@ class GameSetupServiceTest {
         assertThat(record.recoveryRequired()).isTrue();
         assertThat(service.view(owner).inputs().fresh()).isEqualTo(original);
         assertThatThrownBy(() -> setup.execute(owner, request)).isInstanceOf(UpdateRejectedException.class);
+        assertThatThrownBy(() -> service.prepareSetup(owner)).isInstanceOf(UpdateRejectedException.class);
         assertThat(new GameService(path).games()).hasSize(unknown ? 1 : 2);
+        life.close();
+        if (unknown) {
+            // The injection itself is an extra schema object. Prove that startup rejects
+            // it without modifying the file, then retire only our test trigger.
+            byte[] injected = Files.readAllBytes(path);
+            try (var blocked = new ApplicationLifecycle(root.resolve("home"), path.toString())) {
+                blocked.start();
+                assertThat(blocked.cause()).isEqualTo(DatabaseVerifier.Cause.SCHEMA_MISMATCH);
+                assertThat(blocked.internalUsageReady()).isFalse();
+            }
+            assertThat(Files.readAllBytes(path)).isEqualTo(injected);
+            String originalGame = fixture.transaction(true, c -> {
+                try (var statement = c.createStatement()) {
+                    statement.execute("DROP TRIGGER uncertain");
+                }
+                return GameSnapshot.fingerprint(c, 1);
+            });
+            assertThat(originalGame).isEqualTo(original.data().baseSnapshot().fingerprint());
+        }
+        byte[] saved = Files.readAllBytes(path);
+        try (var restarted = new ApplicationLifecycle(root.resolve("home"), path.toString())) {
+            restarted.prepareInternalUsage();
+            var session = new RoundDraftService(Clock.systemUTC());
+            var ready = new ReadinessGuard(restarted, session.coordinator());
+            assertThat(ready.isReady()).isTrue();
+            var list = ready.withDatabase(db -> new GameService(db).games());
+            assertThat(list).hasSize(unknown ? 1 : 2);
+            if (!unknown) {
+                var added = ready.withDatabase(db -> new GameService(db).game(2));
+                assertThat(added.totalRounds()).isEqualTo(6);
+                assertThat(added.nextRoundNo()).isOne();
+                assertThat(added.participants()).extracting("playerId").containsExactly(3L, 1L, 2L);
+            }
+        }
+        assertThat(Files.readAllBytes(path)).isEqualTo(saved);
     }
 
     @Test void replacementRequiresMatchingNewAndApprovalAndRejectsEdit() throws Exception {
@@ -157,6 +194,35 @@ class GameSetupServiceTest {
         assertThatThrownBy(() -> setup.execute(owner, req)).isInstanceOf(UpdateRejectedException.class);
         assertThatThrownBy(() -> service.prepareSetup(owner)).isInstanceOf(UpdateRejectedException.class);
         assertThat(new GameService(path).games()).hasSize(1);
+    }
+
+    @Test void selectedPlayerSurvivesRenameRejectionAndDatabaseFailure() throws Exception {
+        for (String name : List.of("改", "同名")) {
+            var registration = command(Action.REGISTER_PLAYER, seats, 9, null, name);
+            assertThat(setup.execute(owner, registration).operation().state()).isEqualTo(COMMITTED);
+            assertThat(setup.players(false).getLast().player().name()).isEqualTo(name);
+            assertThat(service.view(owner).inputs().setup().input()).isEqualTo(registration.input());
+        }
+        var rename = command(Action.RENAME_PLAYER, seats, 9, 1L, "新");
+        assertThat(setup.execute(owner, rename).operation().state()).isEqualTo(COMMITTED);
+        assertThat(setup.players(false).getFirst().player().name()).isEqualTo("新");
+        assertThat(service.view(owner).inputs().setup().input()).isEqualTo(rename.input());
+        assertThat(setup.execute(owner, command(Action.RENAME_PLAYER, seats, 9, 1L, " ")).http().value()).isEqualTo(400);
+        assertThat(service.view(owner).inputs().setup().input()).isEqualTo(rename.input());
+        assertThat(setup.execute(owner, command(Action.RENAME_PLAYER, seats, 9, 99L, "別")).http().value()).isEqualTo(404);
+        assertThat(service.view(owner).inputs().setup().input()).isEqualTo(rename.input());
+        fixture.transaction(true, c -> {
+            try (var s = c.createStatement()) {
+                s.execute("CREATE TRIGGER stop_rename AFTER UPDATE ON players BEGIN SELECT RAISE(ABORT,'fixture'); END");
+            }
+            return null;
+        });
+        var before = Files.readAllBytes(path);
+        var fail = command(Action.RENAME_PLAYER, seats, 9, 1L, "失敗");
+        assertThat(setup.execute(owner, fail).operation().state()).isEqualTo(ROLLED_BACK);
+        assertThat(service.view(owner).inputs().setup().input()).isEqualTo(rename.input());
+        assertThat(Files.readAllBytes(path)).isEqualTo(before);
+        assertThat(setup.players(false).getFirst().player().name()).isEqualTo("新");
     }
 
     @Test void failedReadCannotProduceEmptyDirectory() throws Exception {

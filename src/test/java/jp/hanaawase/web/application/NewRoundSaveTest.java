@@ -180,6 +180,12 @@ class NewRoundSaveTest extends RoundSaveFixture {
         assertThat(saved.nextRoundNo()).isNull();
         assertThat(saved.nextDealer()).isNull();
         assertThat(games.inProgressGameIds(players.getFirst())).doesNotContain(gameId);
+        var gap = games.deleteRound(gameId, 2, true);
+        assertThat(gap.game().status()).isEqualTo("IN_PROGRESS");
+        assertThat(gap.game().nextRoundNo()).isEqualTo(2);
+        assertThat(gap.game().nextDealer().seatNo()).isEqualTo(2);
+        assertThat(gap.winningSeats()).isEmpty();
+        assertThat(gap.rounds().getLast().roundNo()).isEqualTo(total);
     }
 
     @TestFactory List<DynamicTest> candidatePermutationsPersistExactIdsAndUnchangedScoring() throws Exception {

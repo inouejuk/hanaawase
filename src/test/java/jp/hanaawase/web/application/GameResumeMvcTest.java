@@ -60,6 +60,7 @@ class GameResumeMvcTest {
     @Autowired MockMvc mvc;
     @Autowired ReadinessGuard guard;
     @Autowired RoundDraftService drafts;
+    @Autowired RoundEditStartService editStart;
     @Autowired DatabaseUpdateTest.MutableClock clock;
     @Autowired ApplicationLifecycle lifecycle;
     @Autowired RoundCommitMvcTest.Fixture fixture;
@@ -190,6 +191,10 @@ class GameResumeMvcTest {
     }
 
     private void gap() throws Exception {
+        gap(List.of(3, 4));
+    }
+
+    private void gap(List<Integer> later) throws Exception {
         guard.withUpdateDatabase(db -> {
             var games = new GameService(db);
             games.startGame(6, PLAYERS);
@@ -198,7 +203,7 @@ class GameResumeMvcTest {
             // GAP: clone Q to 3 and 4 with 丁 in B, leaving 2 empty. No deletion.
             return new SqliteDatabase(db).transaction(true, c -> {
                 try (var sql = c.createStatement()) {
-                    for (int n : List.of(3, 4)) {
+                    for (int n : later) {
                         String copy = " SELECT game_id," + n + ",CASE player_id WHEN 2 THEN 4 ELSE player_id END,";
                         String onlyFirst = " WHERE game_id=1 AND round_no=1";
                         sql.executeUpdate("INSERT INTO rounds VALUES(1," + n + ")");
@@ -214,13 +219,71 @@ class GameResumeMvcTest {
         });
     }
 
+    @Test void gapsAtTwoAndFourRequireTheCorrectThreeMembersAndCurrentVersion() throws Exception {
+        gap(List.of(3, 5, 6));
+        guard.withUpdateDatabase(db -> new GameService(db).registerPlayer("未所属"));
+        var before = database();
+        assertThat(submit(form(read("/games"), RESUME))).isEqualTo(draft("participants"));
+        assertThat(fresh().data().target()).isEqualTo(Target.round(1, 2));
+        assertThat(read(draft("participants")).contains("親 B")).isTrue();
+        var initial = fresh();
+        var stale = confirm("2");
+        mvc.perform(confirm("2").with(r -> {
+            r.setParameter("roundNo", "4");
+            return r;
+        }).with(csrf())).andExpect(status().isConflict());
+        assertThat(fresh()).isEqualTo(initial);
+        for (String invalid : List.of("99", "1", "5")) {
+            mvc.perform(confirm(invalid).with(csrf())).andExpect(status().isBadRequest());
+            assertThat(fresh().data()).isEqualTo(initial.data());
+        }
+        mvc.perform(confirm("1").with(r -> {
+            r.setParameter("playerAId", "2");
+            return r;
+        }).with(csrf())).andExpect(status().isBadRequest());
+        mvc.perform(stale.with(csrf())).andExpect(status().isConflict());
+        assertThat(fresh().data().input().participantsConfirmed()).isFalse();
+        assertThat(submit(confirm("2"))).isEqualTo(draft("a"));
+        assertThat(database()).isEqualTo(before);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"empty", "missing-first", "missing-first-with-substitute"})
+    void firstRoundWithoutPredecessorNeverConfirmsItself(String scenario) throws Exception {
+        boolean substitute = scenario.endsWith("substitute");
+        guard.withUpdateDatabase(db -> {
+            var games = new GameService(db);
+            games.startGame(6, PLAYERS);
+            if (substitute) games.registerSubstitute(1, 2, games.registerPlayer("丁").playerId());
+            if (!scenario.equals("empty")) {
+                games.saveRound(q(1, 1), false);
+                games.saveRound(q(1, 2), false);
+                games.deleteRound(1, 1, true);
+            }
+            return null;
+        });
+        var before = database();
+        assertThat(submit(form(read("/games"), RESUME))).isEqualTo(draft("participants"));
+        assertThat(fresh().data().roundNo()).isOne();
+        assertThat(fresh().data().input().playersBySeat()).containsExactly(1L, substitute ? 0L : 2L, 3L);
+        mvc.perform(confirm("").with(csrf())).andExpect(status().isBadRequest());
+        assertThat(fresh().data().input().participantsConfirmed()).isFalse();
+        assertThat(submit(confirm("2"))).isEqualTo(draft("a"));
+        assertThat(database()).isEqualTo(before);
+    }
+
     @Test void fillingTwoBeforeFiveUsesTheFourthRoundsActualPlayerAndRequiresConfirmation() throws Exception {
         gap();
         var before = database();
         assertThat(submit(form(read("/games"), RESUME))).isEqualTo(draft("participants"));
         assertThat(fresh().data().target()).isEqualTo(Target.round(1, 2));
         assertThat(fresh().data().input().playersBySeat()).isEqualTo(PLAYERS);
+        var prior = view();
         assertThat(read(draft("participants")).contains("親 B")).isTrue();
+        var prepared = view();
+        read(draft("participants"));
+        assertThat(view()).isEqualTo(prepared);
+        assertThat(prepared.operation()).isEqualTo(prior.operation());
+        assertThat(prepared.inputs().fresh()).isEqualTo(prior.inputs().fresh());
         assertThat(submit(confirm("2"))).isEqualTo(draft("a"));
         assertThat(database()).isEqualTo(before);
         saveQ(2);
@@ -375,10 +438,15 @@ class GameResumeMvcTest {
         var old = fresh();
         var bytes = database();
         var lastUsed = view().operation().lastUsedAt();
-        clock.now = lastUsed.plusSeconds(1799);
+        clock.now = lastUsed.plusSeconds(1800).minusMillis(1);
         var tab = read("/games");
         assertThat(view().operation().lastUsedAt()).isEqualTo(lastUsed);
-        clock.now = lastUsed.plusSeconds(1800);
+        for (var at : List.of(clock.now, lastUsed.plusSeconds(1800), lastUsed.plusSeconds(1801))) {
+            clock.now = at;
+            mvc.perform(get("/img/cards/01.png").session(session).header("Host", HOST)).andExpect(status().isOk());
+            mvc.perform(form(tab, SWITCH)).andExpect(status().isForbidden());
+            assertThat(view().operation().lastUsedAt()).isEqualTo(lastUsed);
+        }
         assertThat(read("/games").contains(SWITCH)).isFalse();
         assertThat(view().operation().ownership()).isEqualTo(UpdateView.Ownership.EXPIRED);
         mvc.perform(form(tab, SWITCH).with(csrf())).andExpect(status().isConflict());
@@ -447,6 +515,410 @@ class GameResumeMvcTest {
         mvc.perform(form(list, SWITCH).with(csrf())).andExpect(status().isServiceUnavailable());
         assertThat(view()).isEqualTo(before);
         assertThat(database()).isEqualTo(bytes);
+    }
+
+    private MockHttpServletRequestBuilder startSelection(String rounds, String... ids) throws Exception {
+        // Like setup.js, replace all retained hidden seats when the selection changes.
+        return form(read("/"), "/session/setup").param("command", "start").param("totalRounds", rounds)
+                .with(request -> {
+                    request.setParameter("selected", ids);
+                    return request;
+                });
+    }
+
+    @Test void allPersonActionsPreserveSelectionAndCanBeLookedUpAfterResponseLoss() throws Exception {
+        String previous = null;
+        for (String command : List.of("register", "rename/4", "deactivate/4")) {
+            String action = switch (command) {
+                case "register" -> "/players";
+                case "rename/4" -> "/players/4/rename";
+                default -> "/players/4/deactivate";
+            };
+            String name = command.equals("register") ? "登録" : "改名後";
+            var prior = view();
+            clock.now = clock.now.plusSeconds(1);
+            var setupForm = read("/");
+            var first = view();
+            read("/");
+            assertThat(view()).isEqualTo(first);
+            assertThat(first.operation()).isEqualTo(prior.operation());
+            var html = mvc.perform(form(setupForm, "/session/setup").param("command", command)
+                    .param("totalRounds", "9").with(r -> {
+                        r.setParameter("selected", new String[]{"3", "1", "2"});
+                        return r;
+                    }).with(csrf())).andExpect(status().isOk()).andReturn().getResponse()
+                    .getContentAsString(StandardCharsets.UTF_8);
+            var issued = view().inputs().unaccepted().getFirst().inquiryId();
+            assertThat(html.contains(issued.toString())).isTrue();
+            var request = form(html, action).param("name", name);
+            assertThatThrownBy(() -> mvc.perform(request.with(csrf()).requestAttr("loseReply", true)))
+                    .isInstanceOf(java.io.IOException.class).hasMessage("response interrupted");
+            var before = database();
+            var completed = view();
+            assertThat(completed.inputs().setup().input()).isEqualTo(new GameSetupInput(List.of(3L, 1L, 2L), 9));
+            var url = "/operations/" + issued;
+            for (String suffix : List.of("/status", "/recovery")) {
+                assertThat(read(url + suffix)).contains("保存成功", "includeInactive=true", "/games");
+            }
+            if (previous != null) assertThat(read(previous)).contains("操作記録を確認できない", "includeInactive=true");
+            previous = url + "/status";
+            assertThat(submit(form(html, action).param("name", name))).isEqualTo("/");
+            assertThat(view()).isEqualTo(completed);
+            var people = guard.withDatabase(db -> new GameService(db).players(false));
+            assertThat(people).hasSize(4);
+            assertThat(people.getLast().playerId()).isEqualTo(4);
+            assertThat(people.getLast().name()).isEqualTo(name);
+            assertThat(people.getLast().active()).isEqualTo(!command.equals("deactivate/4"));
+            assertThat(read("/?includeInactive=true&listOnly=true").contains(name)).isTrue();
+            assertThat(read("/players/4/stats")).contains("未算出");
+            assertThat(database()).isEqualTo(before);
+        }
+        var html = mvc.perform(startSelection("9", "3", "1", "2").with(csrf()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var inquiry = view().inputs().unaccepted().getFirst().inquiryId();
+        assertThatThrownBy(() -> mvc.perform(form(html, "/games").with(csrf()).requestAttr("loseReply", true)))
+                .isInstanceOf(java.io.IOException.class).hasMessage("response interrupted");
+        var created = fresh();
+        assertThat(created.data().input().playersBySeat()).containsExactly(3L,1L,2L);
+        assertThat(read("/operations/" + inquiry + "/status")).contains("保存成功", "/games");
+        assertThat(read(previous)).contains("操作記録を確認できない", "includeInactive=true");
+        assertThat(submit(form(html, "/games"))).isEqualTo(draft("a"));
+        assertThat(fresh()).isEqualTo(created);
+        assertThat(guard.withDatabase(db -> new GameService(db).games()).size()).isOne();
+    }
+
+    @Test void staleSetupTabsCannotReplaceSelectionOrChangePlayersOrStart() throws Exception {
+        for (boolean register : List.of(false, true)) {
+            var old = read("/");
+            var posted = form(old, "/session/setup").param("command", "register").param("totalRounds", "9")
+                    .with(r -> { r.setParameter("selected", new String[]{"3", "1", "2"}); return r; });
+            var html = mvc.perform(posted.with(csrf())).andExpect(status().isOk()).andReturn()
+                    .getResponse().getContentAsString(StandardCharsets.UTF_8);
+            if (register) assertThat(submit(form(html, "/players").param("name", "追加"))).isEqualTo("/");
+            var retained = view();
+            assertThat(retained.inputs().setup().input()).isEqualTo(new GameSetupInput(List.of(3L, 1L, 2L), 9));
+            var before = database();
+            for (String command : List.of("register", "rename/1", "start")) {
+                mvc.perform(form(old, "/session/setup").param("command", command).param("totalRounds", "3")
+                        .with(r -> { r.setParameter("selected", new String[]{"1", "2", "3"}); return r; })
+                        .with(csrf())).andExpect(status().isConflict());
+                assertThat(view()).isEqualTo(retained);
+            }
+            assertThat(database()).isEqualTo(before);
+        }
+    }
+
+    @Test void startPostRejectsEveryInvalidLineupAndLeavesTheDatabaseEmpty() throws Exception {
+        guard.withUpdateDatabase(db -> {
+            var games = new GameService(db);
+            return games.deactivatePlayer(games.registerPlayer("未参加").playerId());
+        });
+        var before = database();
+        for (var rounds : List.of("0", "4", "13", "abc")) {
+            mvc.perform(startSelection(rounds, "1", "2", "3").with(csrf())).andExpect(status().isBadRequest());
+        }
+        for (var selection : List.of(new String[]{"1","2","3","4"}, new String[]{"1","2","2"})) {
+            mvc.perform(startSelection("3", selection).with(csrf())).andExpect(status().isBadRequest());
+        }
+        for (var selection : List.of(new String[]{"1","2"}, new String[]{"1","2","4"}, new String[]{"1","2","99"})) {
+            var confirmation = mvc.perform(startSelection("6", selection).with(csrf())).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+            assertThat(view().inputs().setup().input().selectedPlayerIds()).extracting(Object::toString)
+                    .containsExactly(selection);
+            mvc.perform(form(confirmation, "/games").with(csrf())).andExpect(status().is(selection[selection.length - 1].equals("99") ? 404 : 400));
+            assertThat(fresh()).isNull();
+            assertThat(database()).isEqualTo(before);
+        }
+        var alien = new MockHttpSession();
+        mvc.perform(startSelection("6", "1", "2", "3").session(alien).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(post("/session/start").header("Host", HOST).session(alien).with(csrf())).andExpect(status().isConflict());
+        assertThat(fresh()).isNull();
+        assertThat(database()).isEqualTo(before);
+    }
+
+    @Test void forgedHandAndComplementCannotAdvanceOrReplayAtEitherBoundary() throws Exception {
+        startGame(6);
+        var before = database();
+        var a = draft("selection");
+        assertThat(submit(form(read(draft("a")), a).param("cardIds", "1", "2").param("to","b"))).isEqualTo(draft("b"));
+        var b = read(draft("b"));
+        var invalid = mvc.perform(form(b, a).param("cardIds", "1", "3").param("to", "c").with(csrf()))
+                .andReturn().getResponse();
+        assertThat(invalid.getStatus()).isEqualTo(400);
+        assertThat(fresh().data().input().aCardIds()).containsExactly(1,2);
+        assertThat(fresh().data().input().bCardIds()).isEmpty();
+        assertThat(submit(form(read(draft("b")), a).param("cardIds", "5","6","7","8").param("to", "c")))
+                .isEqualTo(draft("c"));
+        var c = read(draft("c"));
+        var original = fresh();
+        var complement = IntStream.rangeClosed(1,48).filter(i -> i > 2 && (i < 5 || i > 8)).boxed().toList();
+        var addition = new java.util.ArrayList<>(complement);
+        addition.add(1);
+        var variants = List.of(addition, complement.subList(1,42));
+        for (var ids : variants) {
+            mvc.perform(form(c, draft("confirm-c")).param("confirmed","yes")
+                    .param("cCardIds", ids.stream().map(String::valueOf).toArray(String[]::new)).with(csrf()))
+                    .andExpect(status().isBadRequest());
+            assertThat(fresh()).isEqualTo(original);
+        }
+        assertThat(submit(form(c, draft("confirm-c")).param("confirmed","yes"))).isEqualTo(draft("confirm"));
+        var review = read(draft("confirm"));
+        var approved = view();
+        for (var ids : variants) {
+            mvc.perform(form(review, draft("commit")).param("cCardIds", ids.stream().map(String::valueOf).toArray(String[]::new))
+                    .with(csrf())).andExpect(status().isConflict());
+        }
+        mvc.perform(form(review, draft("commit")).param("aCardIds","1","2").param("bCardIds","1","3")
+                .with(csrf())).andExpect(status().isConflict());
+        assertThat(view()).isEqualTo(approved);
+        assertThat(database()).isEqualTo(before);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void cancelledCorrectionRejectsOldConfirmationAndCommitInBothModes(boolean edit) throws Exception {
+        startGame(6);
+        saveQ(1);
+        assertThat(submit(form(read(SUMMARY), NEXT))).isEqualTo(draft("a"));
+        var selection = draft("selection");
+        assertThat(submit(form(read(draft("a")), selection).param("to", "b").param("cardIds", "1", "2")))
+                .isEqualTo(draft("b"));
+        assertThat(submit(form(read(draft("b")), selection).param("to", "c").param("cardIds", "5","6","7","8")))
+                .isEqualTo(draft("c"));
+        var originalC = read(draft("c"));
+        var prefix = "/drafts/" + fresh().id() + "/";
+        if (edit) {
+            submit(form(originalC, draft("confirm-c")).param("confirmed", "yes"));
+            var oldCommit = read(draft("confirm"));
+            var oldA = read(draft("a"));
+            var owner = caller(session);
+            var board = editStart.board(owner, 1, 1, true);
+            var id = editStart.start(owner, 1, 1, board.entry(), PLAYERS).draftId();
+            prefix = "/drafts/" + id + "/";
+            var held = view();
+            for (var tab : List.of(session, new MockHttpSession())) {
+                mvc.perform(form(oldA, selection).param("to", "b").session(tab).with(csrf()))
+                        .andExpect(status().isConflict());
+                mvc.perform(form(oldCommit, draft("commit")).session(tab).with(csrf()))
+                        .andExpect(status().isConflict());
+                mvc.perform(get("/games/1/history").header("Host", HOST).session(tab)).andExpect(status().isOk());
+                assertThat(view()).isEqualTo(held);
+            }
+        }
+        var bytes = database();
+        var origin = fresh();
+        var c = read(prefix + "c");
+        var confirm = prefix + "confirm-c";
+        assertThat(submit(form(c, confirm).param("confirmed","yes"))).isEqualTo(prefix + "confirm");
+        var review = read(prefix + "confirm");
+        var a = read(prefix + "a");
+        var path = prefix + "selection";
+        var before = view();
+        mvc.perform(form(a, path).param("to","b").with(r -> { r.removeParameter("cardIds"); return r; })
+                .with(csrf())).andExpect(status().isBadRequest());
+        assertThat(view()).isEqualTo(before);
+        var pending = submit(form(a, path).param("to","b").param("cardIds","1","2","5","6"));
+        var dialog = read(pending);
+        assertThat(dialog.contains("id=\"impact\"")).isTrue();
+        var waiting = view();
+        read(prefix + "a");
+        mvc.perform(form(c, confirm).param("confirmed","yes").with(csrf())).andExpect(status().isConflict());
+        mvc.perform(form(review, prefix + "commit").with(csrf())).andExpect(status().isConflict());
+        assertThat(view()).isEqualTo(waiting);
+        var next = submit(form(read(prefix + "a"), path).param("to","b").param("cardIds","1","2","5","6"));
+        mvc.perform(form(dialog, path).param("to","approve").with(csrf())).andExpect(status().isConflict());
+        assertThat(submit(form(read(next), path).param("to","approve"))).isEqualTo(prefix + "b");
+        var kept = (edit ? view().inputs().edit() : fresh()).data().input();
+        assertThat(kept.bCardIds()).isEqualTo(edit ? q(1,1).capturedCards().get(1).cardIds() : List.of(7,8));
+        assertThat(kept.confirmedRevision()).isNull();
+        if (edit) assertThat(fresh()).isEqualTo(origin);
+        assertThat(database()).isEqualTo(bytes);
+    }
+
+    private void verifyReads(UUID inquiry) throws Exception {
+        var previous = view();
+        var bytes = database();
+        for (var path : List.of("/games/1/history", "/games/1/rounds/1", SUMMARY, "/games/2/final",
+                "/players/1/stats", "/operations/" + inquiry + "/status", "/operations/" + inquiry + "/recovery",
+                "/startup/status", "/games", "/?listOnly=true", "/?listOnly=true&includeInactive=true", "/startup")) {
+            for (int i = 0; i < 2; i++) read(path);
+            assertThat(view()).as("GET %s", path).isEqualTo(previous);
+        }
+        assertThat(database()).isEqualTo(bytes);
+    }
+
+    private void noFurtherForms(List<String> paths) throws Exception {
+        var previous = view();
+        assertThat(read("/").contains("action=\"/session/setup\"")).isFalse();
+        for (var path : paths) {
+            mvc.perform(get(path).header("Host", HOST).session(session)).andExpect(status().isConflict());
+        }
+        assertThat(view()).isEqualTo(previous);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"busy", "unknown", "publication"})
+    void formPreparationAndPureReadsDuringSaveAndStoppedStates(String state) throws Exception {
+        startGame(6);
+        saveQ(1);
+        guard.withUpdateDatabase(db -> {
+            var games = new GameService(db);
+            games.startGame(3, PLAYERS);
+            for (int n = 1; n <= 3; n++) games.saveRound(q(2,n), false);
+            return null;
+        });
+        assertThat(submit(form(read(SUMMARY), NEXT))).isEqualTo(draft("a"));
+        reviewQ();
+        var paths = List.of(draft("a"), draft("b"), draft("c"), draft("confirm"), draft("substitute"),
+                "/games/1/edit-rounds", "/games/1/rounds/1/edit", "/games/1/rounds/1/delete-confirmation");
+        var prior = view();
+        clock.now = clock.now.plusSeconds(1);
+        for (String path : paths) {
+            read(path);
+            var prepared = view();
+            read(path);
+            assertThat(view()).isEqualTo(prepared);
+            assertThat(prepared.operation()).isEqualTo(prior.operation());
+            assertThat(prepared.inputs().fresh()).isEqualTo(prior.inputs().fresh());
+        }
+        var html = read(draft("confirm"));
+        var match = Pattern.compile("name=\"inquiryId\"[^>]*value=\"([a-f0-9-]+)\"").matcher(html);
+        assertThat(match.find()).isTrue();
+        var inquiry = UUID.fromString(match.group(1));
+        var save = form(html, draft("commit"));
+        verifyReads(inquiry);
+        var blocked = new java.util.ArrayList<>(paths);
+        blocked.add(draft("participants"));
+        if (state.equals("busy")) {
+            fixture.holdBeforeRecord = true;
+            try (var executor = Executors.newSingleThreadExecutor()) {
+                var first = executor.submit(() -> submit(save));
+                try {
+                    assertThat(fixture.recording.await(30, TimeUnit.SECONDS)).isTrue();
+                    assertThat(view().operation().inProgress()).isTrue();
+                    verifyReads(inquiry);
+                    noFurtherForms(blocked);
+                } finally { fixture.resume.countDown(); }
+                assertThat(first.get(30, TimeUnit.SECONDS)).isEqualTo("/games/1/rounds/2");
+            }
+            return;
+        }
+        if (state.equals("unknown")) {
+            guard.withUpdateDatabase(db -> new SqliteDatabase(db).transaction(true, c -> {
+                try (var s = c.createStatement()) {
+                    s.execute("CREATE TRIGGER fail AFTER INSERT ON rounds BEGIN SELECT RAISE(ROLLBACK,'fixture'); END");
+                }
+                return null;
+            }));
+        } else {
+            fixture.afterRecord = () -> {
+                if (drafts.drafts().newView() == null) {
+                    fixture.afterRecord = () -> {};
+                    throw new IllegalStateException("post-release injection");
+                }
+            };
+        }
+        mvc.perform(save.with(csrf())).andExpect(status().isConflict());
+        assertThat(view().operation().recoveryRequired()).isTrue();
+        assertThat(drafts.status(caller(session), inquiry).state()).isEqualTo(state.equals("unknown")
+                ? OperationStore.State.UNKNOWN : OperationStore.State.COMMITTED);
+        verifyReads(inquiry);
+        noFurtherForms(blocked);
+    }
+
+    private String prepareReplacement(String last) throws Exception {
+        var html = mvc.perform(startSelection("9", "3", "1", last).with(csrf())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(html.contains("未保存入力を置き換える") && html.contains("取り消して戻る")).isTrue();
+        return html;
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"commit", "rollback", "unknown"})
+    void startReplacementProtectsConfirmedSecondRoundThroughRecordAndDisplay(String outcome) throws Exception {
+        startGame(6);
+        saveQ(1);
+        assertThat(submit(form(read(SUMMARY), NEXT))).isEqualTo(draft("a"));
+        var selection = draft("selection");
+        assertThat(submit(form(read(draft("a")), selection).param("cardIds", "1", "2").param("to", "b")))
+                .isEqualTo(draft("b"));
+        assertThat(submit(form(read(draft("b")), selection).param("cardIds", "5", "6", "7", "8").param("to", "c")))
+                .isEqualTo(draft("c"));
+        assertThat(submit(form(read(draft("c")), draft("confirm-c")).param("confirmed", "yes")))
+                .isEqualTo(draft("confirm"));
+        var original = fresh();
+        assertThat(original.data().input().confirmedRevision()).isEqualTo(original.revision());
+        var saved = guard.withDatabase(db -> new GameService(db).summary(1, null));
+        var commit = outcome.equals("commit");
+        if (commit) {
+            var initial = database();
+            prepareReplacement("2");
+            read("/");
+            assertThat(fresh()).isEqualTo(original);
+            var invalid = prepareReplacement("99");
+            mvc.perform(form(invalid, "/games").param("approved", "true").with(csrf())).andExpect(status().isNotFound());
+            assertThat(fresh()).isEqualTo(original);
+            assertThat(database()).isEqualTo(initial);
+        } else {
+            var fault = outcome.equals("unknown") ? "ROLLBACK" : "ABORT";
+            guard.withUpdateDatabase(db -> new SqliteDatabase(db).transaction(true, c -> {
+                try (var s = c.createStatement()) {
+                    s.execute("CREATE TRIGGER fail BEFORE INSERT ON game_players WHEN NEW.seat_no=3 "
+                            + "BEGIN SELECT RAISE(" + fault + ",'fixture'); END");
+                }
+                return null;
+            }));
+        }
+        var before = database();
+        var html = prepareReplacement("2");
+        var create = form(html, "/games").param("approved", "true");
+        var issued = view().inputs().unaccepted().getFirst().inquiryId();
+        assertThat(html.contains(issued.toString())).isTrue();
+        if (!commit) {
+            boolean uncertain = outcome.equals("unknown");
+            mvc.perform(create.with(csrf())).andExpect(status().is(uncertain ? 409 : 503));
+            assertThat(fresh()).isEqualTo(original);
+            var record = drafts.status(caller(session), issued);
+            assertThat(record.state()).isEqualTo(uncertain ? OperationStore.State.UNKNOWN : OperationStore.State.ROLLED_BACK);
+            assertThat(view().operation().recoveryRequired()).isEqualTo(uncertain);
+            mvc.perform(form(html, "/games").param("approved", "true").with(csrf())).andExpect(status().isConflict());
+            if (uncertain) {
+                assertThat(read("/").contains("action=\"/session/setup\"")).isFalse();
+                mvc.perform(form(html, "/games").param("approved", "true").with(csrf()).with(r -> {
+                    r.setParameter("operationToken", UUID.randomUUID().toString());
+                    return r;
+                })).andExpect(status().isConflict());
+            }
+            assertThat(fresh()).isEqualTo(original);
+            assertThat(database()).isEqualTo(before);
+            return;
+        }
+        fixture.heldAction = Action.START_GAME;
+        fixture.holdBeforeRecord = true;
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(() -> submit(create));
+            try {
+                assertThat(fixture.recording.await(30, TimeUnit.SECONDS)).isTrue();
+                assertThat(drafts.status(caller(session), issued).state()).isEqualTo(OperationStore.State.IN_PROGRESS);
+                assertThat(fresh()).isEqualTo(original);
+                assertThat(guard.withDatabase(db -> new GameService(db).games()).size()).isEqualTo(2);
+                mvc.perform(form(html, "/games").param("approved", "true").with(csrf())).andExpect(status().isConflict());
+                mvc.perform(form(html, "/games").param("approved", "true").session(new MockHttpSession())
+                        .with(csrf())).andExpect(status().isConflict());
+            } finally { fixture.resume.countDown(); }
+            assertThat(first.get(30, TimeUnit.SECONDS)).isEqualTo(draft("a"));
+        }
+        assertThat(drafts.status(caller(session), issued).state()).isEqualTo(OperationStore.State.COMMITTED);
+        assertThat(fresh().id()).isNotEqualTo(original.id());
+        assertThat(fresh().data().target()).isEqualTo(Target.round(2, 1));
+        assertThat(fresh().data().input().playersBySeat()).containsExactly(3L, 1L, 2L);
+        var result = fresh();
+        var committed = database();
+        assertThatThrownBy(() -> mvc.perform(get(draft("a")).header("Host", HOST).session(session)
+                .requestAttr("loseReply", true))).isInstanceOf(java.io.IOException.class).hasMessage("response interrupted");
+        assertThat(read(draft("a")).contains("第1回戦")).isTrue();
+        assertThat(submit(form(html, "/games").param("approved", "true"))).isEqualTo(draft("a"));
+        assertThat(fresh()).isEqualTo(result);
+        assertThat(database()).isEqualTo(committed);
+        var after = guard.withDatabase(db -> new GameService(db).summary(1, null));
+        assertThat(after).isEqualTo(saved);
     }
 
     @Test void anotherTabCannotSwitchBetweenDatabaseCommitAndDraftRelease() throws Exception {

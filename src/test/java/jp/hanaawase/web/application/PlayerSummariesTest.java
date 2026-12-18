@@ -66,6 +66,28 @@ class PlayerSummariesTest {
         assertThat(small.average()).isEqualTo("0.0点／回戦");
     }
 
+    @Test void activeAndInactiveUseTheSameDenominatorIncludingSingleZero() throws Exception {
+        // P2-C02-01. Aggregate inputs only, never used as a playable game.
+        var db = SqliteDatabase.initialize(work.resolve("active-inactive.db"), Path.of("."));
+        db.transaction(true, c -> {
+            for (int i = 1; i <= 6; i++) GameService.registerPlayer(c, "P" + i);
+            GameService.startGame(c, 3, List.of(1L, 2L, 3L), () -> {});
+            GameService.startGame(c, 3, List.of(4L, 5L, 6L), () -> {});
+            try (var sql = c.createStatement()) {
+                sql.execute("INSERT INTO rounds VALUES(1,1),(1,2),(2,1),(2,2)");
+                sql.execute("INSERT INTO round_results VALUES (1,1,1,1,0,0,20),(1,2,1,1,0,0,15),(1,1,3,3,0,0,0),"
+                        + "(2,1,4,1,0,0,20),(2,2,4,1,0,0,15),(2,1,6,3,0,0,0)");
+                sql.execute("UPDATE players SET is_active=0 WHERE player_id>3");
+            }
+            var all = GameService.playerSummaries(c, false);
+            assertThat(all).extracting(GameService.PlayerSummary::count).containsExactly(2L,0L,1L,2L,0L,1L);
+            assertThat(all).extracting(GameService.PlayerSummary::average)
+                    .containsExactly("17.5点／回戦","未算出","0.0点／回戦","17.5点／回戦","未算出","0.0点／回戦");
+            assertThat(GameService.playerSummaries(c, true)).containsExactlyElementsOf(all.subList(0,3));
+            return null;
+        });
+    }
+
     @Test void savedScoresAndHistoricNamesSurviveRenameAndDeactivation() throws Exception {
         Path path = work.resolve("history.db");
         var db = SqliteDatabase.initialize(path, Path.of("."));
