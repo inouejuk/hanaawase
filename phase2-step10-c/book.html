@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'self' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>花合わせ｜STEP10-C 記録票</title>
+<link rel="stylesheet" href="style.css">
+<header><div class="wrap"><span>花合わせ　/　STEP10-C</span><a href="guide.html" target="_blank" rel="noopener">手順書を開く ↗</a></div></header>
+<main>
+<div class="bar">
+  <h1>実測記録票</h1>
+  <button type="button" id="save">記録を別名で保存</button>
+  <button type="button" class="light" id="read">続きから記入</button>
+  <input hidden id="file" type="file" accept=".json">
+  <button type="button" class="light" id="print">この票を印刷</button>
+</div>
+<p id="message" role="status">自動保存はありません。作業の区切りに results 内へ JSON を別名保存してください。</p>
+<label class="alternate"><input type="checkbox" id="manual">保存先を選べないときは右クリックで保存する</label>
+<dialog id="export">
+  <h2>記録を保存して確認</h2>
+  <ol>
+    <li><a id="download">この記録</a> を右クリックし「名前を付けてリンク先を保存」で results 内に新しい名前で保存します。</li>
+    <li><label>保存したファイルを選ぶと内容を照合します<input type="file" id="verify" accept=".json"></label></li>
+  </ol>
+  <p id="notice" role="alert"></p>
+  <button id="cancel" class="light">取り消して記入に戻る</button>
+</dialog>
+<div class="tools">
+<label>記録の種類<select id="kind"></select></label>
+<label>検索<input id="filter" type="search" placeholder="例　C39-01　Chrome"></label>
+<label>項目<select id="row"></select></label>
+<div class="bar"><button id="prev" class="light" aria-label="前の項目">←</button><span id="count"></span><button id="next" class="light" aria-label="次の項目">→</button></div>
+</div>
+<p id="intro"></p>
+<section id="sheet">
+<h2 id="title"></h2><div id="images"></div><dl id="info"></dl>
+<div id="freeze" hidden><p>入力前にこの回戦の A・B・C の全欄を記入し、3人分を一緒に固定します。自動計算や自動判定は行いません。</p>
+<button id="seal">この回戦の原票を固定して保存</button><p id="sealed"></p></div>
+<div class="fields" id="fields"></div>
+</section>
+<footer>この票の判定は仮記録です。共通表は実測・証拠の照合後に更新します。札画像は <a href="credits.html" target="_blank" rel="noopener">出典・ライセンス</a> を参照。</footer>
+</main>
+<script>
+'use strict';
+const data = /*SHEETS*/null;
+if(!data){
+  const link=document.createElement('a');
+  link.href='../build/phase2-verification/step10-c/kit/book.html'+location.hash;
+  link.textContent='ここは記録票のひな型です。生成済みの記録票を開く';
+  document.querySelector('main').replaceChildren(link);
+}else{
+const $ = id=>document.getElementById(id);
+const opts = ['未実施','実施不能','合格','不合格'];
+let records = {}, locks = {}, dirty = false, visible = [];
+const kind = ()=>$('kind').value, current = ()=>data.sheets[kind()];
+const irow = ()=>Number($('row').value);
+const key = (i=irow())=>kind()+'-'+i;
+const value = (i, field)=>records[key(i)]?.[field] || (field==='判定'?'未実施':'');
+function message(text,alert=false){
+  $('message').textContent=text;
+  $('message').className=alert?'warn':'';
+}
+function el(tag,text,parent){
+  const element=document.createElement(tag);
+  if(text!==null) element.textContent=text;
+  parent.append(element);
+  return element;
+}
+function pairKey(i){return 'hand-'+(i-i%3)}
+function render(){
+  const s=current(), i=irow(), pos=visible.indexOf(i);
+  $('prev').disabled=pos<=0;
+  $('next').disabled=pos<0 || pos===visible.length-1;
+  $('count').textContent=(pos+1)+' / '+visible.length;
+  $('intro').textContent=s.intro;
+  $('sheet').hidden=pos<0;
+  if(pos<0)return;
+  $('title').textContent=s.title+'　'+s.rows[i].slice(0,3).join('　');
+  for(const id of ['images','info','fields'])$(id).replaceChildren();
+  s.keys.forEach((name,j)=>{
+    const text=String(s.rows[i][j]);
+    if(/^cards\/\d\d\.png$/.test(text)){
+      const a=el('a',null,$('images'));a.href=text;a.target='_blank';a.rel='noopener';
+      const img=el('img',null,a);img.src=text;img.alt=name+' '+text;
+    }else{
+      el('dt',name,$('info'));el('dd',text,$('info'));
+    }
+  });
+  const locked=kind()==='hand' && locks[pairKey(i)];
+  $('freeze').hidden=kind()!=='hand';
+  $('seal').disabled=!!locked;
+  $('sealed').textContent=locked?'固定済み　'+locked.time+'　SHA-256 '+locked.hash:'';
+  s.fields.forEach((field,j)=>{
+    const label=el('label',field,$('fields'));
+    const list=field==='判定'?opts:data.roles.includes(field)?['','不成立','成立・加算','成立・除外']:null;
+    const short=/^\d+月$|^\d+回目ms$/.test(field);
+    const input=el(list?'select':short?'input':'textarea',null,label);
+    label.className=short||data.roles.includes(field)?'short':'';
+    if(list)for(const item of list)input.add(new Option(item||'未記入',item));
+    input.value=value(i,field);input.disabled=!!locked;
+    if(!list&&!short)input.rows=2;
+    const paper=el('span',input.value,label);paper.className='paper';
+    input.oninput=()=>{
+      (records[key(i)]??={})[field]=input.value;
+      paper.textContent=input.value;
+      dirty=true;
+      message('未保存の変更があります。「記録を別名で保存」で全票を一緒に保存できます。',true);
+    };
+  });
+}
+function list(choose){
+  const s=current(), terms=$('filter').value.trim().toLowerCase().split(/\s+/);
+  visible=[];
+  $('row').replaceChildren();
+  s.rows.forEach((r,i)=>{
+    const text=(r.join(' ')+' '+value(i,'判定')).toLowerCase();
+    if(terms.every(t=>text.includes(t))){
+      visible.push(i);
+      $('row').add(new Option(r.slice(0,3).join('　'),String(i)));
+    }
+  });
+  if(visible.includes(choose))$('row').value=String(choose);
+  render();
+}
+for(const [id,s] of Object.entries(data.sheets))$('kind').add(new Option(s.title,id));
+$('kind').onchange=()=>{$('filter').value='';list()};
+$('filter').oninput=()=>list();
+$('row').onchange=render;
+$('prev').onclick=()=>{$('row').selectedIndex--;render()};
+$('next').onclick=()=>{$('row').selectedIndex++;render()};
+$('print').onclick=()=>window.print();
+const stamp = ()=>new Date().toISOString();
+async function fingerprint(db,start){
+  const a=data.sheets.hand, rows=[];
+  for(let n=start;n<start+3;n++){
+    const entries=a.fields.map(f=>db['hand-'+n]?.[f]?.trim());
+    if(!entries.every(Boolean))throw Error(a.rows[n].slice(0,3).join(' ')+' に未記入の欄があります。0枚・該当なしも明記してください。');
+    rows.push([a.rows[n],entries]);
+  }
+  const bytes=new TextEncoder().encode(JSON.stringify([data.jar,a.fields,rows]));
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+}
+function saveLink(json,name){
+  const modal=$('export'), link=$('download');
+  link.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
+  link.download=name;
+  $('verify').value='';$('notice').textContent='';
+  return new Promise(resolve=>{
+    let fileName;
+    modal.onclose=()=>{URL.revokeObjectURL(link.href);resolve(fileName)};
+    $('cancel').onclick=()=>modal.close();
+    $('verify').onchange=async()=>{
+      const file=$('verify').files[0];
+      if(!file)return;
+      if(await file.text()!==json){$('notice').textContent='内容が異なります。今回保存したファイルを選んでください。';return}
+      fileName=file.name;
+      modal.close();
+    };
+    modal.showModal();
+  });
+}
+async function writeRecord(json,name){
+  if(!window.showSaveFilePicker || $('manual').checked)return saveLink(json,name);
+  let handle;
+  try{handle=await window.showSaveFilePicker({suggestedName:name})}
+  catch(e){if(e.name==='AbortError')throw e;return saveLink(json,name)}
+  if((await handle.getFile()).size)throw Error('既存の記録を保全するため別のファイル名を選んでください。');
+  const out=await handle.createWritable();
+  await out.write(json);
+  await out.close();
+  if((await (await handle.getFile()).text())!==json)throw Error('保存内容が一致しません。別名で再保存してください。');
+  return handle.name;
+}
+async function save(seal){
+  try{
+    const time=stamp(), nextLocks={...locks}, start=irow()-irow()%3;
+    let prefix='record';
+    if(seal){
+      const lock={time,hash:await fingerprint(records,start)};
+      nextLocks[pairKey(start)]=lock;
+      prefix='fixed-'+(start<36?'real':'second')+'-'+(start/3%12+1);
+    }
+    const json=JSON.stringify({jar:data.jar,time,records,locks:nextLocks,
+        view:[kind(),irow(),$('filter').value]},null,2);
+    const fileName=await writeRecord(json,prefix+'-'+time.replace(/\D/g,'')+'.json');
+    if(!fileName){message('保存を取り消しました。記録は画面に残っています。',true);return}
+    locks=nextLocks;
+    dirty=false;
+    message((seal?'原票を固定しました。':'全票を保存しました。')+'　'+fileName);
+    render();
+  }catch(e){message(e.name==='AbortError'?'保存を取り消しました。記録は画面に残っています。':e.message,true)}
+  finally{$('message').scrollIntoView({block:'nearest'})}
+}
+$('save').onclick=()=>save(false);
+$('seal').onclick=()=>save(true);
+$('read').onclick=()=>{
+  if(dirty){message('未保存の変更があります。先に別名で保存してください。',true);return}
+  $('file').value='';$('file').click();
+};
+$('file').onchange=async()=>{
+  const file=$('file').files[0];
+  if(!file)return;
+  try{
+    const result=JSON.parse(await file.text());
+    if(result.jar!==data.jar || !result.records || !result.locks || !result.view)throw Error('別の版、または形式の異なる記録です。');
+    for(const [k,lock] of Object.entries(result.locks)){
+      if(!/^hand-\d+$/.test(k)||lock.hash!==await fingerprint(result.records,Number(k.split('-')[1])))throw Error('固定した手計算の内容が一致しません。原票を保全してください。');
+    }
+    const [sheet,i,q]=result.view;
+    if(!Object.hasOwn(data.sheets,sheet))throw Error('記録の種類を確認できません。');
+    records=result.records;locks=result.locks;
+    $('kind').value=sheet;$('filter').value=q;list(i);
+    message('再開しました。　'+file.name+'　保存時刻 '+result.time);
+  }catch(e){message(e.message,true)}
+};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+if(Object.hasOwn(data.sheets,location.hash.slice(1)))$('kind').value=location.hash.slice(1);
+list();
+}
+</script>
+</html>
