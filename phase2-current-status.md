@@ -1,19 +1,20 @@
 # Phase2 最新状態
 
-2026-12-18 JST。**STEP10-C準備完了・実測待ち。** STEP01～09、10-A、10-BのWindowsローカル検証は完了。10-Dは未着手。実戦投入・MVP最終判定は保留。
+2026-12-20 JST。**STEP10-Cの手順書・記録票を改訂。PC1の環境票は2件とも記入途中。** 実機試験は引き続き実測待ち。STEP01～09、10-A、10-BのWindowsローカル検証は完了。10-Dは未着手。実戦投入・MVP最終判定は保留。
 
 ## 再開位置
 
-- 利用者は [実機手順書 第1節](build/phase2-verification/step10-c/kit/guide.html#ready) の Check PC1 と [記録票](build/phase2-verification/step10-c/kit/book.html) の保存確認から開始。通信切断・PC再起動・別PCへの転送は本人の許可後に行う。実戦の手計算は入力前に固定する。
+- [手順書 第1節](build/phase2-verification/step10-c/kit/guide.html#ready) と [記録票](build/phase2-verification/step10-c/kit/book.html) を開く。「続きから記入」で [PC1の途中記録](build/phase2-verification/step10-c/results/record-20261220003115787.json)（以後は最新の別名保存分）を選ぶ。Chrome・Edge の Check 記入済み。まず winver を追記して別名保存する。通信切断・PC再起動・別PCへの転送は本人の許可後に行う。実戦の手計算は入力前に固定する。
+- PC1・Chrome・`C39-01` は使用済み。12月19日の起動・Open・正常終了ログあり。採取と試験条件は未確認。[第2節](build/phase2-verification/step10-c/kit/guide.html#run) で停止確認後の Collect、同一試行の Resume、新規試行の Start を区別する。
 - 次のCodexは [C報告](phase2-step10-c-results.md) と [工程指示](phase2-step10-c-codex.md) を確認し、届いた記録と [専用の証拠](build/phase2-verification/step10-c/results/) を照合する。`-auto1`・`-auto2` は準備確認専用。実測待ちの監視・再生成は不要。受領分だけ [Aの照合手順](phase2-step10-a-results.md) に従い共通表へ反映し、差異・未実施・再試験を区別する。実利用DB・home・既存バックアップへ書き込まない。
-- 開始時は `main 3bdfbae`、作業ツリーはクリーン。[B報告](phase2-step10-b-results.md) 当時の差分は取り込み済み。Cの変更は準備用ファイル・報告書・本索引。キットと [PC2用ZIP](build/phase2-verification/step10-c/step10-c-windows.zip) はGit対象外。PC2へは未転送。
+- 改訂開始時は `main 08a1cd2`、作業ツリーはクリーン。ひな型・書式・報告書・本索引を更新。Git対象外のキットへ改訂を反映。[PC2用ZIP](build/phase2-verification/step10-c/step10-c-windows.zip) は12月18日版のまま。未転送。
 - [C用JAR](build/phase2-verification/step10-b/20261217-0327/candidate-final/hanaawase-1.0.0.jar) のSHA-256は `7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b`。同じ場所に版・差分・`source.sha256`・画像一覧を保全。初回の `candidate/` はS13修正前。実機へ渡す前にハッシュを照合する。
 - [条件76行](phase2-step10-conditions.csv)・[ケース207行](phase2-step10-cases.csv)・[明細2,716行](phase2-step10-runs.csv) にBの結果を反映。初期B 2,089枠にS13の8枠を追加。再試験を反映すると合格2,038・実施不能59。性能の初回40枠も保存。Cの579枠とDの76条件は未実施。
 - 正本は採用ルール、[要件§8](phase2-requirements.md)、[画面設計](phase2-screen-design.md)、[システム設計§13～14](phase2-design.md)、[テストケース](phase2-test-cases.md)。S00～S13の接続と過去の確認範囲は[09総括](phase2-step09-results.md)・[09-F](phase2-step09-f-results.md)を参照。
 
 ## 直近の照合
 
-[C準備の証拠](build/phase2-verification/step10-c/20261218-1226/) に共通Check、B版入力274件、実行JAR・画像48枚、試験DB3種類、Chrome・Edgeヘッドレスでの記録票の確認、Q保存・アプリ再起動後の第2回戦親Bと3人確認、停止・採取の記録を保全。実際の通信切断・OS再起動・別PC・実物札・手計算・実戦の判定は残っている。[修正後All](build/phase2-verification/runs/20261218-080617-207-All/) はBの結果。Cで再ビルド・全回帰は行っていない。
+[改訂後の検証](build/phase2-verification/step10-c/manual-20261220/run2/) で同梱553件、Chrome・Edgeでの途中記録2件の読込み、別名保存・再読込み、票の既存試験を確認。元のJSONは変更なし。[12月18日の準備記録](build/phase2-verification/step10-c/20261218-1226/) は保全。通信切断・OS再起動・別PC・実物札・手計算・実戦は実測の照合が必要。共通Checkは[直近All](build/phase2-verification/runs/20261218-080617-207-All/)と入力一致。全回帰の再実行なし。
 
 ## 残件と解決条件
 

@@ -14,7 +14,7 @@ h1{font-size:1.95rem;margin:26px auto 18px 0}
 h2{font-size:1.36rem;margin:0 0 16px;border-left:4px solid var(--red);padding-left:12px}
 h3{margin:22px 0 8px;font-size:1.07rem}
 section,.tools{background:#fff;border:1px solid var(--line);border-radius:12px;padding:24px 28px;margin:18px 0;break-inside:auto}
-.tools{display:grid;grid-template-columns:1.35fr 1fr 2fr auto;align-items:end;gap:12px}
+.tools{display:grid;grid-template-columns:1.35fr 1fr 2fr auto;align-items:end;gap:12px;margin-bottom:10px}
 button,select,input,textarea{font:inherit;line-height:1.45;min-height:44px;border-radius:5px;padding:9px 12px}
 button{background:var(--ink);color:#fff;cursor:pointer;border:1px solid var(--ink);font-weight:bold}
 .light{color:var(--ink);background:white}
@@ -50,13 +50,47 @@ th{background:#e7f0eb}
 td,dd,h2,code,a{overflow-wrap:anywhere}
 pre{background:#133831;color:#f6f8f5;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.94rem;padding:14px 18px;border-radius:6px}
 pre,code{font-family:Consolas,monospace}
+main{overflow-wrap:anywhere}
+section[id]:not(#sheet){max-width:54rem;margin:24px auto;font-size:1.065rem;line-height:1.85}
+main:has(#ready)>h1,main:has(#ready)>.sub,main:has(#ready)>footer{max-width:54rem;margin-left:auto;margin-right:auto}
+section[id]:not(#sheet) h3{margin-top:1.7em;font-size:1.15rem}
+section[id]:not(#sheet) li+li{margin-top:.85em}
+ol li::marker{font-weight:bold;color:var(--ink)}
+section:target{border-color:#528c7e}
+code{background:#edf2ed;padding:1px 4px;border-radius:3px}
+pre{user-select:all;line-height:1.6}
+details{border-block:1px solid var(--line);margin:20px 0;padding:6px 0}
+summary{cursor:pointer;color:#075d50;font-weight:bold;padding:8px 0}
+.action{display:inline-block;background:var(--ink);color:white;padding:6px 14px;border-radius:6px}
+.sub,.hint,#help,#source{color:#405d55}
+#source:empty{display:none}
+#windowsField{scroll-margin-top:10rem}
+#recent{max-width:48rem}
+#choose{margin:28px 0 8px}
+#title{font-size:1.4rem}
+#instruction{margin-bottom:18px}
+#fields>h3,#fields>p{grid-column:1/-1;margin:0}
+#fields>h3{background:#eef4ef;padding:9px 12px;margin-top:12px;color:var(--ink)}
+.hint{display:block;font-size:.94rem;line-height:1.55;font-weight:normal;margin:4px 0 8px}
+#fields label{display:flex;flex-direction:column}
+#fields label :is(textarea,select,input){margin-top:auto}
+#fields label:focus-within{color:#8b371f}
+#fields .short{padding-bottom:4px}
+.bottom{border-top:1px solid var(--line);margin-top:24px;padding-top:6px}
+#guide{flex-shrink:0}
+#count{white-space:nowrap}
 @media(max-width:920px){.tools{grid-template-columns:1fr 1fr}main,.wrap{padding:0 14px}section,.tools{padding:16px}}
 @media(max-width:660px){dl,.tools{grid-template-columns:1fr}.fields label{grid-column:span 6}.fields .short{grid-column:span 3}h1{font-size:1.5rem}}
 @media print{
  @page{size:A4;margin:12mm}
  :root{font-size:10pt;background:white;line-height:1.4}
  body,main,section{padding:0;border:none}
- button,select,input,textarea,nav,header,.tools,#message,.alternate{display:none!important}
+ button,select,input,textarea,nav,header,.tools,#message,.alternate,.noPrint,.hint{display:none!important}
+ section[id]:not(#sheet){font-size:10pt;line-height:1.5;border:0;margin:0 auto 18px}
+ details::details-content{content-visibility:visible}
+ details{border:none}
+ .action{background:none;color:var(--ink)}
+ #fields>h3{break-after:avoid;margin-top:3px;padding:3px}
  .paper{display:block!important;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.7em;font-weight:normal;border-bottom:1px solid #888}
  .fields{gap:6px 12px;grid-template-columns:repeat(6,1fr)}
  .fields label{grid-column:span 3;break-inside:avoid}

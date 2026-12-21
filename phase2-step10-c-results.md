@@ -65,3 +65,10 @@
 ## 9. 判定
 
 **10-C準備完了・実測待ち。Cの579枠は未実施。** Dの76条件、MVP完成・実戦投入の判定は保留。
+
+## 2026-12-20 追記　途中記録から再開する手順
+
+- PC1 の [途中記録](build/phase2-verification/step10-c/results/record-20261220003115787.json) は Chrome と Edge の環境票に12月19日の Check を記入済み。保存時に表示していた差異票 F01 は空欄だった。改訂後はその場合に最初の記入済み項目を表示し、他の票にも「記入済みの項目へ」から移動できる。次は [第1節](build/phase2-verification/step10-c/kit/guide.html#ready) の winver 追記と別名保存。PC1・Chrome の C39-01 は使用済みで、server.log に12月19日23:00:44 JSTの正常終了あり。通信条件、保存した回戦、OS再起動の判定は保留。
+- `main 08a1cd2` に対し [ひな型](phase2-step10-c/) の guide.html、book.html、style.css と生成済み kit の同3点・files.csv を更新。起動と再開、正常終了、採取、判定、手計算と実測を分け、各票に調べ方と記入例を追加した。JAR、8種の票データ・項目順、固定方式、共通表、PC2用ZIPは維持。実利用DB・home・バックアップの操作、既存ファイルの削除なし。
+- 10:35～10:36 JST、[改訂前ファイルと照合記録](build/phase2-verification/step10-c/manual-20261220/) の refresh-run2.log と [最終確認](build/phase2-verification/step10-c/manual-20261220/run2/) を参照。field.ps1 Check PC1 は553件一致。Chrome 159.0.8154.108 と Edge 159.0.4402.55 のヘッドレスで全816項目の表示、5幅、リンク、指定JSONの両票読込み、別ファイルの1欄追記・再読込みと全既存回答の一致を確認。既存の check-browser.cjs も両方成功。固定・変更検出、画像48枚、ダウンロードと内容照合を含む。ネイティブの保存先選択は代替処理で試験。原本のSHA-256は前後とも `10c125f18523ffa6cc00ff6268d46f88c27f430b04d1ddd0288ae7aaa9ae86e9`。
+- 共通Checkは直近All PASS・入力一致。検証用ブラウザ、共通ロック、8081待受の残存なし。アプリの再起動、全回帰、実機での操作・実戦は今回未実施。共通表のC判定は未更新。**手順改訂完了、実測と照合は継続。**

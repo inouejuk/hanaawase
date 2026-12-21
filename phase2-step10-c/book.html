@@ -7,15 +7,22 @@
 <link rel="stylesheet" href="style.css">
 <header><div class="wrap"><span>花合わせ　/　STEP10-C</span><a href="guide.html" target="_blank" rel="noopener">手順書を開く ↗</a></div></header>
 <main>
+<h1>テストの記録票</h1>
+<div class="noPrint">
+<p id="welcome">前の記録がある方は「続きから記入」を押し、<b>results</b> に保存した最新の <b>record-…json</b> または固定した <b>fixed-…json</b> を選びます。初めての方は下の「端末と起動」から書き始めます。</p>
 <div class="bar">
-  <h1>実測記録票</h1>
-  <button type="button" id="save">記録を別名で保存</button>
-  <button type="button" class="light" id="read">続きから記入</button>
+  <button type="button" id="read">続きから記入</button>
   <input hidden id="file" type="file" accept=".json">
+  <button type="button" id="save" class="light">記録を別名で保存</button>
   <button type="button" class="light" id="print">この票を印刷</button>
+  <a href="guide.html#ready" target="_blank" rel="noopener">ファイルの選び方 ↗</a>
 </div>
-<p id="message" role="status">自動保存はありません。作業の区切りに results 内へ JSON を別名保存してください。</p>
+<p id="message" role="status">まだファイルを開いていません。自動保存はありません。</p>
+<p id="source"></p>
+<label id="recent" hidden>記入済みの項目へ<select id="jump"></select></label>
+<p>票を切り替えても入力は残ります。このタブの全票を一緒に別名保存します。<b>保存前にタブを閉じたり、再読み込みしたりしないでください。</b></p>
 <label class="alternate"><input type="checkbox" id="manual">保存先を選べないときは右クリックで保存する</label>
+</div>
 <dialog id="export">
   <h2>記録を保存して確認</h2>
   <ol>
@@ -25,18 +32,30 @@
   <p id="notice" role="alert"></p>
   <button id="cancel" class="light">取り消して記入に戻る</button>
 </dialog>
+<h2 class="noPrint" id="choose">記入する項目を選ぶ</h2>
 <div class="tools">
 <label>記録の種類<select id="kind"></select></label>
-<label>検索<input id="filter" type="search" placeholder="例　C39-01　Chrome"></label>
+<label>検索（省略可）<input id="filter" type="search" placeholder="例　C39-01 Chrome"></label>
 <label>項目<select id="row"></select></label>
 <div class="bar"><button id="prev" class="light" aria-label="前の項目">←</button><span id="count"></span><button id="next" class="light" aria-label="次の項目">→</button></div>
 </div>
-<p id="intro"></p>
+<div class="bar noPrint"><button id="clear" class="light" hidden>検索を消す</button><span id="help"></span><a id="guide" target="_blank" rel="noopener">この票の手順を見る ↗</a></div>
+<p id="empty" class="note warn" role="status" hidden>該当する項目がありません。「検索を消す」を押して、記録の種類を確認してください。</p>
 <section id="sheet">
-<h2 id="title"></h2><div id="images"></div><dl id="info"></dl>
+<h2 id="title"></h2>
+<p class="note" id="instruction"></p>
+<p id="deviceLinks" class="noPrint" hidden><a href="#windowsField">Windows の記入欄へ ↓</a>　<a href="guide.html#windows" target="_blank" rel="noopener">winver の開き方 ↗</a></p>
+<div id="images"></div><dl id="info"></dl>
+<details id="ref"><summary>詳しい条件と参照番号を見る</summary>
+<p id="intro"></p><dl id="extra"></dl></details>
+<p class="noPrint sub">ここから下に記入します。説明や例は保存されません。今は確認できない欄は後から追記できます。</p>
 <div id="freeze" hidden><p>入力前にこの回戦の A・B・C の全欄を記入し、3人分を一緒に固定します。自動計算や自動判定は行いません。</p>
 <button id="seal">この回戦の原票を固定して保存</button><p id="sealed"></p></div>
 <div class="fields" id="fields"></div>
+<div class="noPrint bottom">
+<p id="bottomStatus" role="status"></p>
+<div class="bar"><button id="saveEnd">記録を別名で保存</button><button id="nextEnd" class="light">次の項目へ</button><a href="#choose">項目を選び直す ↑</a><a href="guide.html#save" target="_blank" rel="noopener">保存の手順 ↗</a></div>
+</div>
 </section>
 <footer>この票の判定は仮記録です。共通表は実測・証拠の照合後に更新します。札画像は <a href="credits.html" target="_blank" rel="noopener">出典・ライセンス</a> を参照。</footer>
 </main>
@@ -59,6 +78,8 @@ const value = (i, field)=>records[key(i)]?.[field] || (field==='判定'?'未実�
 function message(text,alert=false){
   $('message').textContent=text;
   $('message').className=alert?'warn':'';
+  $('bottomStatus').textContent=text;
+  $('bottomStatus').className=alert?'warn':'';
 }
 function el(tag,text,parent){
   const element=document.createElement(tag);
@@ -67,23 +88,212 @@ function el(tag,text,parent){
   return element;
 }
 function pairKey(i){return 'hand-'+(i-i%3)}
+// Display text only. Sheet keys, field names and row numbers also identify saved answers.
+const guides={
+  device:['machine','まずPCとブラウザを選びます。起動・通信・停止の欄は後から書けます。'],
+  runs:['how','例　検索に「C39-01 Chrome」を入れると、再起動の試験が1件見つかります。'],
+  cards:['cards','実物の札を手に取り、画面と1枚ずつ比べます。'],
+  pairs:['cards','2枚の違いを、実物を見ながら5項目に分けて記録します。'],
+  hand:['score','試合、回戦、枠を確認してください。REAL は実戦の1試合目、別12 は別の12回戦です。'],
+  compare:['compare','固定した手計算と同じ試合、回戦、枠を選びます。'],
+  perf:['perf','同じ人を最初に開いたときと、もう一度開いたときは別の項目です。'],
+  issues:['log','新しい問題にはまだ使っていない F 番号を選びます。']
+};
+const steps={
+  device:'前の Check の内容があれば残します。まず「winver 製品・版・ビルド」まで進み、Windows キーと R を押して winver を実行してください。',
+  cards:'絵を押すと拡大できます。手元の札と比べてから、入力時と確認時、修正時の表示を分けて書きます。',
+  pairs:'片方ずつ札を指して絵に違いがあるか見ます。5条件がすべてそろったときだけ同等です。実物がないときは未実施のままにします。',
+  hand:'花合わせで札を選ぶ前に、A、B、C の順に記入します。途中は普通の別名保存を使います。3人分がそろったら固定してからアプリへ進みます。',
+  compare:'同じ人について、画面で見た数字を先に書きます。あとで Collect で取り出した記録を調べ、手計算、画面、保存記録の3つを比べます。',
+  perf:'今選んだ条件の時間だけを上から順に書きます。20回に満たないうちは「昇順19番目」を空けておきます。',
+  issues:'どの操作で止まったかを記入します。保存できたか分からないときは、確定ボタンをもう一度押さずに記録を残します。'
+};
+const tasks=[
+  ['01 59','more','プレイヤー一覧で参加者と回戦数を選んだ後、全員の表示や成績を開き、戻ったときの選択と名前を確認します。'],
+  ['02 04 20','q','保存後に一覧と個人成績を開き直します。席の合計と、その人が出た回数・平均を別々に比べます。'],
+  ['05 06','screen','登録・名前修正・一覧からの削除のうち指定された操作を試験用の人物で確認し、取消やエラーの前後で選択を比べます。'],
+  ['07 08','practice','開始前の3人と席順、回戦数を確認します。入力の切替確認が指定された場合はまず取り消し、元の入力を見ます。'],
+  ['10 11 12 32','screen','指定された入力や表示に絞り、押したキーやボタンと、その直後の表示をメモします。処理中に再送しないでください。'],
+  ['13 14 15 16','q','指定された配分で A、B を選び、残りが C になるか確かめます。3人分の札と枚数を見直します。'],
+  ['17 33 34 35 36 28 29','play','実戦の該当回・操作を特定し、手計算や照合の票と同じ試合番号で記録します。練習用の配分は使いません。'],
+  ['18 19 48 69','log','保存状況の案内と、見られた結果を記録します。障害を作ったり再送したりせず、確認できない部分は理由を残します。'],
+  ['21 22 23 25 26 27 30 53 62 64','more','手順書で準備する試合の状態を確かめ、下の「入力・確認点」の操作前後で、担当と入力がどうなったかを記録します。削除の確定前には必ず対象と影響を確認します。'],
+  ['24','cards','該当する札を「実物札と48画像」で確認し、ここに札の番号と記録の場所を書きます。'],
+  ['31','screen','今回の画面と幅または状態を「入力・確認点」で確認します。下までスクロールし、文字やボタンの欠け・重なりを見ます。'],
+  ['37','two','該当するPCと時点を確認します。2台で同じ名前の人の履歴と平均を見て、変化を別々に書きます。'],
+  ['38 40 41','offline','通信を切る前に手順書の条件を読みます。通信の状態、起動画面、操作結果を記録し、直接見られなかったことは区別します。'],
+  ['39','offline','通信を切った状態で6回戦制の第1回戦だけを保存し、第2回戦は未保存で止めます。Windows の再起動前後を分けて記入します。詳しい順番は手順書の第3節を先に読みます。'],
+  ['42 47','more','指定の試験用コピーで履歴、成績、再開する回戦を確認します。普段のデータの更新や復元は行いません。'],
+  ['72','cards','実物での5条件の確認と、訂正が必要かどうかを記録します。「同等候補13組」にも該当する組の観察結果を残します。'],
+  ['73 74 75 76','more','変更前の A と B を控え、A を変更したときに B から外れる札と残る札を、手順書の表と見比べます。']
+];
+function instructions(row){
+  if(kind()!=='runs')return [guides[kind()][0],steps[kind()]];
+  if(row[10]==='P2-C24-04')return ['screen','手順書の第7節を開きます。試験用ブラウザだけで画像の読込失敗と再取得後の表示を確認します。'];
+  const task=tasks.find(t=>t[0].split(' ').includes(row[10].slice(4,6)));
+  return task.slice(1);
+}
+const headings={
+  device:{0:'PC と記録者',3:'Windows の情報を確認',7:'ブラウザと Check の結果',11:'試験用アプリを開いた後',13:'通信・再起動・終了を確認した後'},
+  runs:{0:'いつ、どの環境で試したか',6:'何を準備し、どう操作したか',8:'実際に見えたこと'},
+  cards:{0:'手元の札',2:'アプリで同じ札を見た結果'},
+  pairs:{0:'比べた実物',1:'5つの条件を一つずつ確認',6:'違いと訂正の要否'},
+  hand:{0:'試合と担当',4:'この人が取った札',6:'月ごとの枚数',18:'16役の成立と加算',34:'今回の得点と枠の成績',39:'実際に担当した人の成績',43:'3人分の検算と保管場所'},
+  compare:{0:'どの原票と比べるか',3:'画面で確認した値',14:'停止後に採取した記録から確認した値',25:'比較の結果'},
+  perf:{0:'測定した条件',2:'1回ずつ測った時間（ミリ秒）',22:'20回分がそろったら集計'},
+  issues:{0:'どこで起きたか',3:'予想と実際の違い',6:'後で調べたこと'}
+};
+const hints={
+  '環境票ID':'PC とブラウザの組に付けた目印です。すでにある番号をそのまま使います。',
+  '日時・時差':'例　2026-12-20 10:30（日本時間 +09:00）。後日の確認は日付を添えて追記します。',
+  '担当記号':'操作した人を表す記号です。例　担当A。実名は不要です。',
+  'winver 製品・版・ビルド':'Windows キーと R → winver → OK。製品名、バージョン、OS ビルドの3点を写します。個人名は省きます。',
+  '機種・CPU':'設定 → システム → バージョン情報。PC の型番と「プロセッサ」の名前です。',
+  'RAM・SSD・空き・FS':'実装 RAM、ディスクの種類、ドライブの空きとファイルシステムです。前の Check の数値も残します。',
+  '画面解像度・Hz・OS表示倍率':'設定 → システム → ディスプレイ。解像度と拡大率、「詳細設定」の Hz を読みます。',
+  'ブラウザ実版':'Open で開いた窓の別タブで chrome://version または edge://version を開き、版番号だけを記入します。',
+  'Java・同梱依存／Maven使用有無':'Check の run.log の openjdk と SQLite の行、今回 Maven を使ったかを書きます。',
+  'B候補との差と影響':'手順書の「比較用の数値」と違う版や機種を書きます。影響が分からなければ「影響未確認」です。',
+  'Checkログ・JAR SHA-256・画像一覧':'Check の結果、run.log の jar= の後の英数字、画像一覧 kit\\images.csv の場所を書きます。',
+  '専用home・DB・管理記録の絶対パス':'起動したときの run.log で home= と DB= を探します。管理記録はその home の下の .hanaawase\\config\\database-state.json です。',
+  '初回／再開・起動コマンドとPID':'Start か Resume か、実行した命令と、起動ログの INFO の右にあるプロセス番号を記入します。',
+  '通信切断・空キャッシュ・待受・実際の接続先・外部要求数':'第3節で確認します。通信を切った方法、Open の使用、接続先、外部への要求件数を分けて書きます。',
+  'OS再起動の前後時刻・通信状態':'Windows の再起動を行った時だけ前後の時刻と Wi-Fi や有線の状態を記録します。',
+  '停止・両ロック・採取ログ':'server.log の正常終了時刻、Collect の結果と保存場所です。未採取ならその旨を残します。',
+  '証拠ファイル・関連明細':'画面写真や run.log の場所とファイル名、関連する票の番号を書きます。',
+  '判定':'途中は未実施。条件を用意できなければ実施不能。すべて照合して一致なら合格、違えば不合格です。',
+  '未実施・不能の理由／差異・再現条件':'できたところと残りを分けます。例　Windows の版を確認。通信の確認は次回。',
+  '影響・不具合票・再試験ID':'困ったこと、差異の票の番号（例 F01）、再度試したときの番号を書きます。',
+  '実行ID':'自分の試行に付ける名前です。例　PC1-Chrome-C39-01-02。再試験では別の番号にします。',
+  '実際のブラウザと版':'「端末と起動」で確認した、今回使ったブラウザ名と版番号です。',
+  'PC・幅×高さ・DPR・実倍率':'PC番号、表示領域の幅と高さ、画素の比率（DPR）、ブラウザのズームです。測れた値を記録します。',
+  '試験フォルダ・前提・fixtureとhash':'試験に使った場所と開始時の状態です。用意済みのデータを使った場合は run.log の input= と sha256= も写します。',
+  '実操作・対象・HTTP・遷移':'押したボタンと次に出た画面を順番に書きます。見られた場合は通信のステータス番号も記録します。',
+  '画面・入力保持・DB・前後の差':'例　第1回戦が履歴に残った。第2回戦は選択0枚。保存データは未照合。',
+  'DOM寸法・スクロール・フォーカス・処理中や失敗時の表示':'ボタンの幅と高さ、隠れた部分、Tab キーで枠が移った先、表示されたメッセージなどです。',
+  '時刻・所有・改訂・操作状態（分かる範囲）':'操作した時刻、入力できる状態か、画面に出た情報の範囲で記録します。操作トークンは書きません。',
+  '実行ID・環境票・日時':'試行の名前、端末と起動の環境票ID、確認時刻をまとめて書きます。',
+  '実物セット記号と個体識別・絵柄':'例　組A・1月の鶴。絵のどこを手掛かりにしたかを書きます。',
+  'S02／S03':'A と B の入力画面で、絵と選択印が見分けられたかを書きます。',
+  'S04／S05':'C の残り札と3人の確認画面で、同じ札が正しい人に入ったかを見ます。',
+  'S11修正時':'保存した回戦の修正で、同じ札を判別できたかを書きます。',
+  '視認性・種類・点・月の差':'読みにくさや、実物・画像・アプリで違っていた点を書きます。',
+  '実行ID・セット・観察者・日時':'試行の名前、組A などの札の目印、見た人の記号、日時です。',
+  '同月':'2枚の月を書き、同じか確認します。',
+  '同一絵柄で肉眼で区別不能':'実物を並べて、絵のどこで区別できるか、またはできないかを書きます。',
+  '同種':'両方の種類を書きます。例　カスとカス。',
+  '同点':'2枚それぞれの札点を書きます。',
+  '採用16役の成立と加算が同扱い':'手順書の16役の表で、片方を入れ替えると成立や加算が変わるかを確認します。',
+  '根拠・識別点・役ごとの差':'例　葉の位置が違う。実物で見た特徴を書きます。',
+  '同等／別札／未確定':'5つの条件をすべて満たした場合だけ同等。違いがあれば別札、判断できなければ未確定です。',
+  'IDのみ／非同等／枚数差の訂正結果':'番号だけが違う場合、別の札の場合、枚数が違う場合を分けて記録します。',
+  '原票番号・試合番号対応':'手元の紙に付けた番号と対応する試合番号です。',
+  '記録者・固定前の日時':'自分の記号と、札をアプリに入れる前の今の日時です。',
+  '実担当ID・固定名記号':'この枠で実際に遊んだ人の登録番号と試合当時の仮名です。',
+  '親の実担当ID':'上の「規定の親枠」を担当する人の登録番号です。3人とも同じ番号を書きます。',
+  '札ID一覧（空は0枚）':'手元の札の番号を区切って書きます。1枚も取っていなければ「0枚」。',
+  '枚数':'この人の取り札の合計です。月ごとの合計とも比べます。',
+  '札点':'光20点、種10点、短冊5点、カス1点で合計します。',
+  '役点':'「成立・加算」にした役だけの合計です。',
+  '回戦得点':'札点 − 88 ＋ 自分の役点 × 2 − 他の2人の役点の合計です。',
+  '枠累計':'前回までの同じ席の合計に今回の点を足します。',
+  '枠順位':'枠累計が高い順です。同点の例は1位、1位、3位です。',
+  '個人担当回数':'この人が出た確定回戦の数です。0枚で出た回も含めます。',
+  '個人通算':'この人が担当した回の得点だけを足します。',
+  '個人平均':'個人通算を担当回数で割ります。担当0回なら未算出です。',
+  '個人役履歴・成立数と加算数':'役ごとに成立回数と、実際に点を加えた回数を分けて記録します。',
+  '48ID一意・月別0/2/4・札点264・得点0の検算':'3人の札に重複・抜けがないか、月別枚数と、札点・回戦得点の合計を確認し結果を書きます。',
+  '原記録の場所':'紙の保管場所や、元の記録のファイル名です。',
+  '実行ID・時点・初回／修正後':'試行の名前と時刻、最初の保存時か修正後かを書きます。',
+  '原票番号・固定ファイル':'手計算した紙の番号と fixed- で始まる保存ファイルの名前です。',
+  '試合ID・親と実担当ID':'試合番号、親の枠と登録番号、この枠の人の登録番号です。',
+  '原票との差・再確認根拠・訂正前後・戻り先':'手計算、画面、保存した内容のどこが違ったか、訂正時は前後の値と戻った画面を書きます。',
+  '実行ID・環境票・実版・表示条件':'試行と環境票の番号、ブラウザの版、画面の大きさと倍率です。',
+  'DBのhash・測定条件・方法':'run.log の sha256= と、どの操作からどの表示までどう測ったかを書きます。',
+  '昇順19番目ms':'20個の時間を小さい順に並べた19番目です。これが今回の p95 です。',
+  '最大ms':'同じ20個のうち最も長い時間です。',
+  '超過分析と再測定':'2,000ミリ秒を超えたときの状況と、測り直した場合の別の記録の場所です。',
+  'ケースID・サブ実行ID':'共通表で確認した番号です。例　P2-C39-01、P2-C39-01-C001。',
+  '端末・実行ID・版・日時':'どのPCのどの試行で、何を使い、いつ起きたかを書きます。',
+  '前提・再現手順':'どの画面から始めて、何を順番に押したかを書きます。',
+  '期待':'本来どうなるはずだったかを共通表の期待結果から書きます。',
+  '実測・差異・影響':'実際の表示と、それによってできなくなったことを書きます。',
+  '中止と保全先':'どこで止めたか、元の票や画面の写真をどこに残したかを書きます。',
+  '担当・原因・対策・再試験版':'判明したことだけを追記します。原因を推測する必要はありません。',
+  '再確認の根拠と結果':'もう一度確認したときの条件、結果と証拠の場所です。'
+};
+function caption(sheet,i){
+  const r=data.sheets[sheet].rows[i];
+  if(sheet==='device')return r[0]+' ／ '+r[1];
+  if(sheet==='perf')return [r[0],r[1],r[3]].join(' ／ ');
+  if(sheet==='cards')return r[1]+'月 ／ '+r[3]+' ／ 札番号 '+r[2];
+  if(sheet==='pairs')return r[2]+'月 ／ '+r[1];
+  if(sheet==='issues')return r[0];
+  if(sheet==='hand'||sheet==='compare')return r[0]+' ／ 第'+r[1]+'回戦 ／ '+r[2]+'枠';
+  return r.slice(0,3).join(' ／ ');
+}
+function entered(key){
+  return Object.values(records[key]||{}).some(v=>v.trim());
+}
+function refreshJump(){
+  const select=$('jump');
+  select.replaceChildren();
+  for(const [name,s] of Object.entries(data.sheets)){
+    s.rows.forEach((r,i)=>{
+      const id=name+'-'+i;
+      if(entered(id))select.add(new Option(s.title+'　'+caption(name,i),id));
+    });
+  }
+  $('recent').hidden=!select.length;
+  select.add(new Option('記入のある '+select.length+' 件から選ぶ（未実施も含む）',''),0);
+  select.selectedIndex=0;
+}
+$('jump').onchange=()=>{
+  if(!$('jump').value)return;
+  const [name,index]=$('jump').value.split('-');
+  $('kind').value=name;
+  $('filter').value='';
+  $('jump').selectedIndex=0;
+  list(Number(index));
+  $('choose').scrollIntoView();
+};
+function hint(field){
+  if(kind()==='runs' && field==='環境票ID')return '「端末と起動」に書いた番号を写します。例　PC1-Chrome-01。';
+  if(kind()==='compare' && field.startsWith('画面の'))return '実際に画面に表示された内容を書きます。';
+  if(kind()==='compare' && field.startsWith('DB'))return 'Collect で採取した記録から確認します。未照合なら空欄にします。';
+  return hints[field];
+}
 function render(){
   const s=current(), i=irow(), pos=visible.indexOf(i);
   $('prev').disabled=pos<=0;
   $('next').disabled=pos<0 || pos===visible.length-1;
+  $('nextEnd').disabled=$('next').disabled;
+  $('empty').hidden=pos>=0;
+  $('clear').hidden=!$('filter').value;
+  $('help').textContent=guides[kind()][1];
+  $('guide').href='guide.html#'+guides[kind()][0];
   $('count').textContent=(pos+1)+' / '+visible.length;
   $('intro').textContent=s.intro;
   $('sheet').hidden=pos<0;
   if(pos<0)return;
-  $('title').textContent=s.title+'　'+s.rows[i].slice(0,3).join('　');
-  for(const id of ['images','info','fields'])$(id).replaceChildren();
+  $('title').textContent=s.title+'　'+caption(kind(),i);
+  $('deviceLinks').hidden=kind()!=='device';
+  const [anchor,task]=instructions(s.rows[i]);
+  $('guide').href='guide.html#'+anchor;
+  $('instruction').textContent='今回すること　'+task;
+  $('ref').open=false;
+  for(const id of ['images','info','extra','fields'])$(id).replaceChildren();
   s.keys.forEach((name,j)=>{
     const text=String(s.rows[i][j]);
     if(/^cards\/\d\d\.png$/.test(text)){
       const a=el('a',null,$('images'));a.href=text;a.target='_blank';a.rel='noopener';
       const img=el('img',null,a);img.src=text;img.alt=name+' '+text;
     }else{
-      el('dt',name,$('info'));el('dd',text,$('info'));
+      const extra=kind()==='runs' ? ![2,5,6,8,13].includes(j)
+          : kind()==='device' || ['対象','ケースID','操作','証拠先の例'].includes(name);
+      const parent=extra?$('extra'):$('info');
+      const labels={'C担当':'実機で見る点（C担当）','前提':'先に用意するもの','期待結果':'期待結果（比べる目安）','証拠先の例':'記録の保存先の例'};
+      el('dt',labels[name]||name,parent);el('dd',text,parent);
     }
   });
   const locked=kind()==='hand' && locks[pairKey(i)];
@@ -91,17 +301,33 @@ function render(){
   $('seal').disabled=!!locked;
   $('sealed').textContent=locked?'固定済み　'+locked.time+'　SHA-256 '+locked.hash:'';
   s.fields.forEach((field,j)=>{
+    const group=headings[kind()][j] || (field==='証拠ファイル・関連明細'?'証拠と判定':'');
+    if(group){
+      el('h3',group,$('fields'));
+      if(field==='1月'||field==='1回目ms'||field===data.roles[0]){
+        const note=field==='1月'?'各月は 0、2、4 のいずれかです。取っていない月も 0 と書きます。':
+          field==='1回目ms'?'1秒は 1,000 ms です。測った順に記入します。':
+          'そろっていない役は「不成立」。そろった役は、点に入れるなら「成立・加算」、例外で入れないなら「成立・除外」です。';
+        el('p',note,$('fields')).className='hint';
+      }
+    }
     const label=el('label',field,$('fields'));
+    const description=hint(field);
+    if(description)el('span',description,label).className='hint';
     const list=field==='判定'?opts:data.roles.includes(field)?['','不成立','成立・加算','成立・除外']:null;
     const short=/^\d+月$|^\d+回目ms$/.test(field);
     const input=el(list?'select':short?'input':'textarea',null,label);
+    input.setAttribute('aria-label',field);
+    if(field==='winver 製品・版・ビルド')input.id='windowsField';
     label.className=short||data.roles.includes(field)?'short':'';
     if(list)for(const item of list)input.add(new Option(item||'未記入',item));
     input.value=value(i,field);input.disabled=!!locked;
     if(!list&&!short)input.rows=2;
     const paper=el('span',input.value,label);paper.className='paper';
     input.oninput=()=>{
+      const previous=entered(key());
       (records[key(i)]??={})[field]=input.value;
+      if(previous!==entered(key()))refreshJump();
       paper.textContent=input.value;
       dirty=true;
       message('未保存の変更があります。「記録を別名で保存」で全票を一緒に保存できます。',true);
@@ -116,7 +342,7 @@ function list(choose){
     const text=(r.join(' ')+' '+value(i,'判定')).toLowerCase();
     if(terms.every(t=>text.includes(t))){
       visible.push(i);
-      $('row').add(new Option(r.slice(0,3).join('　'),String(i)));
+      $('row').add(new Option(caption(kind(),i),String(i)));
     }
   });
   if(visible.includes(choose))$('row').value=String(choose);
@@ -125,6 +351,8 @@ function list(choose){
 for(const [id,s] of Object.entries(data.sheets))$('kind').add(new Option(s.title,id));
 $('kind').onchange=()=>{$('filter').value='';list()};
 $('filter').oninput=()=>list();
+$('clear').onclick=()=>{const i=irow();$('filter').value='';list(i);$('filter').focus()};
+$('nextEnd').onclick=()=>{$('next').click();$('choose').scrollIntoView()};
 $('row').onchange=render;
 $('prev').onclick=()=>{$('row').selectedIndex--;render()};
 $('next').onclick=()=>{$('row').selectedIndex++;render()};
@@ -134,7 +362,8 @@ async function fingerprint(db,start){
   const a=data.sheets.hand, rows=[];
   for(let n=start;n<start+3;n++){
     const entries=a.fields.map(f=>db['hand-'+n]?.[f]?.trim());
-    if(!entries.every(Boolean))throw Error(a.rows[n].slice(0,3).join(' ')+' に未記入の欄があります。0枚・該当なしも明記してください。');
+    const missing=entries.findIndex(v=>!v);
+    if(missing!==-1)throw Error(caption('hand',n)+' の「'+a.fields[missing]+'」が未記入です。0枚・該当なしも明記してください。');
     rows.push([a.rows[n],entries]);
   }
   const bytes=new TextEncoder().encode(JSON.stringify([data.jar,a.fields,rows]));
@@ -182,17 +411,20 @@ async function save(seal){
       prefix='fixed-'+(start<36?'real':'second')+'-'+(start/3%12+1);
     }
     const json=JSON.stringify({jar:data.jar,time,records,locks:nextLocks,
-        view:[kind(),irow(),$('filter').value]},null,2);
+        view:[kind(),irow(),visible.length?$('filter').value:'']},null,2);
     const fileName=await writeRecord(json,prefix+'-'+time.replace(/\D/g,'')+'.json');
     if(!fileName){message('保存を取り消しました。記録は画面に残っています。',true);return}
     locks=nextLocks;
     dirty=false;
+    $('source').textContent='最後に保存したファイル　'+fileName;
+    $('welcome').hidden=true;
     message((seal?'原票を固定しました。':'全票を保存しました。')+'　'+fileName);
     render();
   }catch(e){message(e.name==='AbortError'?'保存を取り消しました。記録は画面に残っています。':e.message,true)}
   finally{$('message').scrollIntoView({block:'nearest'})}
 }
 $('save').onclick=()=>save(false);
+$('saveEnd').onclick=()=>save(false);
 $('seal').onclick=()=>save(true);
 $('read').onclick=()=>{
   if(dirty){message('未保存の変更があります。先に別名で保存してください。',true);return}
@@ -204,14 +436,28 @@ $('file').onchange=async()=>{
   try{
     const result=JSON.parse(await file.text());
     if(result.jar!==data.jar || !result.records || !result.locks || !result.view)throw Error('別の版、または形式の異なる記録です。');
+    for(const [id,answers] of Object.entries(result.records)){
+      const [type,index]=id.split('-');
+      if(!Object.hasOwn(data.sheets,type)||!data.sheets[type].rows[index]||!answers||
+          Object.values(answers).some(v=>typeof v!=='string'))throw Error('記入内容の形式を確認できません。元のファイルを残してください。');
+    }
     for(const [k,lock] of Object.entries(result.locks)){
       if(!/^hand-\d+$/.test(k)||lock.hash!==await fingerprint(result.records,Number(k.split('-')[1])))throw Error('固定した手計算の内容が一致しません。原票を保全してください。');
     }
     const [sheet,i,q]=result.view;
-    if(!Object.hasOwn(data.sheets,sheet))throw Error('記録の種類を確認できません。');
+    if(!Object.hasOwn(data.sheets,sheet)||!Number.isInteger(i)||!data.sheets[sheet].rows[i]||typeof q!=='string')throw Error('記録の種類と項目を確認できません。');
     records=result.records;locks=result.locks;
-    $('kind').value=sheet;$('filter').value=q;list(i);
-    message('再開しました。　'+file.name+'　保存時刻 '+result.time);
+    refreshJump();
+    const move=!entered(sheet+'-'+i) && !$('recent').hidden;
+    const [type,index]=move?$('jump').options[1].value.split('-'):[sheet,i];
+    $('kind').value=type;
+    $('filter').value=move?'':q;
+    list(Number(index));
+    if(!visible.includes(Number(index))){$('filter').value='';list(Number(index))}
+    $('welcome').hidden=true;
+    $('source').textContent='読み込んだファイル　'+file.name+'　保存日時　'+new Date(result.time).toLocaleString('ja-JP');
+    message('再開しました。'+(move?' 最後に開いていた項目が空欄なので、最初の記入済み項目を表示しました。':'')+
+        ' 記入のある項目は '+($('jump').length-1)+' 件です。');
   }catch(e){message(e.message,true)}
 };
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
