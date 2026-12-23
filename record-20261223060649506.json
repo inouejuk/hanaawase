@@ -1,0 +1,96 @@
+{
+  "jar": "7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b",
+  "time": "2026-12-23T06:06:49.506Z",
+  "records": {
+    "device-1": {
+      "B候補との差と影響": "BのEdge・JDK・JARと一致。",
+      "証拠ファイル・関連明細": "C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\check-20261219-211304-664\n\"C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\check-20261220-103553-610\\err01.png\"\n\"C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\check-20261220-103553-610\\err02.png\"",
+      "未実施・不能の理由／差異・再現条件": "",
+      "Checkログ・JAR SHA-256・画像一覧": "Check PC1 / SHA-256 OK files=553 / OS=10.0.26300.0 / JAR SHA-256 7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b",
+      "環境票ID": "PC1-Edge-01",
+      "判定": "不合格",
+      "日時・時差": "2026-12-19T21:13:07.4437765+09:00",
+      "Java・同梱依存／Maven使用有無": "openjdk 21.0.13.1 2026-11-17 LTS\nOpenJDK Runtime Environment Microsoft-16142612 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Microsoft-16142612 (build 21.0.13.1+2-LTS, mixed mode, sharing)\nSQLite 3.55.0 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985 (64-bit)\nMaven使用有無は未確認。",
+      "RAM・SSD・空き・FS": "空き 662036054016 bytes（約616.57 GiB）／NTFS。RAM・ディスク種類は未確認。",
+      "ブラウザ実版": "159.0.4402.72 ",
+      "担当記号": "T",
+      "専用home・DB・管理記録の絶対パス": "home=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Edge\\C39-01\\home\n\nDB=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Edge\\C39-01\\home\\.hanaawase\\data\\hanaawase.db",
+      "初回／再開・起動コマンドとPID": "Start INFO 10560",
+      "影響・不具合票・再試験ID": "プレイヤー一覧・試合開始画面\n「プレイヤーの登録」画面で名前を記入して「登録する」ボタンを押した後，「登録中です」の横に待機状態であることがわかるように待機アニメーションを入れる。\nそのほか，待機中のメッセージが表示される場合には常に同じ待機アニメーションが表示されるようにする。\nまた，「プレイヤーの登録」画面で一人を登録した後の挙動を，現行の強制的に「プレイヤー一覧・試合開始」へ戻る仕様から「プレイヤーの登録」にとどまり，続けて登録できる仕様に変更する。\n\n\n「参加者に選ぶ」ボタンはトグル式にして，選択と非選択を切り替えられるようにする。\n「今回の参加者」の項目は不要で，トグルで参加者指定された人数が３人の場合にのみ「この３人で試合を始める」ボタンが活性化するようにする。\nトグルオンのプレイヤーが２人以下まはた４人以上の場合は「この３人で試合を始める」ボタンが不活性となるようにする。\n「名前を修正」→「修正」とする。\n\n取り札入力画面\n画面遷移に時間がかかり，遷移前に再び同じボタンを押すと\n「操作を完了できません\n古い画面からの操作です。最新の画面を開いてください」\nになる。\n遷移前に同一ボタンを連打するのは非常によくある挙動なので，\n二回目以降のクリック・タップを無視する仕様にする。\n\n\n・何回戦行うか，先に決めさせないようにする\nデフォルトで12回戦とし，途中でいつでも勝負を修了（結果発表）できるように「試合を修了して順位を確定する」ボタンを用意する。\n\n五光や四光の場合は松桐坊主を役として計算しないようにする。\n\n一度エラーでトップ画面に戻り，再度累計画面に戻ってくると，「次回戦へ：第４回戦」ボタンがグレーアウトして押せなくなっていた。\n\n成立役の重複についてルール変更\n現状は四光や五光ができたとき，松桐坊主のみ重複OKとなっている。\nこれを，表菅原のみ重複OKと変更する。\n\nゲームに参加しているプレイヤーであっても「プレイヤー名の変更」を可能とする。\n\nプレイヤー一覧で見られる個人成績・履歴画面において，「通算回線読点」は不要とする。「通算平均」は「直近24回戦の平均」とする。\n\n２試合以上あった場合、「保存した試合を再開」ボタンを押しても再開画面に移動できないことがあった。\n（再開候補のうち一つの回戦は「次回戦へ：第2回戦」ボタンが押せたが、もう一つは「次回戦へ：第2回戦」ボタンがグレーアウトしていた）",
+      "停止・両ロック・採取ログ": "time=2026-12-21T16:02:58.5003613+09:00 action=Collect pc=PC1 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Edge\\C39-01\\Collect-20261221-160258-311\nbrowser=Edge 159.0.4402.72 case=C39-01 home=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Edge\\C39-01\\home DB=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Edge\\C39-01\\home\\.hanaawase\\data\\hanaawase.db\nsnapshot=6A2BBAD9E97316DAE707564CE8403DF6188C63D15364E94BD269C3BE4F6EA454 registry=A9F9CA17B78CCC1CB16597ACC1D97168F6CEB0DA0394C3259CB921FB4E30CC2D exclusiveRead=OK sidecars=0 version=1 tables=8 integrity=ok fk=0"
+    },
+    "device-0": {
+      "B候補との差と影響": "",
+      "証拠ファイル・関連明細": "C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\check-20261219-211304-664",
+      "未実施・不能の理由／差異・再現条件": "Checkのみ。ブラウザ版は検出値。試験プロファイルの実版、winver、機器・画面、通信、S00は未確認。",
+      "Checkログ・JAR SHA-256・画像一覧": "Check PC1 / SHA-256 OK files=553 / OS=10.0.26300.0 / JAR SHA-256 7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b",
+      "環境票ID": "PC1-Chrome-01",
+      "判定": "合格",
+      "日時・時差": "2026-12-19T21:13:07.4437765+09:00",
+      "Java・同梱依存／Maven使用有無": "openjdk 21.0.13.1 2026-11-17 LTS\nOpenJDK Runtime Environment Microsoft-16142612 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Microsoft-16142612 (build 21.0.13.1+2-LTS, mixed mode, sharing)\nSQLite 3.55.0 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985 (64-bit)\nMaven使用有無は未確認。",
+      "RAM・SSD・空き・FS": "実装RAM 32.0GB（31.3GB使用可能)\nディスクの種類 SSD  \nドライブの空き 332GB/954GB\nファイルシステム NTFS",
+      "ブラウザ実版": "159.0.8154.108",
+      "winver 製品・版・ビルド": "Windows11 Pro バージョン26H2（OSビルド263000.1025 1)\n確認日12月22日",
+      "機種・CPU": "Inspiron 14 5445\nAMD Ryzen 7 8840Uw/Radeon 780M Graphics(3.30GHz)",
+      "担当記号": "T",
+      "画面解像度・Hz・OS表示倍率": "1920*1200 100% 60Hz ",
+      "専用home・DB・管理記録の絶対パス": "home=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Chrome\\C39-01-02\\home\n\nDB=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Chrome\\C39-01-02\\home\\.hanaawase\\data\\hanaawase.db",
+      "初回／再開・起動コマンドとPID": "Start INFO 21656\nResume INFO 9628",
+      "影響・不具合票・再試験ID": "プレイヤー一覧・試合開始画面\n「プレイヤーの登録」画面で名前を記入して「登録する」ボタンを押した後，「登録中です」の横に待機状態であることがわかるように待機アニメーションを入れる。\nそのほか，待機中のメッセージが表示される場合には常に同じ待機アニメーションが表示されるようにする\n\n「参加者に選ぶ」ボタンはトグル式にして，選択と非選択を切り替えられるようにする。\n「今回の参加者」の項目は不要で，トグルで参加者指定された人数が３人の場合にのみ「この３人で試合を始める」ボタンが活性化するようにする。\nトグルオンのプレイヤーが２人以下まはた４人以上の場合は「この３人で試合を始める」ボタンが不活性となるようにする。\n「名前を修正」→「修正」とする。\n\n取り札入力画面\n画面遷移に時間がかかり，遷移前に再び同じボタンを押すと\n「操作を完了できません\n古い画面からの操作です。最新の画面を開いてください」\nになる。\n遷移前に同一ボタンを連打するのは非常によくある挙動なので，\n二回目以降のクリック・タップを無視する仕様にする。",
+      "停止・両ロック・採取ログ": "time=2026-12-21T11:35:08.2059542+09:00 action=Collect pc=PC1 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Chrome\\C39-01-02\\Collect-20261221-113508-015\nbrowser=Chrome 159.0.8154.108 case=C39-01-02 home=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Chrome\\C39-01-02\\home DB=C:\\project\\hanaawase\\build\\phase2-verification\\step10-c\\results\\PC1\\Chrome\\C39-01-02\\home\\.hanaawase\\data\\hanaawase.db\nsnapshot=DE89CE6BD58B6A1AA9353E342712B6A6469036001CF948C6FB0879E8AC5BD34D registry=E5E4DACC3B510100A1C477D88D70DC42CAC2C9FBA63A27733F5A8D2EE26ED749 exclusiveRead=OK sidecars=0 version=1 tables=8 integrity=ok fk=0"
+    },
+    "device-2": {
+      "winver 製品・版・ビルド": "Windows11 Pro バージョン26H2（OSビルド263000.1025 1)\n確認日12月22日",
+      "機種・CPU": "HP ProBook 450 G6\nIntel(R) Core(TM)i5-8265U CPU@1.60GHz",
+      "RAM・SSD・空き・FS": "実装RAM 8.0GB（速度2400MT/秒)\nディスクの種類 SSD  \nドライブの空き 103GB/447GB\nファイルシステム NTFS",
+      "画面解像度・Hz・OS表示倍率": "1366×768 100% 60.06Hz",
+      "担当記号": "T",
+      "環境票ID": "PC2-Chrome C39-01-02",
+      "日時・時差": "• 2026年12月22日(火) 10:18\n",
+      "ブラウザ実版": "158.0.8127.108",
+      "Java・同梱依存／Maven使用有無": "openjdk 21.0.13.1 2026-11-17 LTS\nOpenJDK Runtime Environment Microsoft-16142612 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Microsoft-16142612 (build 21.0.13.1+2-LTS, mixed mode, sharing)\nSQLite 3.55.0 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985 (64-bit)",
+      "Checkログ・JAR SHA-256・画像一覧": "time=2026-12-22T11:35:38.5835851+09:00 action=Check pc=PC2 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\check-20261222-113534-374",
+      "専用home・DB・管理記録の絶対パス": "home=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-02\\home\n\nhome=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-02\\home",
+      "初回／再開・起動コマンドとPID": "Start INFO 17944\nResume INFO 6500",
+      "通信切断・空キャッシュ・待受・実際の接続先・外部要求数": "実行ID　PC1-Chrome-C39-01-03　／　試合番号　1　／　予定3回戦\n担当ID　aaa　bbb　ccc　／　DBの場所　\"C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-03\\home\\.hanaawase\\data\\hanaawase.db\"\n第1回戦は保存済み。履歴・役・得点・個人成績　Q\n第2回戦は親B、Aで松に鶴を1枚選んで未保存。再起動後の確認はこれから。",
+      "停止・両ロック・採取ログ": "time=2026-12-23T10:32:18.5847033+09:00 action=Collect pc=PC2 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-03\\Collect-20261223-103218-164\nbrowser=Chrome 158.0.8127.108 case=C39-01-03 home=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-03\\home DB=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-03\\home\\.hanaawase\\data\\hanaawase.db\nsnapshot=58761C5E799981945B5BAB88B7566503654D92DDCE628BAF5EE76662FC0F0086 registry=58E833B93CEFEB9BF6986BE601ADD1C452FB4C5B2D9DA16773DF7D6ABD75CACE exclusiveRead=OK sidecars=0 version=1 tables=8 integrity=ok fk=0\n\ntime=2026-12-23T11:02:17.5191293+09:00 action=Collect pc=PC2 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-03\\Collect-20261223-110217-029\nbrowser=Chrome 158.0.8127.108 case=C39-01-03 home=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-03\\home DB=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Chrome\\C39-01-03\\home\\.hanaawase\\data\\hanaawase.db\nsnapshot=58761C5E799981945B5BAB88B7566503654D92DDCE628BAF5EE76662FC0F0086 registry=02522044C3BC41AA52014DCEC761E6B2AA45BA529907D08143CB67F68931DE77 exclusiveRead=OK sidecars=0 version=1 tables=8 integrity=ok fk=0",
+      "OS再起動の前後時刻・通信状態": ""
+    },
+    "device-3": {
+      "日時・時差": "2026-12-22T15:00:59.4437176+09:00",
+      "環境票ID": "PC2 Edge C39-01-02",
+      "担当記号": "T",
+      "winver 製品・版・ビルド": "Windows11 Pro バージョン26H2（OSビルド263000.1025 1)\n確認日12月22日",
+      "機種・CPU": "HP ProBook 450 G6\nIntel(R) Core(TM)i5-8265U CPU@1.60GHz",
+      "RAM・SSD・空き・FS": "実装RAM 8.0GB（速度2400MT/秒)\nディスクの種類 SSD  \nドライブの空き 103GB/447GB\nファイルシステム NTFS",
+      "画面解像度・Hz・OS表示倍率": "1366×768 100% 60.06Hz",
+      "ブラウザ実版": "159.0.4402.72",
+      "Java・同梱依存／Maven使用有無": "openjdk 21.0.13.1 2026-11-17 LTS\nOpenJDK Runtime Environment Microsoft-16142612 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Microsoft-16142612 (build 21.0.13.1+2-LTS, mixed mode, sharing)\nSQLite 3.55.0 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985 (64-bit)",
+      "Checkログ・JAR SHA-256・画像一覧": " jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\check-20261222-150055-640\nSHA-256 OK files=553",
+      "専用home・DB・管理記録の絶対パス": "home=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\home\n\nDB=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\home\\.hanaawase\\data\\hanaawase.db\n",
+      "初回／再開・起動コマンドとPID": "INFO 4504",
+      "停止・両ロック・採取ログ": "time=2026-12-23T10:24:36.6201304+09:00 action=Collect pc=PC2 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\Collect-20261223-102436-167\nbrowser=Edge 159.0.4402.72 case=C39-01-02 home=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\home DB=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\home\\.hanaawase\\data\\hanaawase.db\nsnapshot=AF5EC70DF535429D07EB95E67DA6CB535806EE4F719C04D25177CE6C84F42C30 registry=75634CDA5CDFAC08C678FF2D07D5D292AB8BE39EB7B5E1F1C08F46BC984F2F6F exclusiveRead=OK sidecars=0 version=1 tables=8 integrity=ok fk=0\n\ntime=2026-12-23T11:14:03.6562786+09:00 action=Collect pc=PC2 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\Collect-20261223-111403-235\nbrowser=Edge 159.0.4402.78 case=C39-01-02 home=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\home DB=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\home\\.hanaawase\\data\\hanaawase.db\nsnapshot=AF5EC70DF535429D07EB95E67DA6CB535806EE4F719C04D25177CE6C84F42C30 registry=21F77F9004A6AD48D64568C4868CC7C7420C39060B6A1D6D1D3776D3A9B2D25A exclusiveRead=OK sidecars=0 version=1 tables=8 integrity=ok fk=0\n\n９名登録して一回戦終了\ntime=2026-12-23T12:34:09.8438133+09:00 action=Collect pc=PC2 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C41-01\\Collect-20261223-123409-417\nbrowser=Edge 159.0.4402.78 case=C41-01 home=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C41-01\\home DB=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C41-01\\home\\.hanaawase\\data\\hanaawase.db\nsnapshot=D9FA0A6EEECB77719BD4F99209B7DFCCF3CB330A61C313FB949E4581F5CF7493 registry=608098DDB7E59C3160384ACBBECD9D3A29F7C7F6F3B6E268B9499AC410B7136D exclusiveRead=OK sidecars=0 version=1 tables=8 integrity=ok fk=0\n\nサーバー停止⇒Resume⇒サーバー停止\ntime=2026-12-23T12:37:53.9299783+09:00 action=Collect pc=PC2 jar=7a3a9ec79516f6cc3de1c77689928069f9b6e37ec6e3ff0c0a44c35a50f5411b folder=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C41-01\\Collect-20261223-123753-527\nbrowser=Edge 159.0.4402.78 case=C41-01 home=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C41-01\\home DB=C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C41-01\\home\\.hanaawase\\data\\hanaawase.db\nsnapshot=D9FA0A6EEECB77719BD4F99209B7DFCCF3CB330A61C313FB949E4581F5CF7493 registry=8F02AEBB6E116ABDAA4BE2F0864D220A8570C76134FB9EB8C2904E7E9311FFCC exclusiveRead=OK sidecars=0 version=1 tables=8 integrity=ok fk=0",
+      "通信切断・空キャッシュ・待受・実際の接続先・外部要求数": "実行ID　PC2-Edge-C39-01-02　／　試合番号　4　／　予定3回戦\n担当ID　あああ　いいい　ううう　／　DBの場所　\"C:\\project\\hanaawase_test\\build\\phase2-verification\\step10-c\\results\\PC2\\Edge\\C39-01-02\\home\\.hanaawase\\data\\hanaawase.db\"\n第1回戦は保存済み。履歴・役・得点・個人成績　Q\n第2回戦は親B、Aで松に鶴を1枚選んで未保存。再起動後の確認はこれから。",
+      "OS再起動の前後時刻・通信状態": "",
+      "影響・不具合票・再試験ID": "途中で中断した試合があっても、再試合を選択後再試合せずにサーバー再起動した場合には他の操作セッションが使用中です。読取り専用です。\n\n新たな試合がスタートできる。\n２試合以上あった場合、「保存した試合を再開」ボタンを押しても再開画面に移動できないことがあった。\n（再開候補のうち一つの回戦は「次回戦へ：第2回戦」ボタンが押せたが、もう一つは「次回戦へ：第2回戦」ボタンがグレーアウトしていた）",
+      "判定": "不合格",
+      "証拠ファイル・関連明細": ""
+    },
+    "runs-1": {
+      "実行ID": "PC2-Edghe-C01-02",
+      "判定": "合格"
+    },
+    "runs-3": {
+      "判定": "合格"
+    },
+    "runs-5": {
+      "判定": "合格"
+    }
+  },
+  "locks": {},
+  "view": [
+    "issues",
+    0,
+    ""
+  ]
+}
