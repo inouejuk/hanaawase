@@ -106,7 +106,8 @@
     <a th:unless="${editing}" th:href="@{/}">開始画面へ／操作終了へ</a>
   </nav>
   <section th:if="${review and commitToken != null}" aria-label="保存状況">
-    <p id="commit-progress" role="status" th:text="${editing ? 'この回戦の担当者と取り札を更新し、得点と役を再計算します。' : '確定すると、この回戦の取り札と得点を保存します。'}"></p>
+    <p th:text="${editing ? 'この回戦の担当者と取り札を更新し、得点と役を再計算します。' : '確定すると、この回戦の取り札と得点を保存します。'}"></p>
+    <p id="commit-progress" role="status" hidden>保存処理中です。再送せず、応答が途切れた場合は保存状況を確認してください。</p>
     <p>応答が途切れたときは再送せず、保存状況を確認してください。受付後は開始画面からも直近の操作を確認できます。</p>
     <nav class="navigation" aria-label="保存状況の確認">
       <a id="commit-status" target="_blank" rel="noopener"

@@ -127,8 +127,18 @@ class DistributionBrowserIT {
         page.getByText("操作を開始する").click();
         for (String name : List.of("一郎", "二郎", "三郎", "控え", "表示確認")) {
             page.getByText("プレイヤーを登録").click();
-            page.locator("input[name=name]").fill(name);
-            page.getByText("登録する", new Page.GetByTextOptions().setExact(true)).click();
+            if (name.equals("一郎")) {
+                var register = page.locator("form[data-operation] button");
+                assertThat(register).hasText("登録する");
+                register.click(); // Required name missing. Native validation must leave the form usable.
+                assertThat(register).isEnabled();
+                assertThat(page.locator("form[aria-busy=true], .submit-progress:visible")).hasCount(0);
+                page.locator("input[name=name]").fill(name);
+                submitOnce(page, register, "登録中です。");
+            } else {
+                page.locator("input[name=name]").fill(name);
+                page.getByText("登録する", new Page.GetByTextOptions().setExact(true)).click();
+            }
             assertThat(page.locator("#players")).containsText(name);
         }
         verifySelectionAfterOtherTabDeactivatesPlayer(page, base);
@@ -223,6 +233,44 @@ class DistributionBrowserIT {
             verifyAllocation(page, base, db, fixture);
     }
 
+    // Inspect and repeat synchronously, before navigation can replace the submitted form.
+    private static Response submitOnce(Page page, Locator button, String message) {
+        assertThat(button).isEnabled();
+        String action = (String) button.evaluate("b => b.form.action");
+        var submissions = new ArrayList<Request>();
+        page.route(action, route -> {
+            submissions.add(route.request());
+            route.resume();
+        });
+        try {
+            var accepted = page.waitForResponse(action, () -> button.evaluate("""
+                    (button, message) => {
+                      const form = button.form;
+                      let submissions = 0;
+                      form.addEventListener('formdata', () => submissions++);
+                      button.click();
+                      if (!button.disabled || !form.matches('[aria-busy=true]'))
+                        throw Error('submitter was not locked immediately');
+                      const status = document.querySelector('.submit-progress[role=status]');
+                      if (!status?.checkVisibility() || !status.textContent.includes(message))
+                        throw Error('missing visible progress message');
+                      if (getComputedStyle(status, '::before').animationName === 'none')
+                        throw Error('missing progress animation');
+                      button.click();
+                      form.requestSubmit();
+                      if (submissions !== 1 || !button.disabled)
+                        throw Error('repeated submit was not blocked');
+                    }
+                    """, message));
+            org.assertj.core.api.Assertions.assertThat(submissions).hasSize(1);
+            org.assertj.core.api.Assertions.assertThat(accepted.request().method()).isEqualTo("POST");
+            org.assertj.core.api.Assertions.assertThat(accepted.status()).isEqualTo(303);
+            return accepted;
+        } finally {
+            page.unroute(action);
+        }
+    }
+
     private static void verifyCardInput(Page page) throws Exception {
         String a = page.url();
         String root = a.substring(0, a.length() - 1);
@@ -271,6 +319,8 @@ class DistributionBrowserIT {
         page.locator(".card").nth(3).click();
         page.locator("#advance").click();
         assertThat(page.locator("#summary")).isFocused();
+        assertThat(page.locator("#advance")).isEnabled();
+        assertThat(page.locator("form[aria-busy=true], .submit-progress:visible")).hasCount(0);
         assertThat(page.locator("#summary a")).hasText("1月（3枚）");
         assertThat(page.locator("#month-1 .correction")).isVisible();
         page.locator("#summary a").click();
@@ -278,7 +328,8 @@ class DistributionBrowserIT {
         page.locator(".card").nth(2).click();
         assertThat(page.locator("#summary a")).hasCount(0);
         String stale = formData(page);
-        page.locator("#advance").click();
+        var selection = submitOnce(page, page.locator("#advance"), "処理中です。");
+        org.assertj.core.api.Assertions.assertThat(selection.request().postData().split("&")).containsOnlyOnce("to=b");
         assertThat(page).hasURL(root + "b");
         verifyGrid(page);
         checkPost(page, root, stale, "b", 409);
@@ -1614,7 +1665,8 @@ class DistributionBrowserIT {
         page.locator("#choose-round-2").click();
         page.locator("#delete-round").click();
         page.locator("#confirm-delete").click();
-        var response = page.waitForResponse(target, () -> page.locator("#confirm-discard").click());
+        var response = submitOnce(page, page.locator("#confirm-discard"), "処理中です。");
+        org.assertj.core.api.Assertions.assertThat(response.url()).isEqualTo(target);
         org.assertj.core.api.Assertions.assertThat(response.status()).isEqualTo(303);
         org.assertj.core.api.Assertions.assertThat(submissions).containsExactly(response.request().postData());
         assertThat(page).hasURL(base + "/games/1/history");
@@ -2003,9 +2055,23 @@ class DistributionBrowserIT {
             verifyRoundActions(page, n > 1);
             assertThat(page.locator("#selected-total")).hasText("0");
             if (game == 1 && n == 2) verifyHistoryReturn(page);
+            if (game == 1 && n == 4) {
+                String draft = page.url();
+                var firstCard = page.locator(".card input[value='1']");
+                firstCard.check();
+                page.locator("button[value=history]").click();
+                page.getByText("累計得点を見る").click();
+                assertThat(page.locator("#next-round")).hasText("第4回戦の入力を続ける");
+                assertThat(page.locator("form[action$='/drafts']")).hasCount(0);
+                page.locator("a#next-round").click();
+                assertThat(page).hasURL(draft);
+                assertThat(firstCard).isChecked();
+                firstCard.uncheck();
+            }
             selectHands(page, q.a(), q.b());
             page.locator("#advance").click();
-            page.locator("#commit").click();
+            if (game == 1 && n == 1) submitOnce(page, page.locator("#commit"), "保存処理中です。");
+            else page.locator("#commit").click();
             assertThat(page).hasURL(root + "/rounds/" + n);
             assertThat(page.locator(".round-score")).hasText(q.scores());
             page.locator("#standings").click();
@@ -2017,8 +2083,10 @@ class DistributionBrowserIT {
             if (n < total) {
                 assertThat(page.locator("#final-result")).hasCount(0);
                 var next = page.locator("#next-round");
-                assertThat(next).hasText("次回戦へ：第" + (n + 1) + "回戦");
-                var accepted = page.waitForResponse(root + "/drafts", () -> next.press("Enter"));
+                assertThat(next).hasText("第" + (n + 1) + "回戦を始める");
+                var accepted = game == 1 && n == 3 ? submitOnce(page, next, "処理中です。")
+                        : page.waitForResponse(root + "/drafts", () -> next.press("Enter"));
+                org.assertj.core.api.Assertions.assertThat(accepted.url()).isEqualTo(root + "/drafts");
                 org.assertj.core.api.Assertions.assertThat(accepted.status()).isEqualTo(303);
                 previousPost = accepted.request().postData();
                 if (n == 1) org.assertj.core.api.Assertions.assertThat(postStatus(page, root + "/drafts", previousPost))

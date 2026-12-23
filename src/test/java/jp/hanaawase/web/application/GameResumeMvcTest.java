@@ -150,7 +150,8 @@ class GameResumeMvcTest {
             if (n > 1) {
                 var page = read(SUMMARY);
                 lastStart = page;
-                assertThat(page.contains("次回戦へ")).isTrue();
+                assertThat(page.contains("第" + n + "回戦を始める")).isTrue();
+                assertThat(page.contains("回戦の入力を続ける")).isFalse();
                 assertThat(fresh()).isNull();
                 var bytes = database();
                 assertThat(submit(form(page, NEXT))).isEqualTo(draft("a"));
@@ -165,13 +166,17 @@ class GameResumeMvcTest {
             assertThat(data.target()).isEqualTo(Target.round(1, n));
             assertThat(data.totalRounds()).isEqualTo(count);
             assertThat(data.input()).isEqualTo(new Input(PLAYERS, List.of(), List.of(), null, Stage.NEW, null, true));
+            assertThat(read(SUMMARY)).containsOnlyOnce("id=\"next-round\"")
+                    .contains("href=\"" + previous + "\"", "第" + n + "回戦の入力を続ける")
+                    .doesNotContain(NEXT, "回戦を始める");
             var a = read(previous);
             assertThat(a.contains("親 " + "ABC".charAt((n - 1) % 3))).isTrue();
             for (String label : List.of("履歴", "再開", "修正", "代打")) assertThat(a.contains(label)).isTrue();
             saveQ(n);
         }
         var summary = read(SUMMARY);
-        assertThat(summary).contains("/games/1/final").doesNotContain(NEXT, "次回戦へ");
+        assertThat(summary).contains("/games/1/final")
+                .doesNotContain(NEXT, "次回戦へ", "回戦を始める", "回戦の入力を続ける");
         assertThat(read("/games/1/final")).contains("優勝：A", "+" + 140 * count + "点");
         assertThat(read("/games")).contains("/games/1/final", "/games/1/history").doesNotContain(RESUME);
         var completed = database();
@@ -227,6 +232,11 @@ class GameResumeMvcTest {
         assertThat(fresh().data().target()).isEqualTo(Target.round(1, 2));
         assertThat(read(draft("participants")).contains("親 B")).isTrue();
         var initial = fresh();
+        for (String path : List.of(SUMMARY, "/games")) {
+            assertThat(read(path)).contains("href=\"" + draft("participants") + "\"", "第2回戦の入力を続ける")
+                    .doesNotContain(NEXT, RESUME, draft("a"), "回戦を始める");
+        }
+        assertThat(fresh()).isEqualTo(initial);
         var stale = confirm("2");
         mvc.perform(confirm("2").with(r -> {
             r.setParameter("roundNo", "4");
@@ -467,6 +477,8 @@ class GameResumeMvcTest {
         var next = "/games/2/drafts";
         var other = "/games/2/summary";
         var page = read(other);
+        assertThat(page.contains("第1回戦を始める") && page.contains("未保存の入力を切り替えますか？")).isTrue();
+        assertThat(page.contains("回戦の入力を続ける")).isFalse();
         var list = read("/games");
         select("a", "b", 1);
         var before = view();

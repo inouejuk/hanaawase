@@ -115,9 +115,17 @@ class GameResultsMvcTest {
             var html = page(summary, "summary", reader);
             String dealer = reader == session ? "次回戦　第2回戦 · 親 B（乙）" : "次回戦　第2回戦 · 親 B（担当者未確認）";
             assertThat(html).contains(dealer, path(id, "history"))
-                    .containsPattern("<button(?=[^>]*id=\"next-round\")[^>]*disabled")
-                    .doesNotContain(path(id, "final"))
+                    .containsOnlyOnce("id=\"next-round\"")
+                    .doesNotContain(path(id, "final"), path(id, "drafts"))
                     .containsSubsequence("data-seat=\"A\"", "+140点", "data-seat=\"C\"", "-5点", "data-seat=\"B\"", "-135点");
+            String input = "/drafts/" + before.inputs().fresh().id() + "/a";
+            if (reader == session) {
+                assertThat(html).contains("href=\"" + input + "\"", "第2回戦の入力を続ける")
+                        .doesNotContain("第2回戦を始める", "入力へ戻る");
+            } else {
+                assertThat(html).containsPattern("<button(?=[^>]*id=\"next-round\")[^>]*disabled")
+                        .contains("第2回戦を始める", "読取り専用").doesNotContain(input, "回戦の入力を続ける");
+            }
             var history = page(summary, "history", reader);
             assertThat(history).contains(dealer, "/players/2/stats?game=" + id + "&amp;round=1");
             mvc.perform(get("/players/2/stats").header("Host", HOST).session(reader)

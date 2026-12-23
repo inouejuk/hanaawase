@@ -16,12 +16,13 @@
     </p>
   </th:block>
   <th:block th:fragment="openGame(g,entry,resuming)"
-            th:with="label=${resuming ? 'この試合を再開' : '次回戦へ：第' + g.nextRoundNo + '回戦'},
+            th:with="label=${resuming ? 'この試合を再開' : '第' + g.nextRoundNo + '回戦を始める'},
                      dialogId=${'switch-' + g.gameId},buttonId=${resuming ? null : 'next-round'}">
-    <th:block th:if="${entry == null}">
-      <button th:unless="${resuming}" class="button" id="next-round" type="button" disabled th:text="${label}"></button>
-      <a th:if="${fresh != null and fresh.data.gameId == g.gameId and fresh.data.roundNo == g.nextRoundNo}"
-         class="primary" th:href="${inputPath}">入力へ戻る</a>
+    <th:block th:if="${entry == null}"
+              th:with="sameInput=${fresh != null and fresh.data.gameId == g.gameId and fresh.data.roundNo == g.nextRoundNo}">
+      <a th:if="${sameInput}" class="primary" th:id="${buttonId}" th:href="${inputPath}"
+         th:text="|第${g.nextRoundNo}回戦の入力を続ける|"></a>
+      <button th:unless="${resuming or sameInput}" class="button" id="next-round" type="button" disabled th:text="${label}"></button>
     </th:block>
     <th:block th:if="${entry != null}">
       <form th:if="${fresh == null}" method="post" th:action="@{/games/{id}/{action}(id=${g.gameId},action=${resuming ? 'resume' : 'drafts'})}">
@@ -70,5 +71,10 @@
     ブラウザを閉じてもアプリ本体は終了しません。終了するときは、起動したターミナルで Ctrl+C を押してください。
     <a th:href="@{/card-credits.html}">札画像の出典・ライセンス</a>
   </footer>
+  <th:block th:fragment="formFooter">
+    <th:block th:replace="~{fragments/common :: footer}"></th:block>
+    <p id="submit-progress" role="status" hidden>処理中です。</p>
+    <script defer th:src="@{/submit.js}"></script>
+  </th:block>
 </body>
 </html>
