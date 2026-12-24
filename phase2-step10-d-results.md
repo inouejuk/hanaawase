@@ -111,3 +111,39 @@ PC1の手動採取2組（Chromeで3回戦、Edgeで6＋12回戦）は各9ファ�
 - [Dの実機用キット](build/phase2-verification/step10-d/20261224-0645/packet/kit/guide.html) を旧キットと別に生成。[PC1 Check](build/phase2-verification/step10-d/20261224-0645/packet/results/PC1/check-20261224-110444-821/) で553件一致。[両ブラウザの確認](build/phase2-verification/step10-d/20261224-0645/kit-check01.log) で8票・579枠、3幅、48画像、固定・変更検出、ダウンロードと再読込に合格。OSの保存ダイアログは専用ファイルへの代替処理。PC2用ZIPは554ファイル、CRC確認済み、SHA-256は `ecf657dedcf55d4546bec3539810a3ef5a56d30be289c164bfa388e74516c9b6`。別PCへの転送・回線切断・OS再起動は実施していない。
 - 検証にはD配下、既存のbuild内の試験専用home・DB・tmp・プロファイルのみを使用。実利用DB・home・既存バックアップ、Cのキット・記録原本への書込みなし。[終了確認](build/phase2-verification/step10-d/20261224-0645/release.log) で今回作成・更新された試験用DB・ロック等6,801件の排他読取り後に解放。専用プロセス・共通ロック・8081待受の残存なし。
 - 全76条件の合格に至らず、**STEP10進行中・MVP完成判定保留**。残件のID・担当・再開手順は[総括](phase2-step10-results.md)を参照。
+
+## 7. PC2の実機キット修正
+
+2026年12月24日午後 JST。PC2の開始時点は `main c8d61e861297268ade8551d367a865bc19be6849`、ローカルの origin/main と一致、差分なし。§1～6は午前の検証記録。今回の対象はDの検証手段のみ。[調査](build/phase2-verification/step10-d/20261224-1430/investigation/) と [再生成版](build/phase2-verification/step10-d/20261224-1443/) を区別する。
+
+### 原因と旧版への影響
+
+- 旧Dの Check PC2 は13:56と14:01に field.ps1 105行目の `sqlite3.exe -version` で停止。CodeIntegrity/Operational に旧Dの絶対パス、PowerShell、イベント3077が計6件あり、Policy ID は `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`。SmartAppControlState は On。2試行の run.log は開始行まで。[Microsoft の記録仕様](https://learn.microsoft.com/windows/apps/develop/smart-app-control/test-your-app-with-smart-app-control) と一致する。旧Dの553件は全一致。C・DのCLIは同一の `12fcfacba589ec810d824688074c7b5065e0f117378fc5a50a3816a9dc158b18`、NotSigned、ZoneId 3。署名・出所・評判のどれが判定を決めたかは未確定。オンライン再試行でも失敗したとの報告。
+- CとDの field.ps1 は改行を除き保存基点とJARハッシュの2行だけ異なる。旧Checkは同梱物、Java、CLI、両ブラウザを確認。旧Collectは停止後のコピーで検査SQLを1回、JSON抽出を9回CLIで実行するため同じ影響を受ける。Startは新規専用homeと必要な人工DBを準備、Resumeは既存READYとDBの場所を検査して同じJARを起動。OpenはS00のREADYとDBをHTTPで検査し専用プロファイルで開く。3操作はCLIを起動しない。本体はJDBCで、旧Cの12月24日14:05のResumeにもJVM起動記録あり。12月22日のCのCheckは2回CLI 3.55.0で成功していた。現在のCのCLI実行可否は未確認。
+- Cの[一覧と実測](build/phase2-verification/step10-d/20261224-1430/investigation/c-templates.csv)は551/553一致。book.htmlとstyle.cssの期待値は `08a1cd2`、現物は `e6744f6` で再現。guide.htmlは旧版。改訂混在により先頭のbook照合で停止し、CLIに到達しない。混在経路は不明。PC2のCの旧採取11組中10組はsnapshotと各9ファイルのハッシュ一致、1組は完了記録なし。Cは当時の履歴に限定。旧DのPC1実績と同一JARの既存回帰は対象範囲内で継承し、今回の失敗や別PC・別版・手動の未実施を補わない。
+- PC2の既定の実行ポリシー Restricted は共通 verify.ps1 読込み前の拒否。今回は[起動したPowerShellだけ](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1) に RemoteSigned を指定。スクリプト実行後の3077は別の制御。Windows設定変更、除外、ブロック解除なし。
+
+### 実装と検査
+
+Git上にあるのはCの Python 生成器とひな型。Dの旧生成器は本checkoutにない。Cの prepare.py は旧CLIを照合・同梱し、人工DB生成時の検査はPythonのsqlite3モジュールを使用。PC2にないPC1のbuild専用スクリプトの履歴は確定できない。Cを保全し、[D生成元](phase2-step10-d/README.md)に prepare.ps1、field.ps1、FieldDatabase.java と test.ps1、FieldDatabaseTest.java を追加。旧Dの固定一覧と全ファイルを検査し、空の票・JDK・人工DB等を再利用。CLIを除き、候補JAR内のSQLite JDBC 3.50.3.0、Jackson Core 2.21.4と検証用クラスを加えた。新しい依存取得、アプリ・DDL・札・得点計算・JAR変更なし。
+
+全操作でJAR固定値と一覧を検証し、一覧末尾でスクリプト自身も照合。CheckはメモリDBでSQLとnativeモードを確認。Collectは従来の排他・副ファイル確認とコピー前後のハッシュ照合を維持し、専用snapshotだけを `mode=ro&immutable=1` で開く。版1、integrity_check、8表、foreign_key_check、従来のORDER BYと9 JSON、logical.csv、run.logの完了行を維持。失敗時は完了扱いにしない。
+
+初版 `20261224-1430` はtest3に展開して両ブラウザの正常系に成功した後、異常系で不採用。試験用コピーに作った `players.is_active=9` をSQLite 3.50.3の読取り専用接続では integrity_check が見逃した。[同一内容での比較](build/phase2-verification/step10-d/20261224-1430/integrity-probe/modes.log) で、immutable指定の有無によらずファイルはok、メモリではCHECK違反を検出。内部原因は未確定。本体は DatabaseSchema.checkData でも制約を確認する。再生成版はファイル検査に加え、同じバイト列をメモリに取り込みquery_onlyで再検査する。コピーの容量に応じたメモリを要する。[回帰](build/phase2-verification/step10-d/20261224-1443/regression-20261224-144339-562/) では当該違反・版違い・9表・FK違反をすべてJSON出力前に拒否、各DB不変。3回戦の正常コピーは9 JSONの全列・型・順序を照合。記録票・一覧・候補JARの改変時も停止した。
+
+### 最終版 20261224-1443 の実測と引き継ぎ
+
+PC2で14:42～14:53に検証。以下の相対パスは [今回の証拠](build/phase2-verification/step10-d/20261224-1443/) 内。転送した実績と混同しないよう、生成先・展開先ともPC2で記録した。
+
+| 検査 | 結果・証拠 |
+|---|---|
+| 再生成 | 旧Dを `-SourceKit` に指定。3種の試験用コピー（1・3・1,200回戦）、JAR内と元画像48枚、8票579枠を照合。CLIを含まない [ZIP](build/phase2-verification/step10-d/20261224-1443/packet/step10-d-20261224-1443-windows.zip) は287,535,410 bytes、556ファイルの個別SHAとCRC合格。ZIP SHA-256 `4eaa706e7ecfd6e2055db3ec906e253a91905fd7f24bdf9471a14704b582be55`。files.csv は `8a4587e7998fbb93352bba13ad77f1b4b5ed6c98b78c93b218865c013f1d73dc` |
+| Check PC2 | 生成先 `packet/results/PC2/check-20261224-144356-455`、ZIPを新規展開した `C:\project\hanaawase_test4` の同じ相対位置の `check-20261224-144429-209` で各555件一致。Java 21.0.13.1、SQLite 3.50.3、JDBC 3.50.3.0 native=true、Chrome 158.0.8127.108、Edge 159.0.4402.78 |
+| 実ブラウザ | [自動試験の記録](build/phase2-verification/step10-d/20261224-1443/automation/) と展開先の `packet/results/PC2`。Edge `C39-01-auto2` は初回作成・試験人物1名の登録と再起動後の表示、Chrome `C42-01-auto2` はupdated.db専用コピーで確定1回戦・48札・5役。各々Start、Open、起動中Collect拒否、専用Ctrl+Cと正常停止、Collect、Resume、Open、再度の拒否・正常停止・Collectを確認。4回とも実JVMのsqlitejdbc.dllを確認しSHA-256は `8f234cc28e5e797c4b8fa23f329c77be89541f1635384f6e35dccca116d79454` |
+| DB・証拠 | 4回の採取すべてで排他読取り成功、副ファイルなし、版1、8表、integrity=ok、fk=0。logical.csvの各9ハッシュと実ファイルが一致。再開前後の9 JSONとsnapshotも同一。DBのSHA-256はEdge `0ac45569d4413515de482b89056205def4e841b7392094087f1c20ea56292e26`、Chrome `ef66f0b21702b639c55b13cf7613943b42c839a1407fe5b5aec1ddb8f08e0f4c`。旧CのCLI出力と共通するDDL・札・空配列もバイト一致。旧Cで試合1件・担当4件の2ファイルは新規空データと内容が異なる |
+| 拒否試験 | 生成先でDB・Lifecycleロック・DBロック・管理記録の使用中、wal・shm・journal残存、READY不一致、DB欠落、同名Startを拒否し、DBを新規作成・変更せず。初回 `refusals-145006` のjournalとmissingは名前長で引数拒否のため無効。試験補助を修正し、未到達のusedと合わせ `refusals-145140` で各拒否理由まで確認 |
+| 手順書・記録票 | [UI記録](build/phase2-verification/step10-d/20261224-1443/ui/) のChrome 144805、Edge 145112。Playwright 1.58.0のオフライン設定、3幅、検索、48画像、3人分未記入・固定後変更・別JSON・既存名の拒否、ダウンロード・再読込みに合格。ページ外部HTTP・エラー0。初回Edgeは代替保存用の関数登録で待機し、専用試験JVMだけを終了。代替保存内容を取得して新規ファイルに書き戻す方式でEdge再試験。OSの保存ダイアログは未確認 |
+
+[終了確認](build/phase2-verification/step10-d/20261224-1443/release.log) でSmart App ControlはOn、Defender有効、実行ポリシーRestricted。今回の関連3077追加なし。両試行のDB・ロック等106件を排他読取り後に解放。専用プロセス、共通ロック、8081待受の残存なし。実利用home、DB、バックアップ、既存のtest・test2、原票・証拠への書込みなし。既存のCIキャッシュを利用。[共通Check](build/phase2-verification/step10-d/20261224-1443/common-check.log) はJDK・Phase1依存5件確認後、Node未検出で中断。PC2には固定Chromium・更新用旧JAR・午前のAllログもない。今回の変更は共通検証入力外、配布候補不変のためMaven・Phase1・Nodeの全回帰は再実行していない。午前の合格と区別する。
+
+変更は `phase2-step10-d/` の6件、本報告・総括・最新状態の計9件。削除・ステージ・commit・pushなし。GitにZIPや生成物を含めない。利用者による反映後、PC1では[手順](phase2-step10-d/README.md)に従い既存の旧Dから再生成可能。同じZIPの端末差を試す場合はPC2の1443版ZIPそのものを転送して上記SHAを再照合する。PC2の手動試験はtest4を使用。実際の別PC転送、回線切断、OS再起動、目視と実戦は未実施。**今回のキット障害はPC2で解消。STEP10進行中・MVP完成判定保留**。§4の76条件の内訳と§5の保留を維持する。

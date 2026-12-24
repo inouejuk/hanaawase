@@ -7,13 +7,15 @@ Windows版の最終候補を作成し、通常1,463件・配布17件・Phase1単
 ## 1. 候補版と利用方法
 
 - [検証済みJAR](build/phase2-verification/step10-d/20261224-0645/candidate-final/hanaawase-1.0.0.jar)　SHA-256 `c8f62a5dd9c52302585186b1396763045038fe34d2be6b5bcb14a78414d49449`。対象は `main 7fae17b` に [表示と配布試験の差分](build/phase2-verification/step10-d/20261224-0645/app.patch) を適用した版。実行ID `20261224-073414-223-All`。名称変更後も `hanaawase` のJAR名と保存先を使う。
-- **試すとき**は [D版手順書](build/phase2-verification/step10-d/20261224-0645/packet/kit/guide.html) の「準備と Check」から進める。[記録票](build/phase2-verification/step10-d/20261224-0645/packet/kit/book.html) はこの版専用。旧版のJSON・DBは元の場所に残す。新規の試行は未使用のケース名で開始する。[PC2用ZIP](build/phase2-verification/step10-d/20261224-0645/packet/step10-d-windows.zip) は転送未実施。
+- **実機試験**は [D修正版の手順書](build/phase2-verification/step10-d/20261224-1443/packet/kit/guide.html) の「準備と Check」から進める。[記録票](build/phase2-verification/step10-d/20261224-1443/packet/kit/book.html) は白紙から使う。PC2は `C:\project\hanaawase_test4` で未使用のケース名を選ぶ。旧版のJSON・DBはそのまま保全。[修正版ZIP](build/phase2-verification/step10-d/20261224-1443/packet/step10-d-20261224-1443-windows.zip) のPC2内展開と別PC転送を区別する。後者は未実施。
 - **通常利用時**は [README](README.txt) の配置手順を参照。Java 21で `java -jar .\hanaawase-1.0.0.jar` を実行し、同じPCで `http://127.0.0.1:8080/startup` を開く。通常起動は利用者の保存領域を使用する。実機試験は上記キットの専用領域と8081を使う。
 - 利用準備完了後、操作を開始し、3人と予定回戦数を選ぶ。A・Bの取り札を入力してCと3人分を確認し、確定保存する。応答が途切れたときは保存状況を確認する。画面内だけの札選択・照会では30分の期限は延長されない。終了は起動元でCtrl+C。バックアップは停止・接続終了後に [ガイド](phase1-guide.md) に従って別の場所に保全する。
 
 ## 2. 試験と修正
 
 [A](phase2-step10-a-results.md) で担当層と明細を整理し、[B](phase2-step10-b-results.md) で個人成績の大規模表示を改善した。[C](phase2-step10-c-results.md) の実機報告を受けて連打の抑止と「第N回戦を始める／入力を続ける」の切替を修正。[D報告](phase2-step10-d-results.md) で正式名称・副題、手順書、最終回帰、復元後の第4回戦再開、性能・実機証拠の限界を確認した。
+
+12月24日午後にPC2で旧DのSQLite CLI実行拒否を確認。[D報告§7](phase2-step10-d-results.md#7-pc2の実機キット修正) のとおり、同じ候補JARのSQLite JDBCを使う[生成手順](phase2-step10-d/README.md)を追加した。キットの再検証を76条件の手動実測に加算しない。
 
 [76条件](phase2-step10-conditions.csv) ／ [207ケース](phase2-step10-cases.csv) ／ [実施履歴](phase2-step10-runs.csv) ／ [D明細](build/phase2-verification/step10-d/20261224-0645/review/runs-D.csv) ／ [残件一覧](build/phase2-verification/step10-d/20261224-0645/review/pending.csv)
 
@@ -30,7 +32,7 @@ Windows版の最終候補を作成し、通常1,463件・配布17件・Phase1単
 |---|---|
 | T27・D-F01 | 旧版の複数試合で再開画面に移れなかった報告が残る。利用者が再現を報告するまで保留。発生時の版、ブラウザ、試合番号、操作順、表示、時刻を受けて開発者が切り分ける。D版で再発を確認した事象ではない |
 | T32・D-F02 | Edge大規模で初回4項目のp95超過。再測定ではp95合格、遅延の原因は未確定。[D報告§3.2](phase2-step10-d-results.md) に基づき、開発者が負荷と処理時間を調査し、原因・対策と再測定を記録する |
-| T37・38 | 最終候補を含むコミットのWindows・Ubuntu両ジョブのURL、環境、件数、XML、artifact、Ubuntuループバック限定試験が必要。開発者はコミットとpushの明示承認後に照合する。実際の2台分離・物理切断の記録も必要 |
+| T37・38 | 最終候補を含むコミットのWindows・Ubuntu両ジョブのURL、環境、件数、XML、artifact、Ubuntuループバック限定試験が必要。開発者は対象コミットとCIの対応を確認する。今回のキット差分のcommit・pushは利用者担当。実際の2台分離・物理切断の記録も必要 |
 | 実機担当の52条件 | 利用者の既存記録を照合し、同じ操作で確認できた項目は証拠を共用する。未実施48条件と上記4条件の実機分が対象。まずD版での名称、登録・保存・次回戦の連打と札保持を確認。実機固有の表示・再起動・実物・実戦は版、操作、期待値と実測、採取場所を結び付ける。保留指定分は解除を待つ |
 
 再開時は `git --no-optional-locks status -sb`、共通 `Check`、JARハッシュ、[今回の証拠](build/phase2-verification/step10-d/20261224-0645/) を照合する。入力が同じなら不足部分から再開し、版を変えたら影響を受ける試験を再実行する。手順3～7の仕様変更・Phase3・公開作業には進まない。
