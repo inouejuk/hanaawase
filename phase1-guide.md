@@ -539,8 +539,8 @@ DBにはプレイヤー名・試合履歴等が含まれる。DB・設定・ロ�
 
 ## 依存関係とビルド
 
-[build.ps1](build.ps1)でコンパイル、`-Verify`付きで全テストを実行する。
-[run.ps1](run.ps1)はビルドしてからコンソールを起動する。[pom.xml](pom.xml)はIDE等での依存関係解決用。テストの実行入口はbuild.ps1 -Verifyとする。
+[build.ps1](build.ps1) はPhase1のコンソール版をコンパイルする。`-Verify` を付けるとPhase1単独の得点計算・STEP4・STEP5の検証を実行する。
+[run.ps1](run.ps1) はビルドしてからコンソールを起動する。Phase2のWeb版は [pom.xml](pom.xml) を使ってMavenでビルド・テストする。配布版、ブラウザ、Phase1単独、Nodeを含む全回帰には [共通検証手順](ci-setup.md) の `All` を使う。
 
 [dependencies.ps1](dependencies.ps1)で以下を固定し、SHA-256を照合する。ユーザーのMavenキャッシュにあれば再利用し、なければMaven CentralからGit管理外のbuild/depsへ取得する。
 
@@ -549,4 +549,4 @@ DBにはプレイヤー名・試合履歴等が含まれる。DB・設定・ロ�
 
 SQLite接続は[SQLite JDBC公式のJDBC使用方法](https://github.com/xerial/sqlite-jdbc)に従う。
 JSON入力は[Jackson公式の重複キー検出機能](https://github.com/FasterXML/jackson-core/wiki/JsonParser-Features)を有効にし、数値文字列や小数をIDへ自動変換しない。
-JUnitは未導入。現在の自動検証はJavaの検証用クラスを明示的に起動し、失敗時には非0で終了する方式。
+Phase1単独の検証ではJUnitを使わず、Javaの検証用クラスを明示的に起動し、失敗時は非0で終了する。Phase2のMavenテストではJUnitを使用する。

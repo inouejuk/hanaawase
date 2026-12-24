@@ -5,7 +5,7 @@
 <header th:replace="~{fragments/common :: header}"></header>
 <main id="main">
   <p class="eyebrow">S00 · 起動準備</p>
-  <h1>花合わせの起動状態</h1>
+  <h1>花札の起動状態</h1>
   <section class="notice" aria-labelledby="startup-heading" th:attr="data-startup-state=${startup.state}">
     <p class="status" th:text="${startup.label}">起動準備中</p>
     <h2 id="startup-heading" th:text="${startup.title}">起動準備中です</h2>

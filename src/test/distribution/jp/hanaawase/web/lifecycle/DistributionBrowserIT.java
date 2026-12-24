@@ -60,7 +60,9 @@ class DistributionBrowserIT {
                     String state = WINDOWS ? "READY" : "FAILED";
                     web.await(state);
                     page.navigate(web.base() + "/startup");
-                    assertThat(page.locator("h1")).hasText("花合わせの起動状態");
+                    assertThat(page).hasTitle("起動準備 | 花札｜花札の得点と記録");
+                    assertThat(page.locator(".site-header")).hasText("花札 花札の得点と記録");
+                    assertThat(page.locator("h1")).hasText("花札の起動状態");
                     assertThat(page.locator("[data-startup-state]")).hasAttribute("data-startup-state", state);
                     assertThat(page.getByText("現在の利用範囲")).isVisible();
                     page.getByRole(com.microsoft.playwright.options.AriaRole.LINK,
@@ -74,6 +76,7 @@ class DistributionBrowserIT {
                     page.navigate(web.base() + "/players");
                     assertThat(page).hasURL(web.base() + "/startup");
                     page.getByText("札画像の出典・ライセンス").click();
+                    assertThat(page).hasTitle("札画像の出典・ライセンス | 花札｜花札の得点と記録");
                     assertThat(page.getByText("CC BY-SA 4.0")).isVisible();
                     page.getByText("起動状態へ戻る").click();
                     assertThat(page.getByText("接続できない場合（E14）", new Page.GetByTextOptions().setExact(false)))
@@ -122,6 +125,7 @@ class DistributionBrowserIT {
     private static void verifySetup(Page page, String base, Path db) throws Exception {
         page.navigate(base + "/startup");
         page.getByText("プレイヤー一覧・試合開始へ").click();
+        assertThat(page).hasTitle("プレイヤー一覧・試合開始 | 花札｜花札の得点と記録");
         assertThat(page.getByText("このPCに保存した記録")).isVisible();
         assertThat(page.locator("#players")).containsText("プレイヤーがいません");
         page.getByText("操作を開始する").click();

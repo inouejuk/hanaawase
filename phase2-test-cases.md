@@ -41,7 +41,7 @@
 |---|---|
 | PC実機の対象OS | Windows 11。初期候補26300.9974から、STEP10-Bでは測定PCの現行ビルド26300.10251に更新。各実機で実行前にwinverの製品名・版・ビルドを記録する |
 | 測定PCの版確認 | [2026-12-17の環境票](build/phase2-verification/step10-b/20261217-0327/20261217-152035-machine.log) でwinverはWindows 11 Pro 26H2、CIMの製品名も一致。レジストリProductNameはWindows 10 Proのため、製品名の判別にはwinverを使う。実機受け入れはCで確認する |
-| PCブラウザ | 初期候補Chrome 158.0.8127.91、Edge 158.0.4370.45から、STEP10-Bでは同PCに導入済みのChrome 159.0.8154.59、Edge 159.0.4402.55に更新。両者で主要通し操作・表示・エラー・オフラインを実施する |
+| PCブラウザ | 初期候補はChrome 158.0.8127.91、Edge 158.0.4370.45。STEP10-BはChrome 159.0.8154.59、Edge 159.0.4402.55。[STEP10-Dの測定PC](build/phase2-verification/step10-d/20261224-0645/20261224-091425-machine.log)ではChrome 159.0.8154.113、Edge 159.0.4402.78。両者で主要通し操作・表示・エラー・オフラインを実施する |
 | Java・アプリ | Java 21。初期候補21.0.12から、STEP10-Bでは[共通検証環境](ci-setup.md)のJDK 21.0.13.1を使用。Java 21・Spring Boot 4.0.10と既存Jackson経路は[pom.xml](pom.xml)を継続し、実行版と依存解決を記録する |
 | ブラウザ自動化 | com.microsoft.playwright:playwright:1.58.0をテスト依存の固定案とする。同版対応Chromium 145.0.7632.6を自動検証に使い、実Chrome／Edgeとの確認は別に行う。導入・互換性確認はSTEP05-6 |
 | CI | 既存Ubuntu runnerとJava 21を継承。実行ごとにrunner image・OS・JDK・Maven・Playwright・browser実版を保存。Mavenは3.6.3以上という既存条件に従い、導入時に解決した実版を固定して記録する |

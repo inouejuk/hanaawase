@@ -3,7 +3,7 @@
 <head th:fragment="head(title)">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title th:text="${title} + ' | 花合わせ'">花合わせ</title>
+  <title th:text="${title} + ' | 花札｜花札の得点と記録'">花札｜花札の得点と記録</title>
   <link rel="stylesheet" th:href="@{/css/common.css}">
 </head>
 <body>
@@ -66,7 +66,7 @@
     <strong th:if="${nextDealer != null}"
             th:text="|次回戦　第${nextDealer.roundNo}回戦 · 親 ${'ABC'.substring(nextDealer.seatNo - 1, nextDealer.seatNo)}（${nextDealerName ?: '担当者未確認'}）|"></strong>
   </p>
-  <header th:fragment="header" class="site-header"><div class="header-inner">花合わせ <span>得点の記録</span></div></header>
+  <header th:fragment="header" class="site-header"><div class="header-inner">花札 <span>花札の得点と記録</span></div></header>
   <footer th:fragment="footer">
     ブラウザを閉じてもアプリ本体は終了しません。終了するときは、起動したターミナルで Ctrl+C を押してください。
     <a th:href="@{/card-credits.html}">札画像の出典・ライセンス</a>
